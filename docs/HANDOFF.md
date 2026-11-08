@@ -1,5 +1,17 @@
 # 급식길 개발 인수인계
 
+## 2026-11-08 MCP 1.15.2 릴리스 후보
+
+사용자가 MCP UI의 최종 점검·배포·실제 ChatGPT 확인을 승인했다. `employeeMcp`만 배포하며 Hosting과 환경·비밀정보는 변경하지 않는다. 위젯 v2와 v1 alias, 넓은 목록 및 모드 전환 상태 보존이 후보 범위다. 현재 운영 소스130개와 비교해 UI·리소스 alias·버전3개 파일만 바뀌며 나머지127개는 같다. 신규/기존 SDK HTTP14개와 전체 MCP 브라우저76개 통과, 조건부1개 제외, Functions build/lint 통과. 실제 배포와 ChatGPT 검증은 아직 진행 전이다.
+
+배포 근거는 원본 workspace `output/mcp-delivery-ui-release/`에 별도로 남긴다. 업무823개와 별칭7개의 이번 배포 전 해시를 새로 확보했고 현재 런타임 환경9개와 로컬 후보의 일치도 확인했다. 앞선 릴리스 근거를 덮어쓰지 않는다.
+
+## 2026-11-08 MCP 등록 목록 UI 로컬 개선, 미배포
+
+기준 HEAD `0f08e74` 위에 `delivery-write-view.ts`, `server.ts`와 관련 브라우저·HTTP 시험을 수정했다. Inline 단일 문서 스크롤, 크게 보기, fullscreen의 목록 공간 활용, 자동 연결 이름·주소 기본 표시를 제공한다. v2 URI와 인증된 v1 alias를 유지한다. 마지막 globals 소비 결과와 현재 표시 결과를 구분해 환경 이벤트가 후속 등록 결과를 되돌리지 않는다. 승인·부분 저장·줄임말·날짜 확인·정확한 재시도 계약은 유지한다.
+
+최종 브라우저18·SDK HTTP14개, Functions build/4파일lint/브라우저strict TS/diff check 통과. 운영·실제 데이터·환경·비밀정보 변경과 커밋은 없다. 실제 ChatGPT와 휴대전화 키보드는 미검증이다. 원본 workspace의 `docs/mcp-delivery-ui-20261108.md`와 `output/playwright/mcp-delivery-ui/`에 화면·독립 검토·검증을 남겼다. 이 worktree의 아래 운영1.15.1 상태와 로컬 변경을 구분한다.
+
 ## 2026-11-08 MCP 1.15.1 배포
 
 이 worktree의 `831b23a`를 `employeeMcp`만 배포했다. 최종 revision `employeemcp-00035-buy`, 트래픽100%와 업로드 소스130개 일치를 확인했다. 명세서·손글씨 사진과 직원 이름으로 내 납품처·오늘 납품처 등록을 준비하고 직접 승인한다. 기존 기록과 직원별 줄임말을 유지한다. [기능·권한 계약](mcp-delivery-registration.md)을 읽고 시작한다.

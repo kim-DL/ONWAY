@@ -11,6 +11,7 @@ import { CUSTOMER_VIEW_URI, PREVIOUS_CUSTOMER_VIEW_URI, LEGACY_CUSTOMER_VIEW_URI
 import { fixture } from "./fixture.js";
 import { PHOTO_VIEW_URI, PREVIOUS_PHOTO_VIEW_URI, LEGACY_PHOTO_VIEW_URI } from "../../src/mcp/photo-view.js";
 import { INVENTORY_WRITE_VIEW_URI } from "../../src/mcp/inventory-write-view.js";
+import { DELIVERY_WRITE_VIEW_URI, LEGACY_DELIVERY_WRITE_VIEW_URI } from "../../src/mcp/delivery-write-view.js";
 import { HttpsError } from "firebase-functions/v2/https";
 import { observeRead } from "../../src/shared/read-observation.js";
 import { stockProjection } from "../../src/mcp/queries.js";
@@ -46,6 +47,23 @@ async function start(toolTimeoutMs = 20_000) {
   return { ...f, origin, low, gallery, metrics, queries };
 }
 describe("Remote MCP over real HTTP", () => {
+  it("serves the current and existing delivery cards through the same authorization boundary", async () => {
+    const f = await start(), { exchange } = await f.setup(), tokens = await f.oauth.token(exchange);
+    const client = new Client({ name: "delivery-ui-resources", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${f.origin}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${tokens.access_token}` } } }) as Transport);
+    try {
+      const tool = (await client.listTools()).tools.find(row => row.name === "preview_delivery_registration")!;
+      expect(tool._meta).toMatchObject({ "openai/outputTemplate": DELIVERY_WRITE_VIEW_URI });
+      const current = (await client.readResource({ uri: DELIVERY_WRITE_VIEW_URI })).contents[0];
+      const existing = (await client.readResource({ uri: LEGACY_DELIVERY_WRITE_VIEW_URI })).contents[0];
+      expect(current).toMatchObject({ uri: DELIVERY_WRITE_VIEW_URI, mimeType: "text/html;profile=mcp-app",
+        _meta: { "openai/ui": { availableDisplayModes: ["inline", "fullscreen"] } } });
+      expect(existing).toMatchObject({ ...current, uri: LEGACY_DELIVERY_WRITE_VIEW_URI });
+      f.identity.verify.mockRejectedValue(new Error("revoked"));
+      await expect(client.readResource({ uri: DELIVERY_WRITE_VIEW_URI })).rejects.toThrow();
+      await expect(client.readResource({ uri: LEGACY_DELIVERY_WRITE_VIEW_URI })).rejects.toThrow();
+    } finally { await client.close(); }
+  });
   it("returns native image blocks through the SDK with no UI template and releases no batch after OAuth revocation", async () => {
     const f = await start(), { exchange } = await f.setup(), tokens = await f.oauth.token(exchange);
     const photo = vi.spyOn(f.queries, "photo").mockResolvedValue({ photoId: "c3bc6631-22fb-4f14-b622-bb852652c891", variant: "evidence",

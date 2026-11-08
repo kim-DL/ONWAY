@@ -12,7 +12,7 @@ import { McpQueries, STOCKTAKE_BASIS } from "./queries.js";
 import type { McpPrincipal } from "./authorization.js";
 import { MCP_SCOPE, MCP_WRITE_SCOPE, MCP_DELIVERY_SCOPE } from "./config.js";
 import { McpDeliveryWrites, deliveryPreviewInput, deliveryContinueInput, deliveryCommitInput, deliveryResultSchema, type DeliveryResponse } from "./delivery-write.js";
-import { DELIVERY_WRITE_VIEW_URI, DELIVERY_WRITE_VIEW_META, DELIVERY_WRITE_VIEW_HTML } from "./delivery-write-view.js";
+import { DELIVERY_WRITE_VIEW_URI, LEGACY_DELIVERY_WRITE_VIEW_URI, DELIVERY_WRITE_VIEW_META, DELIVERY_WRITE_VIEW_HTML } from "./delivery-write-view.js";
 import { PHOTO_VIEW_HTML, PHOTO_VIEW_META, PHOTO_VIEW_URI, PREVIOUS_PHOTO_VIEW_URI, LEGACY_PHOTO_VIEW_URI } from "./photo-view.js";
 import { MCP_VERSION, alertsResult, customerSearchResult, deliveryResult, deliverySummaryResult, galleryResult, latestEmployeeGalleryInput, latestEmployeeGalleryResult, recordSearchInput, recordSearchResult, lowStockResult,
   inventoryRecordsResult, photoCursorSchema, photoResult, productResult, productSearchResult, productsResult, inventoryOverviewResult, type McpToolName } from "./contracts.js";
@@ -132,9 +132,9 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
     await measureStage("authorization", reauthorize);
     return { contents: [{ uri: INVENTORY_WRITE_VIEW_URI, mimeType: "text/html;profile=mcp-app", text: INVENTORY_WRITE_VIEW_HTML, _meta: INVENTORY_WRITE_VIEW_META }] };
   });
-  server.registerResource("delivery-approval", DELIVERY_WRITE_VIEW_URI, { mimeType: "text/html;profile=mcp-app" }, async () => {
+  for (const [name, uri] of [["delivery-approval", DELIVERY_WRITE_VIEW_URI], ["delivery-approval-legacy", LEGACY_DELIVERY_WRITE_VIEW_URI]] as const) server.registerResource(name, uri, { mimeType: "text/html;profile=mcp-app" }, async () => {
     await measureStage("authorization", reauthorize);
-    return { contents: [{ uri: DELIVERY_WRITE_VIEW_URI, mimeType: "text/html;profile=mcp-app", text: DELIVERY_WRITE_VIEW_HTML, _meta: DELIVERY_WRITE_VIEW_META }] };
+    return { contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: DELIVERY_WRITE_VIEW_HTML, _meta: DELIVERY_WRITE_VIEW_META }] };
   });
   const deliveryData = (result: DeliveryResponse): CallToolResult => ({
     content: [{ type: "text", text: result.summary.state === "committed" ? result.summary.registeredCount ? "승인한 거래처를 등록했습니다." : "선택한 항목을 제외했습니다. 등록한 거래처는 없습니다." : "사진 등록 카드에서 대상과 연결 결과를 확인해주세요. 승인 전에는 납품처를 저장하지 않습니다." }],
