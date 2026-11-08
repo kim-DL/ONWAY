@@ -1,10 +1,10 @@
 # 급식길 개발 인수인계
 
-## 2026-11-08 MCP 1.15.0 배포
+## 2026-11-08 MCP 1.15.1 배포
 
-이 worktree의 `62cbeea`를 `employeeMcp`만 배포했다. revision `employeemcp-00032-vad`, 트래픽100%와 업로드 소스130개 일치를 확인했다. 명세서·손글씨 사진과 직원 이름으로 내 납품처·오늘 납품처 등록을 준비하고 직접 승인한다. 기존 기록과 직원별 줄임말을 유지한다. [기능·권한 계약](mcp-delivery-registration.md)을 읽고 시작한다.
+이 worktree의 `831b23a`를 `employeeMcp`만 배포했다. 최종 revision `employeemcp-00035-buy`, 트래픽100%와 업로드 소스130개 일치를 확인했다. 명세서·손글씨 사진과 직원 이름으로 내 납품처·오늘 납품처 등록을 준비하고 직접 승인한다. 기존 기록과 직원별 줄임말을 유지한다. [기능·권한 계약](mcp-delivery-registration.md)을 읽고 시작한다.
 
-단위892·demo 통합40·브라우저64개 통과. 업무 문서823개와 기존 별칭7개 해시 동일. 실제 명세서5/5 연결, 손글씨 자동5·확인7·잘못된 자동0. 실제 ChatGPT 추가 PIN 동의와 native 첨부 카드 관측은 대기 중이다. 원본 workspace `C:/Users/HOME/Desktop/onnuriway/docs/releases/2026-11-08-mcp-delivery-registration.md`와 `output/mcp-delivery/`가 배포 근거다.
+최초 단위892·demo 통합40·브라우저64개와 후속 진단/HTTP42개 통과. 업무 문서823개와 기존 별칭7개 해시 동일. 실제 MCP2장13행 자동6·확인7·원본 바이트 해시 일치, 실제 ChatGPT의 명세서1곳 매칭과 승인 카드 표시를 확인했다. 추가 PIN 동의 완료. 등록 승인은 누르지 않았다. 실제 첨부의 두 주소 형식 차이는 관측한3개 정확한 hostname만 허용해 수정했고 로컬 dotenv와 런타임을 동기화했다. 원본 workspace `C:/Users/HOME/Desktop/onnuriway/docs/releases/2026-11-08-mcp-delivery-registration.md`와 `output/mcp-delivery/`가 배포 근거다.
 
 아래는 이 worktree의 과거 인수인계다. PWA의 현행 운영 소스는 원본 workspace에서 별도로 관리한다. 이 오래된 기반의 PWA를 배포하면 안 된다.
 

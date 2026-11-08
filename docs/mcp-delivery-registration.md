@@ -25,6 +25,8 @@
 
 다운로드는 검토한 정확한 HTTPS hostname만 허용한다. 기본은 `files.oaiusercontent.com`이다. 실제 호스트 관측 뒤 `MCP_FILE_DOWNLOAD_HOSTS`로 필요한 정확한 hostname만 추가한다. URL credentials, 임의 IP, private/reserved DNS 응답, redirect를 거절한다. 검증한 공인 IP에 DNS를 고정하고 bearer를 파일 서버에 보내지 않는다.
 
+2026-11-08 실제 Codex·ChatGPT 첨부에서 `sdmntprkoreacentral.oaiusercontent.com`과 `oaisdmntprkoreacentral.blob.core.windows.net`을 관측했고 운영에는 위 기본 주소와 이 두 주소만 허용했다. 로컬 `functions/.env.onnuriway`도 같은3개 목록이다. 새 hostname을 임의로 추측하거나 Azure·OpenAI 전체 wildcard로 넓히지 않는다.1.15.1의 `mcp_delivery_photo_failed` WARNING은 실패 단계·정확한 hostname·허용한 응답 형식/상태만 남기며, URL 경로·query·file ID·사진·직원·키·원문 오류를 기록하지 않는다.
+
 파일 한 장은 원본20MB, JPEG·PNG·WebP, 압축 해제4천만 픽셀까지다. RAM에서 회전·2400px/JPEG88 정제 후 기존 `invoiceImage` 검증을 적용한다. 원본·EXIF·base64·URL·원본 file ID는 Firestore, Storage, 감사 로그에 쓰지 않는다. 추출 필드와 파일·요청 hash만 보관한다.
 
 전체 입력은20장·100행이다. 누적 상한을 넘는 파일은 결과에 실패로 남기고 앞선 결과를 보존한다. 이미100행을 채웠으면 남은 파일을 유료 인식하지 않는다. private 계획과 영구 receipt는 각각700KB를 넘기지 않는다. 전체 거래처 projection은 카드 `_meta`에만 전달하며 계획·receipt에 저장하지 않는다.
@@ -47,4 +49,4 @@ OCR 완료 후 계획 준비가 실패했으면 완료 lock만 읽어 복원한�
 
 Functions TypeScript build, 기존 MCP HTTP/OAuth 회귀, native descriptor·파일 경계 단위 테스트, 새 카드 Chromium/WebKit 테스트, demo Firebase emulator 등록 트랜잭션을 사용한다. 실행 명령은 `node scripts/test-mcp-emulator.mjs`와 `MCP_BROWSER_TEST=true` 상태의 `functions/tests/mcp/delivery-write.browser.test.ts`다. 테스트 provider와 파일 downloader는 합성 사진으로 주입하므로 유료 API를 호출하지 않는다.
 
-실제 ChatGPT 첨부 전달, 운영 allowlist hostname, 운영 secret 접근, 실제 인식 결과와 배포는 별도 관측이 필요하다. 합성 MCP HTTP 성공을 실제 호스트 첨부 성공으로 보고하지 않는다. 운영 데이터에 시험용 등록을 하지 않는다.
+실제 MCP의 명세서·손글씨2장 전달과 서버 수신 원본 바이트 해시 일치,13행 중 자동6·확인7, 실제 ChatGPT 명세서1곳 연결과 승인 카드 표시를 확인했다. 운영 secret 접근과3개 정확한 파일 hostname도 검증됐다. 이 관측은 합성 HTTP 시험과 구분한다. 운영 업무 목록에 시험용 등록은 하지 않았다. 자세한 시점·revision·실패 이력과 보존 해시는 원본 workspace의 배포 기록을 참조한다.
