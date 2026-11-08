@@ -209,7 +209,7 @@ describe.skipIf(!enabled)("MCP real Firebase boundaries (demo only)", () => {
     }) as Transport);
     try {
       const tools = (await client.listTools()).tools;
-      expect(tools).toHaveLength(19);
+      expect(tools).toHaveLength(22);
       const detail = await client.callTool({ name: "get_customer_details", arguments: { query: "합성 한빛초", sections: ["addresses", "contacts"] } });
       expect(detail.isError).not.toBe(true);
       expect(detail.structuredContent).toMatchObject({ resolution: "resolved", customer: { customerId,

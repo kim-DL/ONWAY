@@ -1,6 +1,7 @@
 export const MCP_SCOPE = "geupsikgil:read";
 export const MCP_WRITE_SCOPE = "geupsikgil:inventory.write";
-export const MCP_SCOPES = [MCP_SCOPE, MCP_WRITE_SCOPE] as const;
+export const MCP_DELIVERY_SCOPE = "geupsikgil:delivery.write";
+export const MCP_SCOPES = [MCP_SCOPE, MCP_WRITE_SCOPE, MCP_DELIVERY_SCOPE] as const;
 export function validMcpScope(value: string): boolean {
   const parts = value.split(" ");
   return parts.includes(MCP_SCOPE) && new Set(parts).size === parts.length

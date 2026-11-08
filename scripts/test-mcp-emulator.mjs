@@ -8,5 +8,5 @@ const env = { ...process.env, GCLOUD_PROJECT: "demo-onnuriway", GOOGLE_CLOUD_PRO
 const build = spawnSync(process.execPath, ["node_modules/typescript/bin/tsc", "--project", "functions/tsconfig.json"], { env, stdio: "inherit" });
 if (build.status !== 0) process.exit(build.status ?? 1);
 const result = spawnSync(process.execPath, ["--import", "./scripts/firebase-emulator-loopback.mjs", "node_modules/firebase-tools/lib/bin/firebase.js", "emulators:exec", "--config", "firebase.mcp.json", "--only", "auth,firestore,storage,functions,hosting",
-  "--project", "demo-onnuriway", '"' + process.execPath + '" node_modules/vitest/vitest.mjs run functions/tests/mcp/emulator.test.ts functions/tests/mcp/inventory-write.emulator.test.ts --maxWorkers=1'], { env, stdio: "inherit" });
+  "--project", "demo-onnuriway", '"' + process.execPath + '" node_modules/vitest/vitest.mjs run functions/tests/mcp/emulator.test.ts functions/tests/mcp/inventory-write.emulator.test.ts functions/tests/mcp/delivery-write.emulator.test.ts --maxWorkers=1'], { env, stdio: "inherit" });
 process.exit(result.status ?? 1);

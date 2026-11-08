@@ -175,12 +175,12 @@ export class McpOAuth {
     return family.principal;
   }
   /** Stable session-family binding for previews; refresh does not invalidate a pending approval. */
-  async writeAuthorization(bearer: string) {
+  async writeAuthorization(bearer: string, requiredScope = MCP_WRITE_SCOPE) {
     const tokenKey = `access-${hash(bearer)}`;
     const token = await this.store.get<Token>(tokenKey);
     check(this.live(token) && token, "invalid_token", 401);
     const familyKey = `family-${hash(token.familyId)}`;
-    return { binding: familyKey, canWrite: token.scope.split(" ").includes(MCP_WRITE_SCOPE),
+    return { binding: familyKey, canWrite: token.scope.split(" ").includes(requiredScope), consentScopes: [...new Set([...token.scope.split(" "), requiredScope])],
       check: async (transaction: Transaction) => {
         // Check consent/revocation/expiry in the SAME transaction as stock, audit and receipt.
         const db = getAdminFirestore();
@@ -191,7 +191,7 @@ export class McpOAuth {
           && currentToken.familyId === token.familyId && currentToken.clientId === family.clientId
           && currentToken.resource === this.config.resource && family.resource === this.config.resource
           && currentToken.scope === family.scope, "invalid_token", 401);
-        if (!family.scope.split(" ").includes(MCP_WRITE_SCOPE)) throw new HttpsError("permission-denied", "Write consent required");
+        if (!family.scope.split(" ").includes(requiredScope)) throw new HttpsError("permission-denied", "Write consent required", { reason: requiredScope === MCP_WRITE_SCOPE ? "mcp-write-consent" : "mcp-delivery-consent" });
       } };
   }
   async revoke(input: unknown) {

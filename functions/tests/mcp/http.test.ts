@@ -173,6 +173,7 @@ describe("Remote MCP over real HTTP", () => {
     try {
       await client.listTools();
       await vi.waitFor(() => expect(f.metrics.some((m) => m.rpcMethod === "notifications/initialized")).toBe(true));
+      await vi.waitFor(() => expect(f.metrics.some((m) => m.route === "/mcp" && m.httpStatus === 405)).toBe(true));
       const order: string[] = [];
       f.identity.verify.mockImplementation(async () => { order.push("verify"); });
       f.low.mockImplementation(async () => { order.push("query"); return emptyLowStock; });
@@ -295,9 +296,9 @@ describe("Remote MCP over real HTTP", () => {
       expect(client.getServerVersion()).toMatchObject({ title: "온누리종합식품",
         icons: [{ src: `${f.origin}/onnuri-icon-v1.png`, mimeType: "image/png", sizes: ["1254x1254"] }] });
       const listed = await client.listTools();
-      expect(listed.tools).toHaveLength(19);
+      expect(listed.tools).toHaveLength(22);
       expect(listed.tools.every((tool) => tool.outputSchema?.type === "object")).toBe(true);
-      expect(listed.tools.filter((tool) => !["preview_inventory_change", "commit_inventory_change"].includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint === false)).toBe(true);
+      expect(listed.tools.filter((tool) => !["preview_inventory_change", "commit_inventory_change", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"].includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint === false)).toBe(true);
       expect(listed.tools.find((tool) => tool.name === "get_delivery_photo")?._meta).toMatchObject({
         ui: { resourceUri: PHOTO_VIEW_URI, visibility: ["model", "app"] }, "openai/widgetAccessible": true });
       // ChatGPT rejects an app-only tool during connection unless its legacy output template is present.

@@ -69,9 +69,15 @@ for (const engine of ["chromium", "webkit"] as const) describe.skipIf(process.en
     await expectBrowser(page.getByRole("status")).toContainText("길게 눌러 복사");
     expect(await page.locator("#server-url").evaluate((input: HTMLInputElement) => input.value.slice(input.selectionStart!, input.selectionEnd!))).toBe(endpoint);
   });
-  it("supports keyboard navigation and reduced motion without pointer animation", async () => {
+  it("supports skip-link keyboard activation and reduced motion without pointer animation", async () => {
     const { page } = await mount(1440, 1000, "reduce");
-    await page.keyboard.press("Tab"); await expectBrowser(page.locator(".skip")).toBeFocused();
+    await page.keyboard.press("Tab");
+    if (engine === "webkit" && process.platform === "win32") {
+      // Windows WebKit's default Tab cycle includes form controls but excludes links.
+      await expectBrowser(page.locator(".primary")).toBeFocused();
+      await page.locator(".skip").focus();
+    }
+    await expectBrowser(page.locator(".skip")).toBeFocused();
     await page.keyboard.press("Enter"); expect(new URL(page.url()).hash).toBe("#main");
     await page.locator(".visual").hover();
     expect(await page.locator(".scene").evaluate((element: HTMLElement) => element.style.transform)).toBe("");

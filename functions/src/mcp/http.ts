@@ -4,7 +4,8 @@ import express, { type ErrorRequestHandler } from "express";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { LoginRejectedError } from "../auth/login-service.js";
-import { MCP_SCOPE, MCP_WRITE_SCOPE, MCP_SCOPES } from "./config.js";
+import { MCP_SCOPE, MCP_WRITE_SCOPE, MCP_DELIVERY_SCOPE, MCP_SCOPES } from "./config.js";
+import type { McpDeliveryWrites } from "./delivery-write.js";
 import { McpOAuth, OAuthError } from "./oauth.js";
 import { createMcpServer } from "./server.js";
 import type { McpQueries } from "./queries.js";
@@ -13,10 +14,11 @@ import { mcpTelemetry, type MetricSink } from "./telemetry.js";
 import { measureStage } from "../shared/read-observation.js";
 
 function loginPage(flow: string, scope: string, nonce: string) {
+  const delivery = scope.split(" ").includes(MCP_DELIVERY_SCOPE);
   return `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/onnuri-icon-v1.png" type="image/png"><title>급식길 연결</title>
 <style>body{font:18px system-ui;max-width:440px;margin:12vh auto;padding:24px;color:#172033}input,button{box-sizing:border-box;width:100%;padding:14px;font:inherit;margin-top:16px}button{background:#172033;color:white;border:0;border-radius:8px}p{line-height:1.6}</style>
-<img src="/onnuri-icon-v1.png" alt="온누리종합식품" width="80" height="80"><h1>급식길 연결</h1><p>기존 직원 PIN으로 확인합니다. 연결한 클라이언트에서 거래처, 재고, 최근 납품사진을 조회할 수 있습니다. ${scope.split(" ").includes(MCP_WRITE_SCOPE) ? "재고 변경은 변경 전후 미리보기에서 직접 승인할 때만 실행합니다." : "업무 데이터 변경은 허용하지 않습니다."}</p>
-<form method="post" action="/authorize"><input type="hidden" name="flow" value="${flow}"><input type="hidden" name="consent" value="allow"><label for="pin">직원 PIN</label><input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="off" required><button type="submit">확인하고 ${scope.split(" ").includes(MCP_WRITE_SCOPE) ? "조회·재고 변경" : "조회"} 연결 허용</button><p id="status" role="status" aria-live="polite"></p></form><p>PIN은 이 확인 화면에서만 사용됩니다. 취소하려면 창을 닫으세요.</p>
+<img src="/onnuri-icon-v1.png" alt="온누리종합식품" width="80" height="80"><h1>급식길 연결</h1><p>기존 직원 PIN으로 확인합니다. 연결한 클라이언트에서 거래처, 재고, 최근 납품사진을 조회할 수 있습니다. ${scope.split(" ").includes(MCP_WRITE_SCOPE) ? "재고 변경은 변경 전후 미리보기에서 직접 승인할 때만 실행합니다." : delivery ? "" : "업무 데이터 변경은 허용하지 않습니다."} ${delivery ? "사진 인식 후 직접 승인하면 내 납품처·오늘 납품처와 줄임말 기억에 추가합니다. 배정 권한이 있으면 지정한 다른 직원의 목록과 줄임말에도 추가할 수 있습니다. 사진은 저장하지 않습니다." : ""}</p>
+<form method="post" action="/authorize"><input type="hidden" name="flow" value="${flow}"><input type="hidden" name="consent" value="allow"><label for="pin">직원 PIN</label><input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="off" required><button type="submit">확인하고 ${["조회", ...(scope.split(" ").includes(MCP_WRITE_SCOPE) ? ["재고 변경"] : []), ...(delivery ? ["납품처 등록"] : [])].join("·")} 연결 허용</button><p id="status" role="status" aria-live="polite"></p></form><p>PIN은 이 확인 화면에서만 사용됩니다. 취소하려면 창을 닫으세요.</p>
 <script nonce="${nonce}">(()=>{const form=document.querySelector('form'),button=form.querySelector('button'),status=document.getElementById('status');let submitted=false;form.addEventListener('submit',event=>{if(submitted){event.preventDefault();return;}submitted=true;button.disabled=true;status.textContent='연결을 확인하고 있습니다. 잠시 기다려 주세요.';});window.addEventListener('pageshow',event=>{if(event.persisted){submitted=true;button.disabled=true;form.querySelector('#pin').value='';status.textContent='이 인증 화면은 다시 사용할 수 없습니다. ChatGPT에서 다시 연결해 주세요.';}});})();</script></html>`;
 }
 function authorizationErrorPage(status: number) {
@@ -28,7 +30,7 @@ function authorizationErrorPage(status: number) {
   return `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>급식길 연결 확인</title><style>body{font:18px system-ui;max-width:440px;margin:12vh auto;padding:24px;color:#172033;line-height:1.6}</style><h1>연결을 다시 확인해 주세요</h1><p>${message}</p><p>이 화면을 새로고침하거나 PIN을 다시 제출하지 마세요.</p></html>`;
 }
 export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => string, queries?: McpQueries,
-  options: { metricSink?: MetricSink; toolTimeoutMs?: number } = {}) {
+  options: { metricSink?: MetricSink; toolTimeoutMs?: number; deliveryCommands?: McpDeliveryWrites } = {}) {
   const app = express();
   const { config } = oauth;
   const allowedOrigins = new Set([config.origin, ...config.allowedRedirectUris.map((uri) => new URL(uri).origin)]);
@@ -50,12 +52,19 @@ export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => str
     if (req.method === "OPTIONS") { res.status(204).end(); return; }
     // Functions pre-parses bodies. Check its rawBody too, before trusting Express's parser limit.
     const raw = (req as express.Request & { rawBody?: Buffer }).rawBody;
-    if ((raw?.length ?? 0) > 16_384 || Number(req.get("content-length") ?? 0) > 16_384) {
+    const limit = req.method === "POST" && req.path === "/mcp" ? 524_288 : 16_384;
+    if ((raw?.length ?? 0) > limit || Number(req.get("content-length") ?? 0) > limit) {
       res.status(413).json({ error: "request_too_large" }); return;
     }
     next();
   });
-  app.use(express.json({ limit: "16kb" }));
+  app.use(express.json({ limit: "512kb" }));
+  app.use((req, res, next) => {
+    const fileTool = req.path === "/mcp" && req.body?.method === "tools/call"
+      && ["preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"].includes(req.body?.params?.name);
+    if (!fileTool && Buffer.byteLength(JSON.stringify(req.body ?? {})) > 16_384) { res.status(413).json({ error: "request_too_large" }); return; }
+    next();
+  });
   app.use(express.urlencoded({ extended: false, limit: "4kb", parameterLimit: 20 }));
   const protectedMetadata = { resource: config.resource, authorization_servers: [config.origin],
     scopes_supported: MCP_SCOPES, bearer_methods_supported: ["header"], resource_name: "급식길 사내 업무" };
@@ -110,7 +119,10 @@ export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => str
     if (req.method !== "POST") { res.set("Allow", "POST").status(405).end(); return; }
     // Stateless Streamable HTTP: no affinity, in-memory session or long SSE connection required.
     const server = createMcpServer(actor, () => oauth.authenticate(token), queries, options.toolTimeoutMs, true, { publicOrigin: config.origin,
-      resourceMetadata: `${config.origin}/.well-known/oauth-protected-resource/mcp`, authorization: () => oauth.writeAuthorization(token) });
+      resourceMetadata: `${config.origin}/.well-known/oauth-protected-resource/mcp`, authorization: () => oauth.writeAuthorization(token),
+      deliveryAuthorization: () => oauth.writeAuthorization(token, MCP_DELIVERY_SCOPE),
+      consentScopes: async (scope) => (await oauth.writeAuthorization(token, scope)).consentScopes,
+      ...(options.deliveryCommands ? { deliveryCommands: options.deliveryCommands } : {}) });
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     res.on("close", () => { void transport.close(); void server.close(); });
     // SDK 1.32 declares optional callbacks as unions with undefined; runtime conforms to Transport.
