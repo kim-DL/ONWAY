@@ -1,5 +1,11 @@
 # 급식길 개발 인수인계
 
+## 2026-11-08 MCP 1.15.2 운영 반영 완료
+
+`fc6b53c`를 employeeMcp만 배포했다. revision `employeemcp-00036-wag` 준비 완료·트래픽100%·업로드130개 일치, 다른81서버·PWA/MCP Hosting·환경·비밀정보 연결 동일. 전체 MCP 브라우저76개와 SDK HTTP14개 통과. ChatGPT의 도구 새로 고침 후 실제2장13행 새 카드와 크게/작게 보기 전환을 확인했다. 확대 후 최종 캡처는 timeout이므로 DOM 패널 전환 근거와 구분한다.
+
+검증 중 사용자가 직접13곳 등록을 승인했다고 확인했다. 해당 납품 목록2개 변경을 그대로 보존했고, 나머지821개 업무 문서와 기존 별칭7개 해시는 동일하다. 원본 workspace의 `docs/releases/2026-11-08-mcp-delivery-ui.md`와 `output/mcp-delivery-ui-release/`가 최종 근거다. 아래 후보·미배포 단계 기록과 구분한다.
+
 ## 2026-11-08 MCP 1.15.2 릴리스 후보
 
 사용자가 MCP UI의 최종 점검·배포·실제 ChatGPT 확인을 승인했다. `employeeMcp`만 배포하며 Hosting과 환경·비밀정보는 변경하지 않는다. 위젯 v2와 v1 alias, 넓은 목록 및 모드 전환 상태 보존이 후보 범위다. 현재 운영 소스130개와 비교해 UI·리소스 alias·버전3개 파일만 바뀌며 나머지127개는 같다. 신규/기존 SDK HTTP14개와 전체 MCP 브라우저76개 통과, 조건부1개 제외, Functions build/lint 통과. 실제 배포와 ChatGPT 검증은 아직 진행 전이다.
