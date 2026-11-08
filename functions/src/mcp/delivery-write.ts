@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Timestamp, type Firestore, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
+import { warn } from "firebase-functions/logger";
 import { z } from "zod";
 import { verifyCustomerTransactionActor } from "../customer/customer-authorization.js";
 import { deliveryDateKeyInSeoul } from "../delivery-photo/delivery-photo-service.js";
@@ -9,7 +10,7 @@ import { preparedRegistrationSchema, registrationDecisionSchema, registrationOwn
 import { getAdminFirestore } from "../shared/firebase-admin.js";
 import type { McpPrincipal } from "./authorization.js";
 import type { InventoryWriteAuthorization } from "./inventory-write.js";
-import { deliveryFileSchema, downloadDeliveryFile, prepareDeliveryFile, type DeliveryFile } from "./delivery-files.js";
+import { deliveryFileSchema, downloadDeliveryFile, prepareDeliveryFile, photoFailureDiagnostic, type DeliveryFile, type PhotoFailureStage } from "./delivery-files.js";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const targetSchema = z.object({ employeeId: id.optional(), employeeName: z.string().trim().min(1).max(120).optional() }).strict()
@@ -180,16 +181,21 @@ export class McpDeliveryWrites {
     if ("stale" in claimed || !claimed.selected.length && claimed.plan.files.some((f) => f.state === "processing")) return this.response(planId, claimed.plan, token, files);
     const signal = AbortSignal.timeout(39_000);
     const results = await Promise.all(claimed.selected.map(async (source): Promise<{ source: FileState; recognized: RegistrationSource | null; message: string; unknown: boolean }> => {
+      const file = files.find((f) => hash(f.file_id) === source.key)!;
+      let stage: PhotoFailureStage = "download";
       try {
-        const file = files.find((f) => hash(f.file_id) === source.key)!;
         const bytes = await this.download(file, AbortSignal.any([signal, AbortSignal.timeout(8_000)]), this.allowedFileHosts);
+        stage = "prepare";
         const prepared = await prepareDeliveryFile(bytes, file.mime_type);
+        stage = "authorization";
         await this.db.runTransaction((tx) => this.authorize(tx, actor, authorization, claimed.plan.owner));
+        stage = "recognition";
         const extraction = await this.planning.readRegistrationPhoto(prepared.image, prepared.contentHash,
           uuid(`${planId}:${source.key}`), claimed.plan.date, actor, signal);
         if (!extraction.rows.length) return { source, recognized: null, unknown: false, message: "거래처 목록을 찾지 못했어요. 상호가 보이도록 다시 촬영해주세요." };
         return { source, recognized: { sourceId: source.sourceId, contentHash: prepared.contentHash, extraction } satisfies RegistrationSource, message: "", unknown: false };
       } catch (error) {
+        warn("mcp_delivery_photo_failed", photoFailureDiagnostic(stage, error, file.download_url));
         const uncertain = signal.aborted || error instanceof HttpsError && ["unavailable", "deadline-exceeded"].includes(error.code);
         return { source, recognized: null, unknown: uncertain, message: uncertain ? "분석 결과를 확인하지 못했어요. 자동 재분석하지 않았어요." : "사진을 처리하지 못했어요. 다시 첨부해서 새 요청으로 진행해주세요." };
       }
