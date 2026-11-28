@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { edgeDetail, focusRegion } from "./capture-focus";
+import { edgeDetail, focusRegion, sameFaceSample } from "./capture-focus";
 import { paintFocusEdges } from "./focus-guide";
 
 function bars(width: number, height: number, sharp: boolean) {
@@ -21,6 +21,17 @@ it("distinguishes fine type from softened edges at the same sampling scale", () 
   expect(edgeDetail(sharp, 128, 96).detail).toBeGreaterThan(edgeDetail(soft, 128, 96).detail);
   expect(edgeDetail(new Uint8ClampedArray(sharp.length), 128, 96)).toEqual({ detail: 0, contrast: 0 });
 });
+it("recognizes a repeated face despite an exposure shift and distinguishes a new printed area or colour", () => {
+  const face = bars(48, 24, true);
+  const brighter = face.map((v, i) => i % 4 === 3 ? 255 : v + 15);
+  expect(sameFaceSample(face, brighter)).toBe(true);
+  const next = face.slice();
+  for (let i = 0; i < next.length / 2; i += 4) next[i] = 255 - next[i]!;
+  expect(sameFaceSample(face, next)).toBe(false);
+  expect(sameFaceSample(next, face)).toBe(false);
+  expect(sameFaceSample(face, new Uint8ClampedArray())).toBe(false);
+});
+
 it("tracks visible edges near the subject without altering the camera pixels", () => {
   const frame = bars(128, 96, true), original = frame.slice(), overlay = new Uint8ClampedArray(frame.length);
   paintFocusEdges(frame, 128, 96, { x: .75, y: .5 }, overlay);

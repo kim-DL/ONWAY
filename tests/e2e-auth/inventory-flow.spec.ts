@@ -1153,6 +1153,86 @@ test("AI scan registration reads the exact frozen portrait frame and preserves t
   await expect(review.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
 });
 
+test("AI scan registration collects three package faces on one live camera and lets staff choose an inner pack", async ({ page }) => {
+  await login(page, PHASE3_TEST_PINS.delivery);
+  await page.evaluate(() => {
+    const state = document.documentElement.dataset;
+    state.packageFace = "1"; state.cameraStarts = "0";
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: async () => {
+      state.cameraStarts = String(Number(state.cameraStarts) + 1);
+      const canvas = document.createElement("canvas"); canvas.width = 720; canvas.height = 1000;
+      const ctx = canvas.getContext("2d")!;
+      function paint() {
+        const face = Number(state.packageFace);
+        ctx.fillStyle = ["", "#f1ece4", "#d0ead1", "#b9cee6"][face]!;
+        ctx.fillRect(0, 0, 720, 1000);
+        ctx.fillStyle = "#162738"; ctx.font = "bold 35px sans-serif";
+        const line = ["", "현장 봉지면", "총 내용량 600 g / 120 g × 5봉지", "소비기한 2030.05.01"][face]!;
+        for (let y = 245; y < 770; y += 57) ctx.fillText(line, 210 - face * 35, y);
+      }
+      paint();
+      const stream = canvas.captureStream(16);
+      const timer = setInterval(() => { if (stream.getVideoTracks()[0]!.readyState === "ended") clearInterval(timer); else paint(); }, 60);
+      return stream;
+    } });
+  });
+  const print = (value: string, quote = value) => ({ value, quote });
+  const blank = { kind: "single", name: null, manufacturer: null, origin: null, casePack: null, expiry: null, innerContents: null, netContent: null };
+  const images: string[] = [];
+  let saves = 0;
+  page.on("request", request => { if (request.method() === "POST" && /\/saveInventoryProduct(?:WithManufacturer)?$/.test(request.url())) saves++; });
+  await page.route("**/analyzeInventoryProductLabel", route => {
+    if (route.request().method() !== "POST") return route.continue();
+    const data = route.request().postDataJSON().data as { fileBase64: string };
+    images.push(createHash("sha256").update(Buffer.from(data.fileBase64, "base64")).digest("hex"));
+    const result = images.length === 1 ? { ...blank, name: print("현장 봉지면"), netContent: print("0.6 kg") }
+      : images.length === 2 ? { ...blank, name: print("현장 봉지라면"), netContent: print("600 g"), innerContents: print("120 g×5봉지"), origin: print("대한민국", "제품 원산지 대한민국") }
+      : { ...blank, expiry: print("2030-05-01", "소비기한 2030.05.01") };
+    return route.fulfill({ json: { result }, headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
+  });
+  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  const camera = page.getByRole("dialog", { name: "제품 스캔", exact: true });
+  await camera.getByRole("button", { name: "비추며 AI 인식" }).click();
+  await expect(camera.getByText("현장 봉지면 · 0.6 kg", { exact: true })).toBeVisible();
+  const track = await camera.locator("video").evaluateHandle(video => ((video as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]!);
+  const next = camera.getByRole("button", { name: "다른 면 읽기" });
+  await next.click();
+  await expect(camera.getByText(/방금 읽은 화면이에요/)).toBeVisible();
+  expect(images).toHaveLength(1);
+  await camera.getByRole("button", { name: "자동 포착 취소" }).click();
+  await expect(camera.getByText("현장 봉지면 · 0.6 kg", { exact: true })).toBeVisible();
+  await next.click();
+  await page.evaluate(() => { document.documentElement.dataset.packageFace = "2"; });
+  await expect(camera.getByText(/앞서 읽은 값 ‘현장 봉지면’.*새로 읽은 값 ‘현장 봉지라면’/)).toBeVisible();
+  await expect(next).toHaveCount(0);
+  await camera.getByRole("button", { name: "같은 제품이에요" }).click();
+  await expect(camera.getByRole("status").filter({ hasText: "같은 제품으로 확인했어요" })).toBeVisible();
+  await next.click();
+  await page.evaluate(() => { document.documentElement.dataset.packageFace = "3"; });
+  await expect(camera.getByRole("status").filter({ hasText: "2030-05-01" })).toBeVisible();
+  await expect(next).toHaveCount(0);
+  expect(new Set(images).size).toBe(3); expect(images).toHaveLength(3);
+  expect(await page.locator("html").getAttribute("data-camera-starts")).toBe("1");
+  expect(await track.evaluate(t => t.readyState)).toBe("live");
+  await camera.getByRole("button", { name: "등록 초안 확인" }).click();
+  await expect.poll(() => track.evaluate(t => t.readyState)).toBe("ended");
+  const draft = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
+  await expect(draft.getByLabel(/품목명.*필수/)).toHaveValue("현장 봉지면");
+  await expect(draft.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue("2030-05-01");
+  await expect(draft.getByRole("button", { name: "규격 선택하기", exact: true })).toBeVisible();
+  const units = draft.getByRole("group", { name: "규격에 적용할 포장" });
+  const single = units.getByRole("button", { name: "한 봉지 120 g" });
+  const bundle = units.getByRole("button", { name: "5봉지 묶음 600 g" });
+  await expect(single).toHaveAttribute("aria-pressed", "false");
+  await expect(bundle).toHaveAttribute("aria-pressed", "false");
+  await bundle.click();
+  await expect(draft.getByLabel("규격 직접입력")).toHaveValue("600 g · 120 g×5봉지");
+  await single.click();
+  await expect(draft.getByLabel("규격 직접입력")).toHaveValue("120 g");
+  await expect(draft.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
+  expect(saves).toBe(0);
+});
+
 test("AI scan registration reads a steady live frame once and recovers printed fields from the same photograph", async ({ page }) => {
   const token = await login(page, PHASE3_TEST_PINS.delivery);
   const maker = "상세표시 검증제조";
@@ -1247,7 +1327,8 @@ test("AI scan registration matches a printed size, follows staff corrections and
     if (route.request().method() !== "POST") return route.continue();
     reads++;
     return route.fulfill({ headers, json: { result: { kind: "single", name: { value: name, quote: name }, manufacturer: null,
-      netContent: { value: "750 g", quote: "내용량 750 g" }, expiry: null, casePack: null, innerContents: null, origin: null } } });
+      netContent: { value: "750 g", quote: "내용량 750 g" }, expiry: reads > 1 ? { value: "2030-05-01", quote: "소비기한 2030.05.01" } : null,
+      casePack: null, innerContents: null, origin: null } } });
   });
   await login(page, PHASE3_TEST_PINS.delivery);
   await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
@@ -1267,6 +1348,38 @@ test("AI scan registration matches a printed size, follows staff corrections and
   await expect(large).toBeVisible();
   await expect(review.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
   expect(reads).toBe(1);
+  let lookups = 0;
+  await page.route("**/lookupInventoryBarcode", route => {
+    if (route.request().method() !== "POST") return route.continue();
+    lookups++;
+    return route.fulfill({ headers, json: { result: { status: "missing" } } });
+  });
+  await page.evaluate(() => {
+    Object.defineProperty(window, "BarcodeDetector", { configurable: true, value: class {
+      static async getSupportedFormats() { return ["ean_13"]; }
+      async detect() { return [{ format: "ean_13", rawValue: "4006381333931" }]; }
+    } });
+  });
+  async function scanOtherSize() {
+    await review.getByRole("button", { name: "다른 면 촬영" }).click();
+    await page.getByRole("dialog", { name: "제품 스캔", exact: true }).locator('input[type=file]:not([capture])')
+      .setInputFiles({ name: "other-size.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
+  }
+  await scanOtherSize();
+  await expect(review.getByText("내용량이 다르게 읽혔어요")).toBeVisible();
+  await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue("");
+  await review.getByRole("button", { name: "새 후보 제외" }).click();
+  await expect(review.getByLabel("규격 직접입력")).toHaveValue("1.2 kg");
+  await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue("");
+  expect(reads).toBe(2);
+  expect(lookups).toBe(0);
+  await scanOtherSize();
+  await expect(review.getByText("내용량이 다르게 읽혔어요")).toBeVisible();
+  expect(lookups).toBe(0);
+  await review.getByRole("button", { name: "같은 품목 · 후보 확인" }).click();
+  await expect.poll(() => lookups).toBe(1);
+  await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue("2030-05-01");
+  await expect(review.getByLabel("규격 직접입력")).toHaveValue("1.2 kg");
   expect(saves).toBe(0);
 });
 
@@ -1405,6 +1518,8 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   await review.getByRole("button", { name: "사진 글씨 확대 판독" }).click();
   const region = page.getByRole("dialog", { name: "사진 글씨 확대 판독" });
   await region.getByLabel("촬영 사진").selectOption({ label: "1번 사진" });
+  await expect(region.getByLabel("읽을 항목")).toHaveValue("all");
+  await region.getByLabel("읽을 항목").selectOption("lot");
   await region.getByRole("button", { name: "범위 좁히기" }).click();
   const image = region.getByRole("button", { name: "판독 영역 위치, 방향키로 이동" });
   const picture = (await image.boundingBox())!;

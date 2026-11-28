@@ -9,7 +9,7 @@ import { inventoryRepository } from "./inventory-repository";
 import { useInventoryEditorReady } from "./use-inventory-editor-ready";
 import type { InventoryManufacturerCurrent } from "./inventory-manufacturer-picker";
 import type { ScanBarcodeLink } from "@/domain/inventory-scan";
-import { autoFillAllowed, editorValue, sameText, type Suggestion } from "./scan/review-model";
+import { autoFillAllowed, editorValue, needsPackChoice, sameText, type Suggestion } from "./scan/review-model";
 import { FormFooter, LotFields, QuantityFields, blankLot, useInventoryAction, validLotDraft, type InventoryProductEditorProps } from "./inventory-forms";
 import styles from "./inventory.module.css";
 import formStyles from "./inventory-form.module.css";
@@ -76,6 +76,10 @@ export function InventoryProductEditorImpl({ product, location, canCreateManufac
     const field = item.field;
     if (!explicit && field === "manufacturer") {
       if (!draft.manufacturer && !edits.has(field) && item.source.startsWith("사진 ")) setPrintedMaker(item.value);
+      return;
+    }
+    if (!explicit && needsPackChoice(item, draft.specification, edits.has("specification"))) {
+      setDraft(old => needsPackChoice(item, old.specification, edits.has("specification")) ? { ...old, specification: "" } : old);
       return;
     }
     if (!explicit && !autoFillAllowed(item, editorValue(field, draft, initialLot), edits.has(field))) return;

@@ -76,7 +76,7 @@ export function focusPoint(video: HTMLVideoElement, x: number, y: number): Point
   return point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1 ? point : null;
 }
 
-export default function CameraLensControls({ track, video, focusTarget: focusTargetRef, disabled, showEdges, onNative }: { onNative: () => void; showEdges: boolean; track: MediaStreamTrack; video: RefObject<HTMLVideoElement | null>; focusTarget: RefObject<Point>; disabled: boolean }) {
+export default function CameraLensControls({ track, video, focusTarget: focusTargetRef, disabled, showEdges, onNative }: { onNative: (() => void) | undefined; showEdges: boolean; track: MediaStreamTrack; video: RefObject<HTMLVideoElement | null>; focusTarget: RefObject<Point>; disabled: boolean }) {
   const [control] = useState(() => cameraLens(track));
   const [lens, setLens] = useState(control);
   const { torchOn: torch, zoom } = lens;
@@ -135,7 +135,7 @@ export default function CameraLensControls({ track, video, focusTarget: focusTar
       disabled={disabled || waiting} onClick={focus}><span className={styles.focusHint}>{lens.canPoint ? "글씨를 눌러 초점" : "눌러서 자동 초점"}</span>
       {point && !disabled && <span className={styles.imageBounds} aria-hidden="true"><i className={styles.focusRing} style={{ left: point.x * 100 + "%", top: point.y * 100 + "%" }} /></span>}
     </button>}
-    {!disabled && (lens.levels.length < 2 || !lens.canPoint && lens.pointMode !== "single-shot") && <button type="button" className={styles.nativeLens} onClick={onNative}>기본 카메라에서 줌·초점</button>}
+    {!disabled && onNative && (lens.levels.length < 2 || !lens.canPoint && lens.pointMode !== "single-shot") && <button type="button" className={styles.nativeLens} onClick={onNative}>기본 카메라에서 줌·초점</button>}
     <div className={styles.lensTools}>
       {lens.hasTorch && <button type="button" aria-label="손전등" aria-pressed={torch} disabled={disabled || waiting}
         onClick={() => void change({ torch: !torch }, "손전등을 켜거나 끌 수 없어요.")}>손전등 {torch ? "끄기" : "켜기"}</button>}

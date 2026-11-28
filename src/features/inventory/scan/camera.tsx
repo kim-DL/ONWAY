@@ -23,6 +23,8 @@ interface CameraProps {
   onCapture: (source: File, barcode?: string, original?: Blob) => void;
   onLiveRead?: import("./live-read").ReadLivePhoto;
   localOnly?: boolean;
+  nextFaceHint?: string | undefined;
+  confirmation?: import("./live-read").FaceConfirmation | undefined;
   onCode: (code: string) => void;
   onClose: () => void;
   hint?: string;
@@ -35,7 +37,7 @@ const aimText: Record<AimState, string> = {
   glare: "빛이 반사되면 각도를 조금 바꿔주세요",
 };
 
-export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, onCode, onClose, hint }: CameraProps) {
+export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, nextFaceHint, confirmation, onCode, onClose, hint }: CameraProps) {
   const video = useRef<HTMLVideoElement>(null);
   const focusTarget = useRef({ x: .5, y: .5 });
   const still = useRef<HTMLCanvasElement>(null);
@@ -52,7 +54,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
   const [work, setWork] = useState<"idle" | "openingFile" | "captured">("idle");
   const [error, setError] = useState("");
   const [manual, setManual] = useState(false);
-  const [livePhase, setLivePhase] = useState<"idle" | "aiming" | "reading">("idle");
+  const [livePhase, setLivePhase] = useState<import("./live-read").LivePhase>("idle");
   const [code, setCode] = useState("");
   const [invalidCode, setInvalidCode] = useState(false);
   const codeId = useId();
@@ -72,7 +74,8 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
   const live = stream.status.kind === "ready";
   const occupied = work !== "idle" || !!frozen;
   const lensBusy = occupied || livePhase === "reading";
-  const busy = lensBusy || livePhase === "aiming";
+  const guidePaused = lensBusy || livePhase === "done";
+  const busy = guidePaused || livePhase === "aiming";
 
   useEffect(() => {
     if (!readScanMuted()) feedback.unlock();
@@ -82,7 +85,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
     if (manual) numberInput.current?.focus();
   }, [manual]);
   useEffect(() => {
-    if (!live || lensBusy || manual) return;
+    if (!live || guidePaused || manual) return;
     if (!muted) { feedback.unlock(); feedback.ready(); }
     const sample = document.createElement("canvas");
     sample.width = 48;
@@ -109,7 +112,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
       } catch { /* Some cameras suppress sampling during a display or orientation change. */ }
     }, 220);
     return () => window.clearInterval(interval);
-  }, [live, lensBusy, manual, muted, feedback]);
+  }, [live, guidePaused, manual, muted, feedback]);
 
   function unlockSound() { if (!muted) feedback.unlock(); }
   function toggleSound() {
@@ -241,7 +244,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
         <div className={styles.viewer} hidden={!showLive && !captured} data-live={live || captured} data-captured={captured} data-aim={aim}>
           <video ref={video} autoPlay muted playsInline aria-hidden="true" className={styles.video} onLoadedMetadata={showResolution} onResize={showResolution} />
           <canvas ref={still} aria-hidden="true" className={styles.still} />
-          {stream.status.kind === "ready" && <Suspense fallback={null}><CameraLensControls key={stream.status.track.id} track={stream.status.track} video={video} focusTarget={focusTarget} showEdges={showEdges} disabled={lensBusy} onNative={openNative} /></Suspense>}
+          {stream.status.kind === "ready" && <Suspense fallback={null}><CameraLensControls key={stream.status.track.id} track={stream.status.track} video={video} focusTarget={focusTarget} showEdges={showEdges} disabled={lensBusy} onNative={livePhase === "done" ? undefined : openNative} /></Suspense>}
           <button type="button" className={styles.sound} aria-label="효과음" aria-pressed={!muted} onClick={toggleSound}>
             <SoundGlyph muted={muted} />효과음 {muted ? "꺼짐" : "켜짐"}
           </button>
@@ -256,16 +259,16 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
         </div>
         {!showLive && !busy && <p className={styles.hint}>휴대폰 기본 카메라에서 글씨에 초점을 맞춰 찍어주세요.</p>}
         {live && onLiveRead && !occupied && !manual && <Suspense fallback={null}><LiveRead video={video} target={focusTarget} submit={onLiveRead}
-          localOnly={localOnly} engage={setLivePhase} captured={() => { if (!muted) feedback.captured(); }} review={close} /></Suspense>}
+          localOnly={localOnly} nextFaceHint={nextFaceHint} confirmation={confirmation} engage={setLivePhase} captured={() => { if (!muted) feedback.captured(); }} review={close} /></Suspense>}
         <div className={styles.controls}>
           <button type="button" className={styles.sideAction} disabled={busy} onClick={() => album.current?.click()}><Icon name="images" size={22} /><span>앨범</span></button>
           <ScanShutter live={live} disabled={busy} onHold={progress => { if (!muted) feedback.pulse(progress, true); }}
             onCapture={() => { unlockSound(); if (live) void takePhoto(); else openNative(); }} />
-          {live ? <button type="button" className={styles.sideAction} aria-label="기본 카메라로 촬영" disabled={lensBusy} onClick={openNative}>
+          {live ? <button type="button" className={styles.sideAction} aria-label="기본 카메라로 촬영" disabled={guidePaused} onClick={openNative}>
             <Icon name="camera" size={22} /><span>기본 카메라</span></button> : numberButton}
         </div>
         {stream.status.kind === "ready" && <>
-          <p className={styles.hint}>{hint && hint + ". "}글씨가 흐리면 20~30cm 떨어져 비춰 보세요. 기본 카메라에서도 찍을 수 있어요.</p>
+          <p className={styles.hint}>{livePhase === "idle" && hint && hint.replace(/[.!?]$/u, "") + ". "}글씨가 흐리면 20~30cm 떨어져 비춰 보세요. 기본 카메라에서도 찍을 수 있어요.</p>
           <Suspense fallback={null}><CameraOptions camera={stream.status} resolution={resolution} edges={showEdges}
             onEdges={setShowEdges} busy={busy} onSwitch={(id, quality) => stream.start.current(id, quality)} /></Suspense>
         </>}

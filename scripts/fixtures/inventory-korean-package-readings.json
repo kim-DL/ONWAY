@@ -29,6 +29,36 @@
         "expiry": null,
         "innerContents": null,
         "casePack": null
+      },
+      "labelPanel": {
+        "page": "https://www.hi-nongshim.net/product/detail.html?product_no=2660",
+        "image": "https://www.hi-nongshim.net/web/upload/NNEditor/20251110/EC9881EC9691ECA095EBB3B4_EC8BA0EB9DBCEBA9B4EBA980ED8BB0ED8CA9.jpg",
+        "sha256": "cbd0e2af8270d73e60ff45d534aeaf569a4b1249fd9a55d2d9e7e5b169ced650",
+        "model": "gpt-6.2-sol",
+        "ms": 5574,
+        "reading": {
+          "kind": "single",
+          "name": {
+            "value": "신라면",
+            "quote": "제품명 신라면"
+          },
+          "manufacturer": null,
+          "origin": null,
+          "netContent": {
+            "value": "600 g",
+            "quote": "총 내용량 600 g"
+          },
+          "innerContents": {
+            "value": "120 g×5봉지",
+            "quote": "(120 g×5봉지)"
+          },
+          "casePack": null,
+          "expiry": null,
+          "visual": {
+            "name": "농심 신라면 5개입",
+            "clues": "빨간색·검은색 묶음 봉투에 ‘농심’ 로고, 큰 ‘辛’ 글자와 ‘SHIN RAMYUN’, ‘5개입’ 표기가 보임."
+          }
+        }
       }
     },
     {
@@ -55,6 +85,36 @@
         "expiry": null,
         "innerContents": null,
         "casePack": null
+      },
+      "labelPanel": {
+        "page": "https://www.hi-nongshim.net/product/detail.html?product_no=4528",
+        "image": "https://www.hi-nongshim.net/web/upload/NNEditor/20251217/copy-1765947142-EC9881EC9691ECA095EBB3B4_EC8BA0EB9DBCEBA9B4EAB3A8EB939C.jpg",
+        "sha256": "2f251805b6e432c72d31e5cafcdc25c5933cef631801ea744ee33342a56d73ec",
+        "model": "gpt-6.2-sol",
+        "ms": 3323,
+        "reading": {
+          "kind": "single",
+          "name": {
+            "value": "신라면골드",
+            "quote": "제품명 신라면골드"
+          },
+          "manufacturer": null,
+          "origin": null,
+          "netContent": {
+            "value": "500 g",
+            "quote": "총 내용량 500 g"
+          },
+          "innerContents": {
+            "value": "125 g×4봉지",
+            "quote": "125 g×4봉지"
+          },
+          "casePack": null,
+          "expiry": null,
+          "visual": {
+            "name": "농심 신라면 GOLD 4개입",
+            "clues": "금색 봉투에 농심 로고, 큰 ‘辛’과 ‘라면 GOLD’ 문구, ‘4개입’ 표시와 라면 그릇 사진이 보임."
+          }
+        }
       }
     },
     {
@@ -81,6 +141,33 @@
         "expiry": null,
         "innerContents": null,
         "casePack": null
+      },
+      "labelPanel": {
+        "page": "https://www.hi-nongshim.net/product/detail.html?product_no=2712",
+        "image": "https://www.hi-nongshim.net/web/upload/NNEditor/20251110/copy-1762765711-EC9881EC9691ECA095EBB3B4_EC8BA0EB9DBCEBA9B4ED81B0EC82ACEBB09C.jpg",
+        "sha256": "8cc45d8c069d87d5c427ba1a265d57f4e565184cd3a7387535aa12063d881033",
+        "model": "gpt-6.2-sol",
+        "ms": 3514,
+        "reading": {
+          "kind": "single",
+          "name": {
+            "value": "신라면큰사발면",
+            "quote": "제품명 신라면큰사발면"
+          },
+          "manufacturer": null,
+          "origin": null,
+          "netContent": {
+            "value": "114 g",
+            "quote": "총 내용량 114 g"
+          },
+          "innerContents": null,
+          "casePack": null,
+          "expiry": null,
+          "visual": {
+            "name": "농심 신라면 큰사발 컵라면 114 g",
+            "clues": "농심 로고, 빨간 컵과 뚜껑의 검은색 ‘辛라면’ 글자, 라면 사진, ‘총 내용량 114 g’ 표기."
+          }
+        }
       }
     },
     {
@@ -110,6 +197,33 @@
         "expiry": null,
         "innerContents": null,
         "casePack": null
+      },
+      "labelPanel": {
+        "page": "https://www.hi-nongshim.net/product/detail.html?product_no=2711",
+        "image": "https://www.hi-nongshim.net/web/upload/NNEditor/20251121/EC9881EC9691ECA095EBB3B4_EC8BA0EB9DBCEBA9B4ECBBB5.jpg",
+        "sha256": "c172e430b6233a237faa2a721869de8bd57a779c8e72ece0487ad0ac905e7dda",
+        "model": "gpt-6.2-sol",
+        "ms": 3432,
+        "reading": {
+          "kind": "single",
+          "name": {
+            "value": "신라면컵",
+            "quote": "제품명 신라면컵"
+          },
+          "manufacturer": null,
+          "origin": null,
+          "netContent": {
+            "value": "65 g",
+            "quote": "총 내용량 65 g"
+          },
+          "innerContents": null,
+          "casePack": null,
+          "expiry": null,
+          "visual": {
+            "name": "농심 신라면 빨간 컵라면",
+            "clues": "빨간 컵과 뚜껑에 농심 로고와 큰 ‘辛라면’ 글자가 있고, 컵 하단에 ‘SHIN RAMYUN’ 문구와 라면 사진이 보임."
+          }
+        }
       }
     }
   ]

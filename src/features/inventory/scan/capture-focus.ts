@@ -24,6 +24,22 @@ export function edgeDetail(data: Uint8ClampedArray, width: number, height: numbe
   return { detail: fine / Math.max(1, broad), contrast: broad / Math.max(1, width * height / 2) };
 }
 
+/** Compare a thumbnail of the whole pack and the area under the reticle, allowing a global exposure change. */
+export function sameFaceSample(a: Uint8ClampedArray, b: Uint8ClampedArray) {
+  if (!a.length || a.length !== b.length) return false;
+  let shift = 0;
+  for (let i = 0; i < a.length; i += 4) shift += luma(b, i) - luma(a, i);
+  shift /= a.length / 4;
+  let delta = 0, changed = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const gap = Math.max(Math.abs(b[i]! - a[i]! - shift), Math.abs(b[i + 1]! - a[i + 1]! - shift),
+      Math.abs(b[i + 2]! - a[i + 2]! - shift));
+    delta += gap;
+    if (gap > 18) changed++;
+  }
+  return delta / (a.length / 4) <= 6 && changed <= a.length / 4 * .08;
+}
+
 export function focusRegion(width: number, height: number, point: CameraPoint, fraction: number) {
   const w = Math.min(width * fraction, height * 4 / 3), h = w * 3 / 4;
   const x = Math.max(0, Math.min(width - w, width * point.x - w / 2));

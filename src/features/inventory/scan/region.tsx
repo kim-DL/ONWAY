@@ -24,13 +24,13 @@ function selection(a: Point, b: Point, previous: Box): Box {
   return center({ ...previous, width: Math.max(.05, width), height: Math.max(.05, height) }, (a.x + b.x) / 2, (a.y + b.y) / 2);
 }
 
-export default function ScanRegion({ mode, photos, initialFields, onClose, onRead, onBarcode }: {
+export default function ScanRegion({ mode, photos, onClose, onRead, onBarcode }: {
   mode: "label" | "barcode"; onBarcode: (code: string) => void;
-  photos: ScanPhoto[]; initialFields: RegionFields; onClose: () => void; onRead: (photo: ScanPhoto, file: File, fields: RegionFields) => void;
+  photos: ScanPhoto[]; onClose: () => void; onRead: (photo: ScanPhoto, file: File, fields: RegionFields) => void;
 }) {
   const [id, setId] = useState(photos.at(-1)!.id);
   const photo = photos.find(item => item.id === id)!;
-  const [fields, setFields] = useState(initialFields);
+  const [fields, setFields] = useState<RegionFields>("all");
   const [box, setBox] = useState(initial);
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState("");

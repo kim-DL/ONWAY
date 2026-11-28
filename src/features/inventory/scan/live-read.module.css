@@ -1,3 +1,6 @@
 .panel { display: grid; gap: 5px; padding: 0 4px; color: #23384b; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.actions button { flex: 1 1 auto; }
+.panel small { font-size: 13px; }
 .panel p { margin: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .panel button { min-height: 44px; padding: 5px 12px; border: 1px solid #a5b5c4; border-radius: 8px; background: #fff; color: #20435e; font: inherit; font-weight: 600; }

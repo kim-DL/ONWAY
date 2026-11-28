@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { transform } from "esbuild";
 import { catalogCandidates } from "../src/features/inventory/scan/catalog-match.ts";
-import { labelSuggestions, similarProducts } from "../src/features/inventory/scan/review-model.ts";
+import { identityDifference, innerSalesUnit, labelSuggestions, similarProducts } from "../src/features/inventory/scan/review-model.ts";
 
 const previous = process.argv.includes("--previous-matcher");
 let match = catalogCandidates;
@@ -62,3 +62,34 @@ const ranked = domestic.samples.map(({ id, reading, grams }) => {
 });
 console.log(JSON.stringify({ stage: "korean-fronts", matcher: previous ? "previous" : "current", size: ranked.length,
   first: ranked.filter(row => row.candidates[0] === row.id).length, inThree: ranked.filter(row => row.candidates.includes(row.id)).length, ranked }));
+
+const paired = domestic.samples.map(({ id, grams, reading, labelPanel }) => {
+  const fields = labelSuggestions(labelPanel.reading, "사진 2");
+  const spec = fields.find(item => item.field === "specification");
+  const inner = spec && innerSalesUnit(spec);
+  const front = reading.netContent?.value;
+  const single = inner?.amount ?? spec?.net;
+  const isExpected = value => value?.replace(/\s/gu, "") === grams + "g";
+  return { id, front, frontCorrect: isExpected(front), single, singleCorrect: isExpected(single),
+    bundleChoice: !!inner, outer: inner && spec.net,
+    confirm: identityDifference(reading.name?.value ?? "", front ?? "", fields)?.field,
+    fields: fields.map(item => item.field), ms: labelPanel.ms };
+});
+console.log(JSON.stringify({ stage: "korean-front-and-label", size: paired.length,
+  individualNetOnFront: paired.filter(row => row.frontCorrect).length,
+  individualNetWithLabel: paired.filter(row => row.singleCorrect).length,
+  staffSelectsPackaging: paired.filter(row => row.bundleChoice).length, paired }));
+
+if (!previous) {
+  const { views } = JSON.parse(readFileSync(new URL("./fixtures/inventory-reference-photo-scores.json", import.meta.url), "utf8"));
+  const scores = {};
+  for (const method of ["small", "large", "sift"]) {
+    scores[method] = views.filter(({ product, candidates }) => {
+      const [top] = candidates.toSorted((a, b) => b[method] - a[method]);
+      return top?.product === product;
+    }).length;
+  }
+  console.log(JSON.stringify({ stage: "recorded-reference-photo-shortlist", size: views.length,
+    first: views.filter(row => row.candidates[0]?.product === row.product).length,
+    inThree: views.filter(row => row.candidates.some(item => item.product === row.product)).length, ...scores }));
+}
