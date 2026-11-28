@@ -1245,6 +1245,11 @@ test("AI scan registration reads only the selected live pack when the camera exp
         const width = portrait ? 720 : 960, height = portrait ? 960 : 720;
         if (canvas.width !== width) { canvas.width = width; canvas.height = height; }
         ctx.setTransform(width / 960, 0, 0, height / 720, 0, 0);
+        const panStart = Number(document.body.dataset.packPanStart || 0);
+        const shift = panStart ? Math.round(168 * Math.min(1, (performance.now() - panStart) / 1450)) : 0;
+        document.body.dataset.paintedShift = String(shift);
+        ctx.fillStyle = "#3362c0"; ctx.fillRect(0, 0, 960, 720);
+        ctx.translate(shift, 0);
         for (const [side, symbol] of symbols.entries()) {
           const x = side * 480;
           ctx.fillStyle = side === 0 ? "#d54b48" : document.body.dataset.neighbourMoved ? "#246abf" : "#3362c0";
@@ -1326,8 +1331,12 @@ test("AI scan registration reads only the selected live pack when the camera exp
   expect(nativeSize[0]).toBeGreaterThan(380); expect(nativeSize[0]).toBeLessThan(406);
   expect(nativeSize[1]).toBeGreaterThan(404); expect(nativeSize[1]).toBeLessThan(433);
   await frozen.getByRole("button", { name: "다시 비추기" }).click();
+  const borderLeft = () => region.locator("span").evaluate(s => parseFloat(s.style.left) / 100);
+  const beforePan = await borderLeft();
+  await read.evaluate(button => button.addEventListener("click", () => { document.body.dataset.packPanStart = String(performance.now()); }, { once: true }));
   await read.click();
   await expect(camera.getByRole("status").filter({ hasText: "왼쪽 포장" })).toBeVisible();
+  expect(Math.abs(((await borderLeft()) - beforePan) * 960 - 168)).toBeLessThan(12);
   expect(crops).toHaveLength(1);
   expect(crops[0]).toMatchObject({ width: nativeSize[0], height: nativeSize[1], blue: 0 });
   expect(crops[0]!.red).toBeGreaterThan(60000);
@@ -1337,6 +1346,8 @@ test("AI scan registration reads only the selected live pack when the camera exp
   await expect(camera.getByText(/방금 읽은 화면이에요/)).toBeVisible();
   expect(crops).toHaveLength(1);
   await camera.getByRole("button", { name: "자동 포착 취소" }).click();
+  await page.evaluate(() => { delete document.body.dataset.packPanStart; });
+  await expect.poll(() => page.evaluate(() => document.body.dataset.paintedShift)).toBe("0");
   await selectPack(.5);
   await next.click();
   await expect(camera.getByRole("button", { name: "이 면의 값 제외" })).toBeVisible();

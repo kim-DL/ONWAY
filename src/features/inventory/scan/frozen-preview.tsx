@@ -4,7 +4,7 @@ import { GlassButton } from "@/components/ui/glass-button";
 import { forgetPrivateBlobUrl, registerPrivateBlobUrl } from "@/features/auth/private-client-state";
 import styles from "./frozen-preview.module.css";
 
-export default function FrozenPreview({ frame, track, onRead, onClose }: { frame: HTMLCanvasElement; track?: MediaStreamTrack | undefined; onRead: () => void; onClose: () => void }) {
+export default function FrozenPreview({ frame, track, checkTarget, onRead, onClose }: { frame: HTMLCanvasElement; checkTarget?: boolean; track?: MediaStreamTrack | undefined; onRead: () => void; onClose: () => void }) {
   const settings = track?.getSettings?.() as { zoom?: number; focusMode?: string } | undefined;
   const focus = settings?.focusMode === "continuous" ? "연속 초점 설정" : settings?.focusMode === "single-shot" ? "단일 초점 설정" : "";
   const cameraInfo = [track?.label, settings?.zoom && settings.zoom + "×", focus].filter(Boolean).join(" · ");
@@ -27,7 +27,7 @@ export default function FrozenPreview({ frame, track, onRead, onClose }: { frame
   return <BottomSheet open title="멈춘 화면 확인" onClose={onClose}>
     <div className={styles.body}>
       <div ref={container} role="img" aria-label="버튼을 누른 순간의 카메라 원본 화면" />
-      <p>{frame.width} × {frame.height} · 글씨가 보이면 이 화면으로 판독하세요.</p>
+      <p>{frame.width} × {frame.height} · {checkTarget ? "선택한 포장을 찾지 못했어요. 읽으려던 제품인지 확인해 주세요." : "글씨가 보이면 이 화면으로 판독하세요."}</p>
       {cameraInfo && <small>{cameraInfo}</small>}
       {download && <a href={download} download="급식길-촬영화면.jpg">기기에 사진 저장</a>}
       {failed && <span role="status">사진 파일을 준비하지 못했어요. 이 화면으로 판독할 수 있어요.</span>}

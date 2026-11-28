@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type SyntheticEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useRef, useState, type ChangeEvent, type SyntheticEvent } from "react";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Icon } from "@/components/ui/icon";
 import { canonicalGtin } from "@/domain/inventory-gtin";
@@ -53,8 +53,10 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
   const [resolution, setResolution] = useState("");
   const [showEdges, setShowEdges] = useState(false);
   const [area, setArea] = useState<PhotoRegion | null>(null);
+  const [selection, setSelection] = useState<PhotoRegion | null>(null);
+  const matchRef = useRef<((video: HTMLVideoElement) => PhotoRegion | null) | null>(null);
   const [draggingArea, setDraggingArea] = useState(false);
-  const [frozen, setFrozen] = useState<HTMLCanvasElement | null>(null);
+  const [frozen, setFrozen] = useState<{ frame: HTMLCanvasElement; checkTarget?: boolean } | null>(null);
   const [work, setWork] = useState<"idle" | "openingFile" | "captured">("idle");
   const [error, setError] = useState("");
   const [manual, setManual] = useState(false);
@@ -68,7 +70,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
     feedback.release();
     setWork("idle");
     setAim("searching");
-    setResolution(""); setArea(null); setDraggingArea(false);
+    setResolution(""); setArea(null); setSelection(null); setDraggingArea(false);
     focusTarget.current = { x: .5, y: .5 };
     setFrozen(null);
   }, [feedback]);
@@ -88,6 +90,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
   useEffect(() => {
     if (manual) numberInput.current?.focus();
   }, [manual]);
+  const aimArea = useEffectEvent(() => area);
   useEffect(() => {
     if (!live || guidePaused || manual) return;
     if (!muted) { feedback.unlock(); feedback.ready(); }
@@ -103,7 +106,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
       try {
         const w = camera.videoWidth;
         const h = camera.videoHeight;
-        const [x, y, width, height] = frameArea(w, h, area ?? { left: .18, top: .25, width: .64, height: .5 });
+        const [x, y, width, height] = frameArea(w, h, aimArea() ?? { left: .18, top: .25, width: .64, height: .5 });
         context.drawImage(camera, x, y, width, height, 0, 0, sample.width, sample.height);
         const reading = sampleAim(context.getImageData(0, 0, sample.width, sample.height).data, sample.width, previous);
         camera.parentElement?.style.setProperty("--aim-strength", reading.aimStrength.toFixed(2));
@@ -117,7 +120,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
       } catch { /* Some cameras suppress sampling during a display or orientation change. */ }
     }, 220);
     return () => window.clearInterval(interval);
-  }, [live, guidePaused, manual, muted, feedback, area]);
+  }, [live, guidePaused, manual, muted, feedback]);
 
   function unlockSound() { if (!muted) feedback.unlock(); }
   function toggleSound() {
@@ -170,12 +173,16 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
     operation.current = null;
     setWork("idle");
   }
-  function toggleArea() {
-    const point = focusTarget.current;
-    if (area) { setArea(null); focusTarget.current = { x: .5, y: .5 }; return; }
-    const box = { left: Math.max(0, Math.min(.44, point.x - .28)), top: Math.max(0, Math.min(.30, point.y - .35)), width: .56, height: .70 };
+  function followArea(box: PhotoRegion) {
     focusTarget.current = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
     setArea(box);
+  }
+  function selectArea(box: PhotoRegion | null) { setSelection(box); setArea(box); }
+  function toggleArea() {
+    const point = focusTarget.current;
+    if (area) { selectArea(null); focusTarget.current = { x: .5, y: .5 }; return; }
+    const box = { left: Math.max(0, Math.min(.44, point.x - .28)), top: Math.max(0, Math.min(.30, point.y - .35)), width: .56, height: .70 };
+    setSelection(box); followArea(box);
   }
   function openGallery(allFiles = false) {
     const input = album.current;
@@ -205,7 +212,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
     try {
       if (onPreviewFrame && stream.status.kind === "ready") {
         onPreviewFrame(captureVideoFrame(camera), stream.status.track, stream.status.choices.length);
-      } else setFrozen(captureVideoFrame(camera, area));
+      } else setFrozen({ frame: captureVideoFrame(camera, area && (matchRef.current?.(camera) ?? area)) });
     }
     catch { setError("화면을 멈추지 못했어요. 다시 눌러 주세요."); }
   }
@@ -214,7 +221,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
     const task = begin();
     if (!task) return;
     setFrozen(null);
-    void acceptFrame(frozen, task).catch(cause => failed(task, cause));
+    void acceptFrame(frozen.frame, task).catch(cause => failed(task, cause));
   }
   async function takePhoto() {
     const camera = video.current;
@@ -224,8 +231,13 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
     if (!task) return;
     try {
       if (area) {
-        // The selected view belongs to this video frame. A still camera can change its field of view.
-        await acceptFrame(captureVideoFrame(camera, area), task);
+        const matched = matchRef.current?.(camera);
+        const frame = captureVideoFrame(camera, matched ?? area);
+        if (matched) await acceptFrame(frame, task);
+        else {
+          operation.current = null; setWork("idle");
+          setFrozen({ frame, checkTarget: true });
+        }
         return;
       }
       const { frame, original } = await captureLabelFrame(camera, stream.status.track, task.signal, focusTarget.current, showShutter);
@@ -279,7 +291,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
         <div className={styles.viewer} hidden={!showLive && !captured} data-live={live || captured} data-captured={captured} data-aim={aim}>
           <video ref={video} autoPlay muted playsInline aria-hidden="true" className={styles.video} onLoadedMetadata={showResolution} onResize={showResolution} />
           <canvas ref={still} aria-hidden="true" className={styles.still} />
-          {stream.status.kind === "ready" && <Suspense fallback={null}><CameraLensControls key={stream.status.track.id} track={stream.status.track} video={video} focusTarget={focusTarget} showEdges={showEdges} area={occupied ? null : area} onArea={setArea} onAreaDrag={setDraggingArea} areaLocked={livePhase === "aiming" || (livePhase === "done" && !nextFaceHint)} disabled={lensBusy} onNative={livePhase === "done" ? undefined : openNative} /></Suspense>}
+          {stream.status.kind === "ready" && <Suspense fallback={null}><CameraLensControls key={stream.status.track.id} track={stream.status.track} video={video} focusTarget={focusTarget} showEdges={showEdges} area={occupied ? null : area} onArea={selectArea} onAreaDrag={setDraggingArea} areaLocked={livePhase === "aiming" || (livePhase === "done" && !nextFaceHint)} disabled={lensBusy} onNative={livePhase === "done" ? undefined : openNative} /></Suspense>}
           <button type="button" className={styles.sound} aria-label="효과음" aria-pressed={!muted} onClick={toggleSound}>
             <SoundGlyph muted={muted} />효과음 {muted ? "꺼짐" : "켜짐"}
           </button>
@@ -294,7 +306,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
         </div>
         {!showLive && !busy && <p className={styles.hint}>휴대폰 기본 카메라에서 글씨에 초점을 맞춰 찍어주세요.</p>}
         {live && onLiveRead && !occupied && !manual && <Suspense fallback={null}><LiveRead video={video} target={focusTarget} submit={onLiveRead}
-          localOnly={localOnly} area={area} toggleArea={toggleArea} adjusting={draggingArea} nextFaceHint={nextFaceHint} confirmation={confirmation} engage={setLivePhase} captured={() => { if (!muted) feedback.captured(); }} review={close} /></Suspense>}
+          localOnly={localOnly} area={selection} onFollow={followArea} matchRef={matchRef} toggleArea={toggleArea} adjusting={draggingArea} nextFaceHint={nextFaceHint} confirmation={confirmation} engage={setLivePhase} captured={() => { if (!muted) feedback.captured(); }} review={close} /></Suspense>}
         <div className={styles.controls}>
           <button type="button" className={styles.sideAction} disabled={busy} onClick={() => openGallery()}><Icon name="images" size={22} /><span>앨범</span></button>
           <ScanShutter live={live} disabled={busy} onHold={progress => { if (!muted) feedback.pulse(progress, true); }}
@@ -321,7 +333,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, loc
           {invalidCode ? <p id={codeId + "-error"} role="alert" className={styles.error}>바코드 숫자와 마지막 검증 숫자를 확인해주세요.</p> : null}
         </div>
       </div>
-      {frozen && <Suspense fallback={<p role="status">멈춘 화면 여는 중…</p>}><FrozenPreview frame={frozen} track={stream.status.kind === "ready" ? stream.status.track : undefined} onClose={() => setFrozen(null)} onRead={readFrozen} /></Suspense>}
+      {frozen && <Suspense fallback={<p role="status">멈춘 화면 여는 중…</p>}><FrozenPreview frame={frozen.frame} checkTarget={!!frozen.checkTarget} track={stream.status.kind === "ready" ? stream.status.track : undefined} onClose={() => setFrozen(null)} onRead={readFrozen} /></Suspense>}
     </BottomSheet>
   );
 }

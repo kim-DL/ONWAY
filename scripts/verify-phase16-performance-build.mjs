@@ -221,6 +221,7 @@ const scanTools = [
   { name: "focus-guide", js: 2560, css: 400, gzipCss: 300 },
   // Only a live camera can request a product range. Its controls and graphics wait for the selection.
   { name: "live-target", js: 1440, css: 960, gzipCss: 512 },
+  { name: "package-tracking", js: 1280, css: 0, gzipCss: 0 },
   { name: "live-read", js: 3072, css: 624, gzipCss: 352 },
   { name: "suggestions", js: 1216, css: 0, gzipCss: 0 },
   { name: "camera-options", js: 1152, css: 0, gzipCss: 0 },
