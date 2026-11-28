@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { transform } from "esbuild";
+import { comparePackageFace } from "../src/features/inventory/scan/face-identity.ts";
 import { catalogCandidates } from "../src/features/inventory/scan/catalog-match.ts";
 import { identityDifference, innerSalesUnit, labelSuggestions, similarProducts } from "../src/features/inventory/scan/review-model.ts";
 
@@ -72,13 +73,62 @@ const paired = domestic.samples.map(({ id, grams, reading, labelPanel }) => {
   const isExpected = value => value?.replace(/\s/gu, "") === grams + "g";
   return { id, front, frontCorrect: isExpected(front), single, singleCorrect: isExpected(single),
     bundleChoice: !!inner, outer: inner && spec.net,
-    confirm: identityDifference(reading.name?.value ?? "", front ?? "", fields)?.field,
+    confirm: comparePackageFace(reading.name?.value ?? "", front ?? "", fields, labelPanel.reading, [reading])?.field,
     fields: fields.map(item => item.field), ms: labelPanel.ms };
 });
 console.log(JSON.stringify({ stage: "korean-front-and-label", size: paired.length,
   individualNetOnFront: paired.filter(row => row.frontCorrect).length,
   individualNetWithLabel: paired.filter(row => row.singleCorrect).length,
   staffSelectsPackaging: paired.filter(row => row.bundleChoice).length, paired }));
+
+function compareFaces(front, back) {
+  const items = labelSuggestions({ kind: "single", innerContents: null, casePack: null, ...back }, "사진 2");
+  const name = front.name?.value ?? "", net = front.netContent?.value ?? "";
+  return {
+    previous: identityDifference(name, net, items)?.field ?? "continue",
+    current: comparePackageFace(name, net, items, back, [front])?.field ?? "continue",
+  };
+}
+function compareFaceSets(first, next) {
+  const pairs = first.flatMap(a => next.map(b => ({ same: a.id === b.id, ...compareFaces(a.reading, b.reading) })));
+  return { before: faceStats(pairs, "previous"), fieldOnlyFallback: faceStats(pairs, "current") };
+}
+function faceStats(pairs, version) {
+  return {
+    sameContinued: pairs.filter(pair => pair.same && pair[version] === "continue").length,
+    sameTotal: pairs.filter(pair => pair.same).length,
+    differentHeld: pairs.filter(pair => !pair.same && pair[version] !== "continue").length,
+    differentTotal: pairs.filter(pair => !pair.same).length,
+  };
+}
+const panels = domestic.samples.map(row => ({ id: row.id, reading: row.labelPanel.reading }));
+const firstViews = ["sol", "sol-hold", "sol-independent"].flatMap(stage => fixture.stages[stage]);
+console.log(JSON.stringify({ stage: "package-face-identity",
+  koreanFrontAndPanel: compareFaceSets(domestic.samples, panels),
+  groceryViews: compareFaceSets(firstViews, fixture.stages["sol-validation"]),
+  groceryVisualOnly: compareFaceSets(firstViews.filter(row => !row.reading.name), fixture.stages["sol-validation"]),
+}));
+
+const pairedReadings = JSON.parse(readFileSync(new URL("./fixtures/inventory-paired-package-readings.json", import.meta.url), "utf8"));
+const { liveCup } = pairedReadings;
+console.log(JSON.stringify({ stage: "live-paired-cup", video: liveCup.videoSize, sameTrack: liveCup.sameTrack,
+  screenMs: liveCup.shots.map(row => row.screenMs), ...compareFaces(liveCup.shots[0].reading, liveCup.shots[1].reading) }));
+for (const { name, firstStage, nextStage, rows } of pairedReadings.sets) {
+  const pairs = rows.map(({ a, b, verdict, first, second, ms }) => {
+    const front = fixture.stages[firstStage].find(row => row.id === a).reading;
+    const back = fixture.stages[nextStage].find(row => row.id === b).reading;
+    const withComparison = compareFaces(front, { ...back, faceComparison: { verdict, first, second } });
+    return { a, b, same: a === b, verdict, ms, ...withComparison };
+  });
+  const elapsed = pairs.map(row => row.ms).sort((a, b) => a - b);
+  console.log(JSON.stringify({ stage: "two-photo-comparison", name, photos: [firstStage, nextStage], size: pairs.length,
+    correct: pairs.filter(row => row.verdict === (row.same ? "same" : "different")).length,
+    uncertain: pairs.filter(row => row.verdict === "uncertain").length,
+    wrong: pairs.filter(row => row.verdict === (row.same ? "different" : "same")).length,
+    before: faceStats(pairs, "previous"), withComparison: faceStats(pairs, "current"),
+    elapsedMs: { min: elapsed[0], max: elapsed.at(-1) }, pairs,
+  }));
+}
 
 if (!previous) {
   const selected = JSON.parse(readFileSync(new URL("./fixtures/inventory-selected-package-readings.json", import.meta.url), "utf8"));

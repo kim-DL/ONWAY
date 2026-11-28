@@ -1350,10 +1350,10 @@ test("AI scan registration reads only the selected live pack when the camera exp
   await expect.poll(() => page.evaluate(() => document.body.dataset.paintedShift)).toBe("0");
   await selectPack(.5);
   await next.click();
-  await expect(camera.getByRole("button", { name: "이 면의 값 제외" })).toBeVisible();
+  await expect(camera.getByRole("button", { name: "이 사진 제외", exact: true })).toBeVisible();
   expect(crops).toHaveLength(2);
   expect(crops[1]!.red).toBe(0); expect(crops[1]!.blue).toBeGreaterThan(60000);
-  await camera.getByRole("button", { name: "이 면의 값 제외" }).click();
+  await camera.getByRole("button", { name: "이 사진 제외", exact: true }).click();
   expect(codes).toEqual(["4006381333931"]);
   await camera.getByRole("button", { name: "등록 초안 확인" }).click();
   await expect(review.getByLabel(/품목명.*필수/)).toHaveValue("왼쪽 포장");
@@ -1361,9 +1361,85 @@ test("AI scan registration reads only the selected live pack when the camera exp
   await review.getByRole("button", { name: "다른 면 촬영" }).click();
   await choose.click(); await selectPack(.5);
   await camera.getByRole("button", { name: "사진 촬영", exact: true }).click();
-  await expect(review.getByRole("button", { name: "새 후보 제외" })).toBeVisible();
+  await expect(review.getByRole("button", { name: "이 사진 제외", exact: true })).toBeVisible();
   expect(crops).toHaveLength(3); expect(crops[2]!.red).toBe(0); expect(crops[2]!.blue).toBeGreaterThan(60000);
   expect(codes).toEqual(["4006381333931"]);
+});
+
+test("AI scan registration holds a different visual candidate and frees its photo slot for the same receipt", async ({ page }) => {
+  await login(page, PHASE3_TEST_PINS.delivery);
+  const printed = (value: string, quote = value) => ({ value, quote });
+  const orange = { name: "노란 뚜껑 오렌지 주스 팩", clues: "노란 뚜껑 아래 오렌지 그림이 있어요." };
+  const apple = { name: "사과 주스 팩", clues: "초록 사과 그림과 사과 주스 표시가 있어요." };
+  const blank = { kind: "single", name: null, manufacturer: null, origin: null, netContent: null, innerContents: null, casePack: null, expiry: null };
+  const photos = [
+    { label: "ORANGE", reading: { ...blank, visual: orange } },
+    { label: "APPLE 2031-02-01", reading: { ...blank, visual: apple, name: printed("사과 주스"), origin: printed("미국", "원산지 미국"), expiry: printed("2031-02-01", "소비기한 2031.02.01") } },
+    { label: "ORANGE 1 L", reading: { ...blank, visual: { ...orange, name: "브라보 오렌지 주스" }, name: printed("오렌지 주스"), origin: printed("브라질", "제조국 브라질"), netContent: printed("1 L"),
+      faceComparison: { verdict: "same", first: "오렌지 그림", second: "같은 오렌지 그림과 상표" } } },
+    { label: "CITRUS MIX", reading: { ...blank, visual: orange, name: printed("오렌지 주스"), origin: printed("미국"), expiry: printed("2031-03-01"),
+      faceComparison: { verdict: "different", first: "오렌지 한 종류", second: "자몽과 오렌지 혼합 표시" } } },
+    { label: "EXP 2031-08-01", reading: { ...blank, expiry: printed("2031-08-01", "소비기한 2031.08.01"),
+      faceComparison: { verdict: "uncertain", first: "오렌지 포장", second: "기한만 보이는 바닥" } } },
+  ];
+  let reads = 0, saves = 0;
+  page.on("request", request => { if (request.method() === "POST" && /\/saveInventoryProduct(?:WithManufacturer)?$/.test(new URL(request.url()).pathname)) saves++; });
+  const references: (string | null)[] = [];
+  await page.route("**/analyzeInventoryProductLabel", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    const reference = route.request().postDataJSON().data.referenceJpeg as string | undefined;
+    references.push(reference ? createHash("sha256").update(reference).digest("hex") : null);
+    if (reference) expect((await sharp(Buffer.from(reference, "base64")).metadata()).width).toBe(800);
+    return route.fulfill({ json: { result: photos[reads++]!.reading }, headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
+  });
+  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
+  const camera = page.getByRole("dialog", { name: "제품 스캔", exact: true });
+  async function readFace(i: number) {
+    if (i) await review.getByRole("button", { name: "다른 면 촬영" }).click();
+    const jpeg = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="white"/><text x="50" y="300" font-size="72">' + photos[i]!.label + "</text></svg>")).jpeg().toBuffer();
+    await camera.locator('input[type=file]:not([capture])').setInputFiles({ name: "face-" + i + ".jpg", mimeType: "image/jpeg", buffer: jpeg });
+    await expect(camera).toHaveCount(0);
+  }
+  const name = review.getByLabel(/품목명.*필수/);
+  const origin = review.getByLabel("원산지 직접입력");
+  const expiry = review.getByLabel("첫 유통기한 날짜", { exact: true });
+  await readFace(0);
+  await expect(review.getByText(orange.name, { exact: true })).toBeVisible();
+  await readFace(1);
+  const discard = review.getByRole("button", { name: "이 사진 제외", exact: true });
+  await expect(discard).toBeVisible();
+  await expect(name).toHaveValue("");
+  await expect(review.getByRole("group", { name: "원산지", exact: true }).locator("input:checked")).toHaveCount(0);
+  await expect(expiry).toHaveValue("");
+  await discard.click();
+  await expect(review.getByText(/촬영 사진 1장/)).toBeVisible();
+  await readFace(2);
+  await expect(name).toHaveValue("오렌지 주스");
+  await expect(origin).toHaveValue("브라질");
+  await expect(review.getByLabel("규격 직접입력")).toHaveValue("1 L");
+  await expect(expiry).toHaveValue("");
+  await readFace(3);
+  await expect(review.getByText(/자몽과 오렌지 혼합 표시/)).toBeVisible();
+  await expect(expiry).toHaveValue("");
+  await discard.click();
+  await readFace(4);
+  await expect(review.getByText(/기한만 보이는 바닥/)).toBeVisible();
+  await expect(expiry).toHaveValue("");
+  await review.getByRole("button", { name: "같은 품목 · 후보 확인" }).click();
+  await expect(expiry).toHaveValue("2031-08-01");
+  await expect(origin).toHaveValue("브라질");
+  await expect(review.getByText(/촬영 사진 3장/)).toBeVisible();
+  await review.getByText(/촬영 사진 3장/).click();
+  await expect(review.getByRole("button", { name: "2번 사진 확대" })).toHaveCount(0);
+  await expect(review.getByRole("button", { name: "4번 사진 확대" })).toHaveCount(0);
+  await expect(review.getByRole("button", { name: "5번 사진 확대" })).toBeVisible();
+  await expect(review.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
+  expect(reads).toBe(5);
+  expect(references[0]).toBeNull();
+  expect(references[1]).toBeTruthy();
+  expect(new Set(references.slice(1)).size).toBe(1);
+  expect(saves).toBe(0);
 });
 
 test("AI scan registration collects three package faces on one live camera and lets staff choose an inner pack", async ({ page }) => {
@@ -1636,7 +1712,7 @@ test("AI scan registration matches a printed size, follows staff corrections and
   await scanOtherSize();
   await expect(review.getByText("내용량이 다르게 읽혔어요")).toBeVisible();
   await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue("");
-  await review.getByRole("button", { name: "새 후보 제외" }).click();
+  await review.getByRole("button", { name: "이 사진 제외", exact: true }).click();
   await expect(review.getByLabel("규격 직접입력")).toHaveValue("1.2 kg");
   await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue("");
   expect(reads).toBe(2);
@@ -1782,6 +1858,9 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
     ? `<rect x="${265 + i * 4}" y="${y}" width="4" height="94"/>` : "")).join("");
   const twoCodes = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720"><rect width="960" height="720" fill="white"/>${bars}</svg>`)).jpeg().toBuffer();
   await photograph(twoCodes);
+  // A previous server can return lot fields without a photo comparison or product name.
+  await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue("");
+  await review.getByRole("button", { name: "같은 품목 · 후보 확인", exact: true }).click();
   await expect(review.getByLabel("원산지 직접입력")).toHaveValue("한국");
   await expect(review.getByLabel(/품목명.*필수/)).toHaveValue(finalName);
   await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue(date);

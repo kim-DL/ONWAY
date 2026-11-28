@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
+import type { ReadFace } from "./face-identity";
 import type { LabelReading } from "@/domain/inventory-scan";
 import { Thumbnail } from "./photo-thumbnail";
 import styles from "./review.module.css";
 const PhotoPanZoom = dynamic(() => import("@/components/ui/photo-pan-zoom").then(module => module.PhotoPanZoom), { ssr: false });
-export type ScanPhoto = { id: string; ordinal: number; file: File; original?: Blob; visual?: LabelReading["visual"]; expiryMark?: LabelReading["expiryMark"] };
+export type ScanPhoto = ReadFace & { id: string; ordinal: number; file: File; barcode?: string; original?: Blob; expiryMark?: LabelReading["expiryMark"] };
 export function ScanPhotos({ photos, cover, disabled, onCover, onRemove }: { photos: ScanPhoto[]; cover: string | null;
   disabled: boolean; onCover: (shot: ScanPhoto) => void; onRemove: (shot: ScanPhoto) => void }) {
   const [view, setView] = useState<{ photo: ScanPhoto; origin: HTMLButtonElement } | null>(null);

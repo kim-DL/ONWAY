@@ -1,8 +1,9 @@
 import type { LabelReading } from "@/domain/inventory-scan";
 import type { ScanEditor } from "./editor-types";
-import { editorValue, labelSuggestions, sameText, scanFieldLabels, type RegionFields } from "./review-model";
+import { comparePackageFace, type ReadFace } from "./face-identity";
+import { editorValue, identityDifference, labelSuggestions, sameText, scanFieldLabels, type RegionFields } from "./review-model";
 
-export function describeReading(reading: LabelReading, ordinal: number, region: RegionFields | undefined, editor: ScanEditor) {
+export function describeReading(reading: LabelReading, ordinal: number, region: RegionFields | undefined, editor: ScanEditor, earlier: ReadFace[]) {
   const source = "사진 " + ordinal + (region ? " · 선택 영역" : "");
   const items = labelSuggestions(reading, source, region);
   const additions = items.filter(item => !sameText(editorValue(item.field, editor.draft, editor.lot), item.value));
@@ -17,5 +18,8 @@ export function describeReading(reading: LabelReading, ordinal: number, region: 
   const product = reading.name?.value ?? (reading.visual ? "AI 후보 " + reading.visual.name : "");
   const summary = ordinal > 1 && additions.length ? additions.map(item =>
     scanFieldLabels[item.field] + " " + item.value + (item.unit ?? "")).join(" · ") : [product, reading.netContent?.value].filter(Boolean).join(" · ");
-  return { items, message, summary: summary || message };
+  const { name, specification } = editor.draft;
+  const difference = region ? identityDifference(name, specification, items)
+    : reading.kind === "single" ? comparePackageFace(name, specification, items, reading, earlier) : undefined;
+  return { items, message, summary: summary || message, difference };
 }

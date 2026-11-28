@@ -6,6 +6,8 @@ const short = z.string().trim().min(1).max(200);
 const quote = z.string().trim().min(1).max(240);
 const printed = z.object({ value: short, quote }).strict().nullable();
 const count = z.number().int().min(1).max(1_000_000);
+export const scanReferenceMaxBytes = 384 * 1024;
+export const faceComparisonSchema = z.object({ verdict: z.enum(["same", "different", "uncertain"]), first: quote, second: quote }).strict();
 export const labelReadingSchema = z.object({
   kind: z.enum(["single", "multiple", "unsupported"]),
   name: printed, manufacturer: printed, origin: printed, netContent: printed, innerContents: printed,
@@ -16,14 +18,17 @@ export const labelReadingSchema = z.object({
     z.object({ kind: z.literal("stamp"), value: inventoryDateSchema, quote }).strict(),
   ]).optional(),
   visual: z.object({ name: short, clues: quote }).strict().optional(),
+  faceComparison: faceComparisonSchema.optional(),
 }).strict();
 export type LabelReading = z.infer<typeof labelReadingSchema>;
 export const scanImageInput = z.object({ requestId: z.uuid(), contentType: z.enum(["image/jpeg", "image/png", "image/webp"]),
-  fileBase64: z.string().min(4).max(8 * 1024 * 1024), includeVisual: z.literal(true).optional(), includeExpiryMark: z.literal(true).optional(), retryFailed: z.literal(true).optional() }).strict();
-export function labelReadingForClient(reading: LabelReading, options: Pick<z.infer<typeof scanImageInput>, "includeVisual" | "includeExpiryMark">) {
+  fileBase64: z.string().min(4).max(8 * 1024 * 1024),
+  referenceJpeg: z.string().min(4).max(4 * Math.ceil(scanReferenceMaxBytes / 3)).optional(), includeVisual: z.literal(true).optional(), includeExpiryMark: z.literal(true).optional(), retryFailed: z.literal(true).optional() }).strict();
+export function labelReadingForClient(reading: LabelReading, options: Pick<z.infer<typeof scanImageInput>, "includeVisual" | "includeExpiryMark" | "referenceJpeg">) {
   const result = { ...reading };
   if (!options.includeVisual) delete result.visual;
   if (!options.includeExpiryMark) delete result.expiryMark;
+  if (!options.referenceJpeg) delete result.faceComparison;
   return result;
 }
 export const barcodeQuery = z.object({ code: gtinSchema }).strict();

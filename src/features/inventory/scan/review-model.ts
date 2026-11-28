@@ -10,7 +10,8 @@ export type Suggestion = {
 export const scanFieldLabels: Record<ScanField, string> = {
   name: "품목명", manufacturer: "제조사", origin: "원산지", specification: "규격", boxPackSize: "박스 입수", expiry: "이번 입고 소비·유통기한",
 };
-export const sameText = (a: string, b: string) => a.normalize("NFKC").replace(/\s/g, "").toLocaleLowerCase("ko") === b.normalize("NFKC").replace(/\s/g, "").toLocaleLowerCase("ko");
+export const compactScanText = (text: string) => text.normalize("NFKC").replace(/\s/g, "").toLocaleLowerCase("ko");
+export const sameText = (a: string, b: string) => compactScanText(a) === compactScanText(b);
 export function labelSuggestions(reading: LabelReading, source: string, fields: RegionFields = "all"): Suggestion[] {
   if (reading.kind !== "single") return [];
   const result: Suggestion[] = [];
@@ -60,7 +61,7 @@ export function innerSalesUnit(item: Suggestion) {
   if (inner && total && netAmount(inner.amount, Number(inner.count)) === total) return inner;
 }
 
-export type IdentityDifference = { field: "name" | "specification" | "barcode"; before: string; after: string };
+export type IdentityDifference = { field: "name" | "specification" | "barcode" | "appearance"; before: string; after: string };
 export function identityDifference(name: string, specification: string, items: Suggestion[]): IdentityDifference | undefined {
   const nextName = items.find(item => item.field === "name")?.value;
   if (name && nextName && !sameText(name, nextName)) return { field: "name", before: name, after: nextName };

@@ -167,6 +167,41 @@ describe.skipIf(!enabled)("inventory isolated Firestore emulator integration", (
     expect(metrics.size).toBe(1); expect(metrics.docs[0]!.data()).not.toHaveProperty("uid");
   }, 30_000);
 
+  it("budgets, fingerprints and replays a two-photo comparison without storing either photo", async () => {
+    const jpeg = async (background: string) => (await sharp({ create: { width: 12, height: 12, channels: 3, background } }).jpeg().toBuffer()).toString("base64");
+    const [fileBase64, referenceJpeg, otherJpeg] = await Promise.all(["#530", "#f60", "#089"].map(jpeg));
+    const input = { requestId: randomUUID(), contentType: "image/jpeg" as const, fileBase64, referenceJpeg };
+    const day = new Date("2026-12-02T00:00:00Z");
+    const counter = db.doc("companies/onnuri/inventoryScanUsage/2026-12-02");
+    const evidence = { verdict: "different" as const, first: "오렌지 그림", second: "자몽 그림" };
+    const fields = { kind: "single" as const, name: null, netContent: null, innerContents: null, casePack: null, manufacturer: null, expiry: null, origin: null };
+    const requested: boolean[] = [];
+    const reader = async (_image: Buffer, reference?: Buffer) => { requested.push(!!reference); return { ...fields, ...(reference && { faceComparison: evidence }) }; };
+    const read = () => analyzeInventoryImage(db, input, member, reader, day);
+    await Promise.allSettled([read(), read()]);
+    expect((await read()).faceComparison).toEqual(evidence);
+    expect(requested).toEqual([true]);
+    expect((await counter.get()).get("count")).toBe(2);
+    const stored = (await db.doc("companies/onnuri/inventoryScanRequests/" + input.requestId).get()).data()!;
+    expect(stored.reading).toEqual(fields);
+    expect(stored.faceComparison).toEqual(evidence);
+    expect(JSON.stringify(stored)).not.toContain(fileBase64);
+    expect(JSON.stringify(stored)).not.toContain(referenceJpeg);
+    await expect(analyzeInventoryImage(db, { ...input, referenceJpeg: otherJpeg }, member, reader, day)).rejects.toMatchObject({ code: "already-exists" });
+    await expect(analyzeInventoryImage(db, input, admin, reader, day)).rejects.toMatchObject({ code: "already-exists" });
+    const legacy = { requestId: randomUUID(), contentType: input.contentType, fileBase64 };
+    expect(await analyzeInventoryImage(db, legacy, member, reader, day)).toEqual(fields);
+    expect(await analyzeInventoryImage(db, { ...legacy, referenceJpeg }, member, reader, day)).toEqual(fields);
+    expect(requested).toEqual([true, false]);
+    await counter.set({ count: 249 });
+    expect(await analyzeInventoryImage(db, { ...input, requestId: randomUUID() }, member, reader, day)).toEqual(fields);
+    expect(requested).toEqual([true, false, false]);
+    expect((await counter.get()).get("count")).toBe(250);
+    const invalid = { ...input, requestId: randomUUID(), referenceJpeg: "YWJj" };
+    await expect(analyzeInventoryImage(db, invalid, member, reader, day)).rejects.toMatchObject({ code: "invalid-argument" });
+    expect((await counter.get()).get("count")).toBe(250);
+  }, 30_000);
+
   it("preserves legacy stock and history when adding packaging and commits a box movement exactly once", async () => {
     const draft = inventoryProductDraftSchema.parse({ name: "박스 계산 보존 통합검증", unitLabel: "봉", unitsPerBox: 1,
       defaultLocationId: "freezer1", manufacturer: "", specification: "", origin: "", note: "", urgent: false });

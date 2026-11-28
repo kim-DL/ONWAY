@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { canonicalGtin, scanBarcodesSchema } from "../src/inventory/inventory-barcode-contract.js";
 import { findFoodProducts } from "../src/inventory/inventory-food-provider.js";
-import { readLabelResponse } from "../src/inventory/inventory-label-provider.js";
+import sharp from "sharp";
+import { analyzeLabel, readLabelResponse } from "../src/inventory/inventory-label-provider.js";
 import { labelReadingForClient, labelReadingSchema } from "../src/inventory/inventory-scan-contract.js";
 import { saveInventoryProductWithManufacturerInputSchema } from "../src/inventory/inventory-manufacturer-contract.js";
 
@@ -24,6 +25,37 @@ describe("inventory scan evidence", () => {
       expect(analyzeInventoryProductLabel.__endpoint.secretEnvironmentVariables?.map(binding => binding.key)).toEqual(["OPENAI_API_KEY"]);
     } finally { vi.doUnmock("firebase-functions/params"); vi.unstubAllEnvs(); vi.resetModules(); }
   });
+  it("isolates comparison evidence from printed fields even when either result contains extra data", async () => {
+    const make = (background: string) => sharp({ create: { width: 36, height: 28, channels: 3, background } }).jpeg().toBuffer();
+    const [current, previous] = await Promise.all([make("#44aa99"), make("#ae5533")]);
+    const compared = { verdict: "different" as const, first: "딸기 그림", second: "바닐라 꽃" };
+    const labelInput: string[][] = [], pairInput: string[][] = [];
+    let failComparison = false;
+    const fetcher: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      const images = body.input[0].content.map((item: { image_url: string }) => item.image_url.split(",")[1]);
+      expect(body.store).toBe(false);
+      if (body.text.format.name === "inventory_label") {
+        labelInput.push(images);
+        return Response.json(raw({ kind: "single", name: printed("두 번째 포장"), faceComparison: compared }));
+      }
+      pairInput.push(images);
+      return failComparison ? new Response("", { status: 503 }) : Response.json(raw(compared));
+    };
+    const paired = await analyzeLabel(current, "demo", "test-model", fetcher, previous);
+    expect(paired).toMatchObject({ name: printed("두 번째 포장"), expiry: null, origin: null, faceComparison: compared });
+    expect(labelInput).toEqual([[current.toString("base64")]]);
+    expect(pairInput[0]).toHaveLength(2);
+    expect(pairInput[0]?.[0]).toBe(previous.toString("base64"));
+    expect(labelReadingForClient(paired, {})).not.toHaveProperty("faceComparison");
+    expect(labelReadingForClient(paired, { referenceJpeg: previous.toString("base64") }).faceComparison).toEqual(compared);
+    failComparison = true;
+    expect(await analyzeLabel(current, "demo", "test-model", fetcher, previous)).not.toHaveProperty("faceComparison");
+    expect(await analyzeLabel(current, "demo", "test-model", fetcher)).not.toHaveProperty("faceComparison");
+    expect(pairInput).toHaveLength(2);
+    expect(labelInput).toHaveLength(3);
+  });
+
   it("preserves GS1 packaging identifiers and checks their digits", () => {
     expect(canonicalGtin("8801791000192")).toBe("08801791000192");
     expect(canonicalGtin("036000291452")).toBe("00036000291452");

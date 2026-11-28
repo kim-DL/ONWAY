@@ -68,6 +68,7 @@ export default function LiveRead({ video, target, submit, localOnly, area, onFol
   }, [scoped, phase, adjusting, video, sampling]);
   const current = useRef<AbortController | null>(null);
   const faces = useRef<Uint8ClampedArray[]>([]);
+  const discarded = useRef<Uint8ClampedArray | undefined>(undefined);
   const [sameFace, setSameFace] = useState(false);
   const read = useEffectEvent(async (source: HTMLVideoElement, task: AbortController, box?: PhotoRegion) => {
     try {
@@ -117,7 +118,9 @@ export default function LiveRead({ video, target, submit, localOnly, area, onFol
           compare.drawImage(feed, ...frameArea(feed.videoWidth, feed.videoHeight, box), 0, 0, 24, 24);
           compare.drawImage(feed, ...region, 24, 0, 24, 24);
           const stamp = compare.getImageData(0, 0, 48, 24).data;
-          if (faces.current.some(face => sampling.sameFaceSample(face, stamp))) { setSameFace(true); return; }
+          const seen = faces.current.some(face => sampling.sameFaceSample(face, stamp))
+            || (discarded.current && sampling.sameFaceSample(discarded.current, stamp));
+          if (seen) { setSameFace(true); return; }
           faces.current.push(stamp);
         }
         picked = true; void read(feed, task, box);
@@ -152,7 +155,7 @@ export default function LiveRead({ video, target, submit, localOnly, area, onFol
         {confirmation && <div>
           <small>앞서 읽은 값 ‘{confirmation.before}’ · 새로 읽은 값 ‘{confirmation.after}’</small>
           <div className={styles.actions}><button type="button" onClick={() => setMessage(confirmation.resolve(true))}>같은 제품이에요</button>
-            <button type="button" onClick={() => setMessage(confirmation.resolve(false))}>이 면의 값 제외</button></div>
+            <button type="button" onClick={() => { discarded.current = faces.current.pop(); setMessage(confirmation.resolve(false)); }}>이 사진 제외</button></div>
         </div>}
         {nextFaceHint && !localOnly && <small>{nextFaceHint}</small>}
         <div className={styles.actions}><button type="button" onClick={review}>{localOnly ? "촬영 결과 보기" : "등록 초안 확인"}</button>
