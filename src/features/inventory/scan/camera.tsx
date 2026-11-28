@@ -3,7 +3,7 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type SyntheticEvent } from "react";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Icon } from "@/components/ui/icon";
-import { canonicalGtin } from "@/domain/inventory-scan";
+import { canonicalGtin } from "@/domain/inventory-gtin";
 import { readCustomerPhotoSource, validateCustomerPhotoFile } from "@/features/customers/customer-photo-preparation";
 import { detectFrameGtin } from "./camera-decoder";
 import { ScanFeedback } from "./camera-feedback";
@@ -24,6 +24,7 @@ interface CameraProps {
   onCapture: (source: File, barcode?: string, original?: Blob) => void;
   onLiveRead?: import("./live-read").ReadLivePhoto;
   localOnly?: boolean;
+  onPreviewFrame?: (frame: HTMLCanvasElement, track: MediaStreamTrack, cameraCount: number) => void;
   nextFaceHint?: string | undefined;
   confirmation?: import("./live-read").FaceConfirmation | undefined;
   onCode: (code: string) => void;
@@ -38,7 +39,7 @@ const aimText: Record<AimState, string> = {
   glare: "빛이 반사되면 각도를 조금 바꿔주세요",
 };
 
-export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, nextFaceHint, confirmation, onCode, onClose, hint }: CameraProps) {
+export function InventoryScanCamera({ onCapture, onLiveRead, onPreviewFrame, localOnly = false, nextFaceHint, confirmation, onCode, onClose, hint }: CameraProps) {
   const video = useRef<HTMLVideoElement>(null);
   const focusTarget = useRef({ x: .5, y: .5 });
   const still = useRef<HTMLCanvasElement>(null);
@@ -71,7 +72,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
     focusTarget.current = { x: .5, y: .5 };
     setFrozen(null);
   }, [feedback]);
-  const [startLive] = useState(() => preferLivePreview);
+  const [startLive] = useState(() => !!onPreviewFrame || preferLivePreview);
   const [showLive, setShowLive] = useState(startLive);
   const stream = useCameraStream(video, suspend, startLive);
   const live = stream.status.kind === "ready";
@@ -201,7 +202,11 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
   function freeze() {
     const camera = video.current;
     if (!camera?.videoWidth || camera.readyState < 2 || busy) return;
-    try { setFrozen(captureVideoFrame(camera, area)); }
+    try {
+      if (onPreviewFrame && stream.status.kind === "ready") {
+        onPreviewFrame(captureVideoFrame(camera), stream.status.track, stream.status.choices.length);
+      } else setFrozen(captureVideoFrame(camera, area));
+    }
     catch { setError("화면을 멈추지 못했어요. 다시 눌러 주세요."); }
   }
   function readFrozen() {
@@ -214,6 +219,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
   async function takePhoto() {
     const camera = video.current;
     if (stream.status.kind !== "ready" || !camera?.videoWidth || camera.readyState < 2) { setError("카메라 화면이 보이면 다시 촬영해주세요."); return; }
+    if (onPreviewFrame) { freeze(); return; }
     const task = begin();
     if (!task) return;
     try {
