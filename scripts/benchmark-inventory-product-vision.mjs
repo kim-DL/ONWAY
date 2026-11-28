@@ -1,8 +1,19 @@
-// Offline scoring of frozen Responses API readings against Korean catalog names for the public Grocery Store Dataset.
+// Offline comparison of recorded photo readings with their inventory catalog entries.
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { transform } from "esbuild";
 import { catalogCandidates } from "../src/features/inventory/scan/catalog-match.ts";
-import { similarProducts } from "../src/features/inventory/scan/review-model.ts";
+import { labelSuggestions, similarProducts } from "../src/features/inventory/scan/review-model.ts";
 
+const previous = process.argv.includes("--previous-matcher");
+let match = catalogCandidates;
+if (previous) {
+  const revision = "0c5c01bd0bc8";
+  const source = execFileSync("git", ["show", revision + ":src/features/inventory/scan/catalog-match.ts"],
+    { cwd: new URL("../", import.meta.url), encoding: "utf8" });
+  const { code } = await transform(source, { loader: "ts", format: "esm" });
+  match = (await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"))).catalogCandidates;
+}
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/inventory-public-product-readings.json", import.meta.url), "utf8"));
 const cases = [
   ["Bravo-Apple-Juice", "Bravo 사과 주스"], ["Bravo-Orange-Juice", "Bravo 오렌지 주스"],
@@ -14,15 +25,19 @@ const cases = [
   ["Oatly-Oat-Milk", "Oatly 귀리 우유"],
 ];
 const catalog = cases.map(([productId, name]) => ({ productId, name, status: "active", manufacturer: "", specification: "" }));
+function candidates(products, reading, nameOnly = false) {
+  const name = reading.name?.value ?? "", visual = reading.visual;
+  const net = reading.netContent?.value ?? "";
+  // This is the first shortlist, before an employee has confirmed a manufacturer.
+  const useEvidence = visual || (!previous && net);
+  const items = nameOnly || !useEvidence ? similarProducts(products, name)
+    : match(products, name, visual ? [visual] : [], net);
+  return items.slice(0, 3).map(product => product.productId);
+}
+
 for (const [stage, rows] of Object.entries(fixture.stages)) {
   if (rows.length !== catalog.length || new Set(rows.map(row => row.id)).size !== catalog.length) throw Error("Incomplete stage " + stage);
-  const rank = row => {
-    const name = row.reading.name?.value ?? "", visual = row.reading.visual;
-    const items = stage.startsWith("before") || !visual ? similarProducts(catalog, name)
-      : catalogCandidates(catalog, name, [visual], row.reading.netContent?.value ?? "");
-    return items.slice(0, 3).map(product => product.productId);
-  };
-  const ranked = rows.map(row => ({ id: row.id, candidates: rank(row) }));
+  const ranked = rows.map(row => ({ id: row.id, candidates: candidates(catalog, row.reading, stage.startsWith("before")) }));
   const stats = { first: ranked.filter(row => row.candidates[0] === row.id).length,
     inThree: ranked.filter(row => row.candidates.includes(row.id)).length, empty: ranked.filter(row => !row.candidates.length).length };
   const perMillion = stage.startsWith("sol") ? { input: 2, output: 10, read: .1, write: 2.5 } : { input: .1, output: .5, read: .01, write: .125 };
@@ -33,6 +48,17 @@ for (const [stage, rows] of Object.entries(fixture.stages)) {
       + u.output_tokens * perMillion.output) / 1e6;
   });
   const times = rows.map(row => row.ms).sort((a, b) => a - b);
-  console.log(JSON.stringify({ stage, size: rows.length, ...stats, medianMs: (times[5] + times[6]) / 2,
+  console.log(JSON.stringify({ stage, matcher: previous ? "previous" : "current", size: rows.length, ...stats, medianMs: (times[5] + times[6]) / 2,
     usdPerImage: usd.reduce((a, b) => a + b, 0) / rows.length, ranked }));
 }
+
+const domestic = JSON.parse(readFileSync(new URL("./fixtures/inventory-korean-package-readings.json", import.meta.url), "utf8"));
+const ramen = domestic.samples.map(row => ({ productId: row.id, name: row.name, manufacturer: "농심", specification: row.grams + " g", status: "active" }));
+const ranked = domestic.samples.map(({ id, reading, grams }) => {
+  const fields = labelSuggestions(reading, "사진 1");
+  const net = fields.find(item => item.field === "specification")?.net?.replace(/\s/gu, "");
+  return { id, candidates: candidates(ramen, reading), fields: fields.map(item => item.field),
+    net: !net ? "blank" : net === grams + "g" ? "correct" : "wrong" };
+});
+console.log(JSON.stringify({ stage: "korean-fronts", matcher: previous ? "previous" : "current", size: ranked.length,
+  first: ranked.filter(row => row.candidates[0] === row.id).length, inThree: ranked.filter(row => row.candidates.includes(row.id)).length, ranked }));

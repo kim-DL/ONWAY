@@ -221,7 +221,8 @@ const scanTools = [
   { name: "live-read", js: 2304, css: 400, gzipCss: 272 },
   { name: "camera-options", js: 1152, css: 0, gzipCss: 0 },
   { name: "frozen-preview", js: 1400, css: 520, gzipCss: 320 },
-  { name: "catalog-review", js: 2800, css: 0, gzipCss: 0 },
+  { name: "catalog-review", js: 1400, css: 0, gzipCss: 0 },
+  { name: "internal-matches", js: 2240, css: 0, gzipCss: 0 },
 ].map(tool => ({ ...tool, entry: dynamicEntries.find(entry => entry.boundary.includes("scan") && entry.boundary.endsWith("/" + tool.name)) }));
 const scanToolAssets = new Set(scanTools.flatMap(tool => tool.entry?.files ?? []));
 const regionAssets = new Set(regionEntry?.files);

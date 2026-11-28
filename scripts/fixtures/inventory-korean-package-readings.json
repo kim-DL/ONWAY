@@ -1,0 +1,116 @@
+{
+  "source": "https://brand.nongshim.com/shinramyun/main/index",
+  "model": "gpt-6.2-sol",
+  "samples": [
+    {
+      "id": "bag",
+      "name": "신라면",
+      "grams": 120,
+      "image": "https://image.nongshim.com/non/pro/1734997151278.jpg",
+      "sha256": "76508386e4f44fed774c3795653eeb45857cc624bfa2605013edf25c010b1c79",
+      "width": 434,
+      "height": 434,
+      "reading": {
+        "kind": "single",
+        "name": {
+          "value": "辛라면",
+          "quote": "辛라면"
+        },
+        "visual": {
+          "name": "농심 신라면 봉지",
+          "clues": "왼쪽 위 ‘농심’ 로고, 중앙의 큰 ‘辛라면’ 글자, 하단의 ‘SHIN RAMYUN’ 문구와 라면 그릇 사진이 있는 빨간 봉지."
+        },
+        "netContent": {
+          "value": "120 g",
+          "quote": "120 g"
+        },
+        "manufacturer": null,
+        "origin": null,
+        "expiry": null,
+        "innerContents": null,
+        "casePack": null
+      }
+    },
+    {
+      "id": "gold",
+      "name": "신라면 골드",
+      "grams": 125,
+      "image": "https://image.nongshim.com/non/pro/1769732801288.jpg",
+      "sha256": "3732775d8845fa955384f4f155dd9043a04a9327229c86b1694cc39bd737586d",
+      "width": 434,
+      "height": 434,
+      "reading": {
+        "kind": "single",
+        "name": {
+          "value": "辛라면 GOLD",
+          "quote": "辛라면 GOLD"
+        },
+        "visual": {
+          "name": "농심 신라면 골드 봉지라면",
+          "clues": "왼쪽 위 ‘농심’ 로고, 중앙의 큰 ‘辛’과 ‘GOLD’ 문구, 금색·검은색 봉지와 고기·채소를 얹은 라면 사진."
+        },
+        "netContent": null,
+        "manufacturer": null,
+        "origin": null,
+        "expiry": null,
+        "innerContents": null,
+        "casePack": null
+      }
+    },
+    {
+      "id": "bowl",
+      "name": "신라면큰사발면",
+      "grams": 114,
+      "image": "https://image.nongshim.com/non/pro/1734997290140.jpg",
+      "sha256": "6e67406118b71dca08ab854f8892ae6a7e8945785ac3bfcc7c01766f0222aed9",
+      "width": 434,
+      "height": 434,
+      "reading": {
+        "kind": "single",
+        "name": {
+          "value": "辛라면 큰사발면",
+          "quote": "辛라면 큰사발면"
+        },
+        "visual": {
+          "name": "농심 신라면 큰컵",
+          "clues": "빨간 컵과 뚜껑에 ‘농심’ 로고, 큰 검은색 ‘辛’ 글자, ‘큰사발면’ 문구가 보이며, 컵 앞면 아래에 라면 사진이 있음."
+        },
+        "netContent": null,
+        "manufacturer": null,
+        "origin": null,
+        "expiry": null,
+        "innerContents": null,
+        "casePack": null
+      }
+    },
+    {
+      "id": "cup",
+      "name": "신라면컵",
+      "grams": 65,
+      "image": "https://image.nongshim.com/non/pro/1734997205368.jpg",
+      "sha256": "bc96889ea525269fd207b8e7195d032e2c68abbf123d3e0bbce761689a9a58ba",
+      "width": 434,
+      "height": 434,
+      "reading": {
+        "kind": "single",
+        "name": {
+          "value": "辛라면컵",
+          "quote": "辛라면컵"
+        },
+        "visual": {
+          "name": "농심 신라면 컵라면 65g",
+          "clues": "농심 로고, 큼직한 ‘辛’과 ‘SHIN RAMYUN’ 표기, ‘65 g’ 표시, 빨간 컵과 하단의 라면 사진."
+        },
+        "netContent": {
+          "value": "65 g",
+          "quote": "총량: 65 g"
+        },
+        "manufacturer": null,
+        "origin": null,
+        "expiry": null,
+        "innerContents": null,
+        "casePack": null
+      }
+    }
+  ]
+}

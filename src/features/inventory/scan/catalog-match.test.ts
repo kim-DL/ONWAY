@@ -1,4 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
+import type { InventoryProduct } from "@/domain/inventory";
+import InternalMatches from "./internal-matches";
 import { catalogCandidates } from "./catalog-match";
 
 const record = (productId: string, name: string, specification = "", active = true) => ({
@@ -22,4 +26,48 @@ it("retains a worker choice for lookalikes and treats inner-piece weight separat
   expect(catalogCandidates(variants, "바다 해물만두", [], "25g").map(p => p.productId)).toEqual(["b"]);
   expect(catalogCandidates(variants, "바다 해물만두", [], "").map(p => p.productId)).toEqual(["a", "b"]);
   expect(catalogCandidates(catalog, "", [], "")).toEqual([]);
+});
+
+it("shows only compatible known sizes for photographed text when the model has no visual guess", () => {
+  const products = [record("family", "별뜰 감자만두", "1.2 kg"), record("retail", "별뜰 감자만두", "750 g · 25 g × 30개")];
+  const html = renderToStaticMarkup(createElement(InternalMatches, { products: products as InventoryProduct[],
+    name: "별뜰 감자만두", visual: [], net: "750 g", maker: "", linked: false, onExisting() {} }));
+  expect(html).toContain("750 g");
+  expect(html).not.toContain("1.2 kg");
+});
+
+it("ranks a confirmed manufacturer first for otherwise identically named packages", () => {
+  const products = [
+    { ...record("a", "감자만두", "750g"), manufacturer: "초록식품" },
+    { ...record("b", "감자만두", "750g"), manufacturer: "잎새식품" },
+  ];
+  expect(catalogCandidates(products, "감자만두", [], "750 g", "잎새식품")[0]?.productId).toBe("b");
+});
+
+it("uses the more fully supported variant when an extra qualifier is absent and honors a printed name over a conflicting visual guess", () => {
+  const products = [record("lactose-free", "별뜰 락토프리 중지방 우유"), record("milk", "별뜰 중지방 우유")];
+  const clues = [{ name: "별뜰 여름 중지방 우유", clues: "별뜰 로고가 있는 우유팩" }];
+  expect(catalogCandidates(products, "계절한정", clues, "")[0]?.productId).toBe("milk");
+  const conflicting = [{ name: products[0]!.name, clues: "파란 포장과 목장 그림" }];
+  expect(catalogCandidates(products, products[1]!.name, conflicting, "")[0]?.productId).toBe("milk");
+});
+
+it("recognizes a joined catalog name when its brand and printed variant are corroborated on the package", () => {
+  const records = [record("base", "별뜰 매콤면"), record("bowl", "별뜰매콤면큰사발면"), record("other", "다른쌀국수큰사발면")];
+  const visual = [{ name: "별뜰 매콤면 큰컵", clues: "빨간 컵에 별뜰 글자" }];
+  expect(catalogCandidates(records, "매콤면 큰사발면", visual, "")[0]?.productId).toBe("bowl");
+  expect(catalogCandidates(records, "큰사발면", [], "").map(p => p.productId)).not.toContain("other");
+});
+
+it("compares equivalent printed units without assigning a per-piece or case weight to a sales unit", () => {
+  const products = [record("wrong", "별뜰 만두", "1킬로그램"), record("right", "별뜰 만두", "0.75 kg"),
+    record("inside", "별뜰 만두", "25g × 30개"), record("case", "별뜰 만두", "박스 총중량 12kg")];
+  const result = catalogCandidates(products, "별뜰 만두", [], "750그램");
+  expect(result[0]?.productId).toBe("right");
+  expect(result.map(p => p.productId)).toEqual(expect.arrayContaining(["inside", "case"]));
+  expect(result.some(p => p.productId === "wrong")).toBe(false);
+  const drinks = [record("cup", "별뜰 우유", "200 밀리리터"), record("bottle", "별뜰 우유", "1,000 ml")];
+  expect(catalogCandidates(drinks, "별뜰 우유", [], "1 LITER").map(p => p.productId)).toEqual(["bottle"]);
+  const weights = [record("large", "별뜰 만두", "1.001kg"), record("small", "별뜰 만두", "1,000g")];
+  expect(catalogCandidates(weights, "별뜰 만두", [], "1001 grams").map(p => p.productId)).toEqual(["large"]);
 });

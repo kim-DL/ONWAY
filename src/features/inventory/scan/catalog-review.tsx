@@ -1,10 +1,5 @@
-import { Fragment, useMemo, useState } from "react";
-import { InventoryPhoto } from "../inventory-photo";
-import { catalogCandidates, type VisualClue } from "./catalog-match";
 import { GlassButton } from "@/components/ui/glass-button";
-import type { InventoryProduct } from "@/domain/inventory";
 import { canonicalGtin, scanBarcodesSchema, type BarcodeMatch, type FoodCandidate, type ScanBarcodeLink } from "@/domain/inventory-scan";
-import { similarProducts } from "./review-model";
 import styles from "./review.module.css";
 
 export function BarcodeReview({ code, match, links, disabled, onLinks, onIgnore, onExisting }: {
@@ -33,23 +28,4 @@ export function FoodResults({ data, onPick }: { data: { status: string; items: F
     : !data.items.length ? <span>표시할 제품 후보가 없어요.</span> : null}
     {data.more && <span>검색 결과가 더 있어요. 정확한 제품명으로 좁혀주세요.</span>}
   </div>;
-}
-export function InternalMatches({ products, name, visual, net, linked, onExisting }: {
-  products: InventoryProduct[]; name: string; visual: VisualClue[]; net: string; linked: boolean; onExisting: (id: string) => void;
-}) {
-  const [search, setSearch] = useState<string | null>(null);
-  const [photoId, setPhotoId] = useState("");
-  const photoMatches = useMemo(() => catalogCandidates(products, name, visual, net), [products, name, visual, net]);
-  const items = search !== null || !visual.length ? similarProducts(products, search ?? name) : photoMatches;
-  return <details className={styles.matches} key={linked ? "link" : "find"} open={items.length > 0 || search !== null || undefined}>
-    <summary>급식길 기존 품목 찾기{items.length > 0 ? " · " + items.length + "개" : ""}</summary>
-    {search === null && visual.length > 0 && items.length > 0 && <small>사진과 비슷한 등록 품목이에요. 포장·규격이 같으면 선택하세요.</small>}
-    <input aria-label="기존 품목명 검색" value={search ?? name} maxLength={100} placeholder="품목명 두 글자 이상" onChange={event => setSearch(event.target.value)} />
-    {items.map(p => <Fragment key={p.productId}><button type="button" className={styles.choice} onClick={() => onExisting(p.productId)}>
-      <strong>{p.name}</strong><span>{[p.manufacturer, p.specification, linked ? "바코드 확인 · 입고" : "입고하기"].filter(Boolean).join(" · ")}</span></button>
-      {p.photo && <button type="button" className={styles.textButton} aria-expanded={photoId === p.productId}
-        onClick={() => setPhotoId(photoId === p.productId ? "" : p.productId)}>{p.name} 등록 사진 {photoId === p.productId ? "접기" : "대조"}</button>}
-      {p.photo && p.productId === photoId && <InventoryPhoto product={p} expandable />}
-    </Fragment>)}
-  </details>;
 }

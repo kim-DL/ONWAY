@@ -19,7 +19,7 @@ import styles from "./review.module.css";
 
 const BarcodeReview = lazy(() => import("./catalog-review").then(module => ({ default: module.BarcodeReview })));
 const FoodResults = lazy(() => import("./catalog-review").then(module => ({ default: module.FoodResults })));
-const InternalMatches = lazy(() => import("./catalog-review").then(module => ({ default: module.InternalMatches })));
+const InternalMatches = lazy(() => import("./internal-matches"));
 const ScanRegion = lazy(() => import("./region"));
 type ReadingPhoto = Pick<ScanPhoto, "id" | "ordinal" | "file"> & { region?: { photoId: string; fields: RegionFields } };
 type PhotoIdentity = { id: string; visual: NonNullable<ScanPhoto["visual"]> };
@@ -190,7 +190,8 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
   }
   const disabled = busy || editor.busy;
   const visual = useMemo(() => photos.flatMap(shot => shot.visual ? [shot.visual] : []), [photos]);
-  const net = suggestions.findLast(item => item.net)?.net ?? "";
+  const specification = editor.draft.specification;
+  const net = suggestions.findLast(item => item.net && sameText(item.value, specification))?.net ?? specification;
   const missing = [!editor.draft.name && "품목명", !editor.draft.manufacturer && "제조원", !editor.draft.specification && "내용량", !editor.draft.origin && "원산지", editor.lot.expiryState === "dated" && !editor.lot.expiryDate && "소비·유통기한"].filter(Boolean);
   return <section className={styles.panel} aria-label="스캔 검토">
     <div className={styles.heading}><Icon name="camera" size={20} /><strong>촬영한 제품 확인</strong></div>
@@ -229,7 +230,7 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
         {editor.draft.name.trim().length >= 2 && <GlassButton disabled={foodBusy || !!conflict} onClick={() => void searchFood({ by: "name", value: editor.draft.name.trim().slice(0, 100) })}>식품안전나라 제품명 조회</GlassButton>}
       </div>
       <ScanPhotos photos={photos} cover={cover} disabled={disabled} onCover={chooseCover} onRemove={removePhoto} />
-      {!camera && <Suspense fallback={null}><InternalMatches products={products} name={editor.draft.name} visual={visual} net={net} linked={editor.links.length > 0} onExisting={openExisting} /></Suspense>}
+      {!camera && <Suspense fallback={null}><InternalMatches products={products} name={editor.draft.name} visual={visual} net={net} maker={editor.draft.manufacturer} linked={editor.links.length > 0} onExisting={openExisting} /></Suspense>}
     </fieldset>
     {photos.length > 0 && !busy && <small className={styles.hint}>실제 입고 수량은 아래에서 입력해주세요.</small>}
     {region && photos.length > 0 && <Suspense fallback={<p role="status">사진 여는 중…</p>}>

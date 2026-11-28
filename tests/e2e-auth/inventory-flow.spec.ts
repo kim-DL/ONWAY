@@ -1228,6 +1228,48 @@ test("AI scan registration reads a steady live frame once and recovers printed f
   expect(reads).toBe(3); expect(saves).toBe(0);
 });
 
+test("AI scan registration matches a printed size, follows staff corrections and keeps manual catalog search available", async ({ page }) => {
+  const name = "규격 검증 감자만두";
+  const now = new Date().toISOString();
+  const products = ["1.2 kg", "750 g"].map((specification, i) => inventoryProductSchema.parse({
+    productId: "scan-size-" + i, companyId: "onnuri", name, manufacturer: "", specification, origin: "", note: "",
+    unitLabel: "봉", unitsPerBox: 1, defaultLocationId: "freezer1", urgent: false, status: "active",
+    revision: 1, stockRevision: 1, hasHistory: false, quantityByLocation: inventoryLocationMap(0),
+    nearestExpiryByLocation: inventoryLocationMap(null), lastCountByLocation: inventoryLocationMap(null),
+    photo: null, createdAt: now, updatedAt: now, createdBy: "e2e", updatedBy: "e2e",
+  }));
+  const headers = { "access-control-allow-origin": INVENTORY_E2E_ORIGIN };
+  await page.route("**/listInventoryProducts", route => route.request().method() === "POST"
+    ? route.fulfill({ json: { result: { products, nextCursor: null } }, headers }) : route.continue());
+  let reads = 0, saves = 0;
+  page.on("request", request => { if (request.method() === "POST" && /\/saveInventoryProduct(?:WithManufacturer)?$/.test(new URL(request.url()).pathname)) saves++; });
+  await page.route("**/analyzeInventoryProductLabel", route => {
+    if (route.request().method() !== "POST") return route.continue();
+    reads++;
+    return route.fulfill({ headers, json: { result: { kind: "single", name: { value: name, quote: name }, manufacturer: null,
+      netContent: { value: "750 g", quote: "내용량 750 g" }, expiry: null, casePack: null, innerContents: null, origin: null } } });
+  });
+  await login(page, PHASE3_TEST_PINS.delivery);
+  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
+  await page.getByRole("dialog", { name: "제품 스캔", exact: true }).locator('input[type=file]:not([capture])')
+    .setInputFiles({ name: "printed-size.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
+  const scanResults = review.getByRole("region", { name: "스캔 검토" });
+  const small = scanResults.getByRole("button", { name: /750 g · 입고하기/ });
+  const large = scanResults.getByRole("button", { name: /1\.2 kg · 입고하기/ });
+  await expect(small).toBeVisible();
+  await expect(large).toHaveCount(0);
+  await review.getByLabel("규격 직접입력").fill("1.2 kg");
+  await expect(large).toBeVisible();
+  await expect(small).toHaveCount(0);
+  await scanResults.getByRole("textbox", { name: "기존 품목명 검색" }).fill("감자만두");
+  await expect(small).toBeVisible();
+  await expect(large).toBeVisible();
+  await expect(review.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
+  expect(reads).toBe(1);
+  expect(saves).toBe(0);
+});
+
 test("AI scan registration keeps edits, confirms the first receipt and reuses the barcode", async ({ page }, info) => {
   await login(page, PHASE3_TEST_PINS.delivery);
   const printed = (value: string) => ({ value, quote: value });
