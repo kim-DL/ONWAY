@@ -218,6 +218,8 @@ const lensEntry = dynamicEntries.find(entry => entry.boundary.endsWith("/camera-
 const scanTools = [
   { name: "capture-focus", js: 1024, css: 0, gzipCss: 0 },
   { name: "focus-guide", js: 2400, css: 400, gzipCss: 300 },
+  { name: "live-read", js: 2304, css: 400, gzipCss: 272 },
+  { name: "camera-options", js: 1152, css: 0, gzipCss: 0 },
   { name: "frozen-preview", js: 1400, css: 520, gzipCss: 320 },
   { name: "catalog-review", js: 2800, css: 0, gzipCss: 0 },
 ].map(tool => ({ ...tool, entry: dynamicEntries.find(entry => entry.boundary.includes("scan") && entry.boundary.endsWith("/" + tool.name)) }));

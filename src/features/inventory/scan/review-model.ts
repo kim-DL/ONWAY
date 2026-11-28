@@ -1,6 +1,7 @@
 import type { InventoryProduct, InventoryProductDraft, InventoryLotDraft } from "@/domain/inventory";
 import type { LabelReading, ScanField } from "@/domain/inventory-scan";
 
+export type RegionFields = "all" | "package" | "lot";
 export type Suggestion = {
   field: ScanField; value: string; evidence: string; source: string; unit?: string;
   net?: string; inner?: string; replaces?: string;
@@ -9,7 +10,7 @@ export const scanFieldLabels: Record<ScanField, string> = {
   name: "품목명", manufacturer: "제조사", origin: "원산지", specification: "규격", boxPackSize: "박스 입수", expiry: "이번 입고 소비·유통기한",
 };
 export const sameText = (a: string, b: string) => a.normalize("NFKC").replace(/\s/g, "").toLocaleLowerCase("ko") === b.normalize("NFKC").replace(/\s/g, "").toLocaleLowerCase("ko");
-export function labelSuggestions(reading: LabelReading, source: string): Suggestion[] {
+export function labelSuggestions(reading: LabelReading, source: string, fields: RegionFields = "all"): Suggestion[] {
   if (reading.kind !== "single") return [];
   const result: Suggestion[] = [];
   for (const field of ["name", "manufacturer", "origin", "expiry"] as const) {
@@ -23,6 +24,8 @@ export function labelSuggestions(reading: LabelReading, source: string): Suggest
     ...(reading.netContent ? { net: reading.netContent.value } : {}), ...(reading.innerContents ? { inner: reading.innerContents.value } : {}) });
   const pack = reading.casePack;
   if (pack) result.push({ field: "boxPackSize", value: String(pack.count), unit: pack.unit, evidence: pack.quote, source });
+  if (fields === "package") return result.filter(item => item.field === "specification" || item.field === "boxPackSize");
+  if (fields === "lot") return result.filter(item => item.field === "expiry" || item.field === "origin");
   return result;
 }
 export function supplementSpecification(previous: Suggestion[], next: Suggestion): Suggestion {

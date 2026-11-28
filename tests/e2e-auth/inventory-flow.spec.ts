@@ -1153,6 +1153,81 @@ test("AI scan registration reads the exact frozen portrait frame and preserves t
   await expect(review.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
 });
 
+test("AI scan registration reads a steady live frame once and recovers printed fields from the same photograph", async ({ page }) => {
+  const token = await login(page, PHASE3_TEST_PINS.delivery);
+  const maker = "상세표시 검증제조";
+  expect((await call("createInventoryManufacturer", token, { requestId: crypto.randomUUID(), name: maker })).status).toBe(200);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: async () => {
+      const canvas = document.createElement("canvas"); canvas.width = 720; canvas.height = 1000;
+      const ctx = canvas.getContext("2d")!;
+      function paint() {
+        ctx.fillStyle = document.documentElement.dataset.darkLabel ? "#101010" : "#a3a3a3";
+        ctx.fillRect(0, 0, 720, 1000);
+        if (!document.documentElement.dataset.sharpLabel) return;
+        ctx.fillStyle = "#fcfbf4"; ctx.fillRect(85, 324, 550, 345);
+        ctx.fillStyle = "#142938"; ctx.font = "bold 34px sans-serif";
+        for (const y of [416, 470, 524, 578]) ctx.fillText("검증 김치컵면 · 150 g", 156, y);
+      }
+      paint(); const stream = canvas.captureStream(16);
+      const timer = setInterval(() => { if (stream.getVideoTracks()[0]!.readyState === "ended") clearInterval(timer); else paint(); }, 60);
+      return stream;
+    } });
+  });
+  const printed = (value: string, quote = value) => ({ value, quote });
+  const blank = { kind: "single", name: null, manufacturer: null, origin: null, netContent: null, innerContents: null, casePack: null, expiry: null };
+  let reads = 0, saves = 0;
+  page.on("request", request => { if (request.method() === "POST" && /\/saveInventoryProduct(?:WithManufacturer)?$/.test(request.url())) saves++; });
+  await page.route("**/analyzeInventoryProductLabel", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    reads++;
+    const result = reads === 1 ? { ...blank, visual: { name: "컵라면", clues: "컵 모양의 포장" } } :
+      { ...blank, name: printed(reads === 2 ? "검증 김치컵면" : "옆 상자"), manufacturer: printed(maker, "제조원 " + maker),
+        netContent: printed("150 g", "내용량 150 g"), origin: printed("대한민국", "제품 원산지 대한민국"),
+        ...(reads > 2 && { expiry: printed("2030-05-01", "소비기한 2030.05.01"), casePack: { count: 12, unit: "컵", quote: "1박스 12컵" } }) };
+    await route.fulfill({ json: { result }, headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
+  });
+  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  const camera = page.getByRole("dialog", { name: "제품 스캔", exact: true });
+  const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
+  await camera.getByRole("button", { name: "비추며 AI 인식" }).click();
+  await expect(camera.getByRole("button", { name: "자동 포착 취소" })).toBeVisible();
+  await camera.getByRole("button", { name: "자동 포착 취소" }).click();
+  expect(reads).toBe(0);
+  await camera.getByRole("button", { name: "비추며 AI 인식" }).click();
+  await page.evaluate(() => { document.documentElement.dataset.darkLabel = "yes"; });
+  await expect(camera.locator("[data-aim]")).toHaveAttribute("data-aim", "dark");
+  expect(reads).toBe(0);
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.darkLabel;
+    document.documentElement.dataset.sharpLabel = "yes";
+  });
+  await expect(camera.getByText("AI 후보 컵라면")).toBeVisible();
+  const track = await camera.locator("video").evaluateHandle(v => ((v as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]!);
+  expect(await track.evaluate(t => t.readyState)).toBe("live");
+  expect(reads).toBe(1);
+  await camera.getByRole("button", { name: "등록 초안 확인" }).click();
+  await expect.poll(() => track.evaluate(t => t.readyState)).toBe("ended");
+  await expect(review.getByLabel(/품목명.*필수/)).toHaveValue("");
+  const cropButton = review.getByRole("button", { name: "사진 글씨 확대 판독" });
+  const crop = page.getByRole("dialog", { name: "사진 글씨 확대 판독", exact: true });
+  await cropButton.click();
+  await expect(crop.getByLabel("읽을 항목")).toHaveValue("all");
+  await crop.getByRole("button", { name: "이 영역 읽기" }).click();
+  await expect(review.getByLabel(/품목명.*필수/)).toHaveValue("검증 김치컵면");
+  await expect(review.getByRole("button", { name: maker, exact: true })).toBeVisible();
+  await expect(review.getByLabel("규격 직접입력")).toHaveValue("150 g");
+  await review.getByLabel("원산지 직접입력").fill("직원 확인값");
+  await cropButton.click(); await crop.getByLabel("읽을 항목").selectOption("package");
+  await crop.getByRole("button", { name: "이 영역 읽기" }).click();
+  await expect(review.getByText("1박스 12컵")).toBeVisible();
+  await expect(review.getByLabel(/품목명.*필수/)).toHaveValue("검증 김치컵면");
+  await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue("");
+  await expect(review.getByLabel("원산지 직접입력")).toHaveValue("직원 확인값");
+  await expect(review.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
+  expect(reads).toBe(3); expect(saves).toBe(0);
+});
+
 test("AI scan registration keeps edits, confirms the first receipt and reuses the barcode", async ({ page }, info) => {
   await login(page, PHASE3_TEST_PINS.delivery);
   const printed = (value: string) => ({ value, quote: value });
@@ -1176,9 +1251,10 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
     await route.fulfill({ json: { result }, headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
   });
   await page.evaluate(() => {
+    Object.defineProperty(navigator.mediaDevices, "getSupportedConstraints", { configurable: true, value: () => ({ pointsOfInterest: true, zoom: true }) });
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: async (request: MediaStreamConstraints) => {
       document.documentElement.dataset.scanVideoRequest = JSON.stringify(request.video);
-      Object.defineProperty(navigator.mediaDevices, "getSupportedConstraints", { configurable: true, value: () => ({ pointsOfInterest: true }) });
+      const opened = performance.now();
       const frame = document.createElement("canvas"); frame.width = 640; frame.height = 600;
       const ctx = frame.getContext("2d")!;
       function draw() {
@@ -1197,7 +1273,7 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
       const settings = { ...track.getSettings(), deviceId: "fixture-rear", zoom: 1, torch: false };
       Object.defineProperties(track, {
         getSettings: { value: () => ({ ...settings }) },
-        getCapabilities: { value: () => ({ focusMode: ["continuous", "single-shot"], zoom: { min: 1, max: 3, step: 0.1 }, torch: [true, false] }) },
+        getCapabilities: { value: () => performance.now() - opened < 600 ? {} : ({ focusMode: ["continuous", "single-shot"], zoom: (request.video as { zoom?: boolean }).zoom ? { min: 1, max: 3, step: 0.1 } : {}, torch: [true, false] }) },
         applyConstraints: { value: async (input: MediaTrackConstraints) => {
           Object.assign(settings, input.advanced?.[0]);
           document.documentElement.dataset.scanLens = JSON.stringify(input.advanced?.[0]);
@@ -1240,7 +1316,7 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   await camera.getByRole("button", { name: "2배 줌", exact: true }).click();
   await camera.getByRole("button", { name: "누른 곳에 초점 맞추기" }).press("Enter");
   await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}")).toMatchObject({ torch: true, zoom: 2, focusMode: "single-shot", pointsOfInterest: [{ x: 0.5, y: 0.5 }] });
-  await expect(camera.getByLabel("누른 곳의 실시간 확대 보기")).toBeVisible();
+  await expect(camera.getByText("자동 초점을 요청했어요.")).toBeVisible();
   await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}")).toMatchObject({ zoom: 2, torch: true, focusMode: "continuous", pointsOfInterest: [] });
   await torch.click();
   await expect(torch).toHaveAttribute("aria-pressed", "false");
@@ -1284,8 +1360,8 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   await expect(review.getByLabel("원산지 직접입력")).toHaveValue("한국");
   await expect(review.getByLabel(/품목명.*필수/)).toHaveValue(finalName);
   await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue(date);
-  await review.getByRole("button", { name: "사진에서 날짜·원산지 선택" }).click();
-  const region = page.getByRole("dialog", { name: "날짜·원산지 영역 선택" });
+  await review.getByRole("button", { name: "사진 글씨 확대 판독" }).click();
+  const region = page.getByRole("dialog", { name: "사진 글씨 확대 판독" });
   await region.getByLabel("촬영 사진").selectOption({ label: "1번 사진" });
   await region.getByRole("button", { name: "범위 좁히기" }).click();
   const image = region.getByRole("button", { name: "판독 영역 위치, 방향키로 이동" });

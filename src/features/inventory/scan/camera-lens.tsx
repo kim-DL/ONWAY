@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import styles from "./camera-lens.module.css";
 
 const FocusGuide = lazy(() => import("./focus-guide"));
@@ -6,7 +6,7 @@ type Point = { x: number; y: number };
 type LensSettings = { focusMode?: string; pointsOfInterest?: Point[]; torch?: boolean; zoom?: number };
 type Capabilities = { torch?: boolean | boolean[]; focusMode?: string[]; zoom?: { min: number; max: number; step?: number } };
 
-export function cameraLens(track: MediaStreamTrack) {
+function readLens(track: MediaStreamTrack) {
   let caps: Capabilities = {};
   try { caps = (track.getCapabilities?.() ?? {}) as Capabilities; } catch { /* Embedded browsers can hide capabilities. */ }
   const focusModes = caps.focusMode ?? [];
@@ -32,7 +32,13 @@ export function cameraLens(track: MediaStreamTrack) {
     if (pointMode === "single-shot") return { focusMode: pointMode };
   }
   const resumeFocus: LensSettings = { focusMode: "continuous", ...(canPoint && { pointsOfInterest: [] }) };
-  let applied: LensSettings = settings.focusMode === "continuous" ? { focusMode: "continuous" } : {};
+  return { hasTorch, torchOn: settings.torch === true, zoom: settings.zoom, levels, canPoint, pointMode, focusRequest, resumeFocus,
+    continuous: focusModes.includes("continuous") };
+}
+
+export function cameraLens(track: MediaStreamTrack) {
+  const read = () => readLens(track);
+  let applied: LensSettings = (track.getSettings?.() as LensSettings | undefined)?.focusMode === "continuous" ? { focusMode: "continuous" } : {};
   let queue = Promise.resolve();
   // Each applyConstraints replaces the last request. Keep the other successful camera controls.
   function apply(change: LensSettings) {
@@ -40,17 +46,24 @@ export function cameraLens(track: MediaStreamTrack) {
       if (track.readyState === "ended") throw new Error("카메라가 꺼졌어요.");
       const next = { ...applied, ...change };
       await track.applyConstraints({ advanced: [next as MediaTrackConstraintSet] });
-      const actual = track.getSettings?.();
-      if (change.torch !== undefined && actual?.torch !== change.torch) return false;
-      if (change.zoom !== undefined && (actual?.zoom === undefined || Math.abs(actual.zoom - change.zoom) >= 0.01)) return false;
+      const confirmed = () => {
+        const actual = track.getSettings?.() as LensSettings | undefined;
+        return (change.zoom === undefined || Math.abs((actual?.zoom ?? NaN) - change.zoom) < .01)
+          && (change.torch === undefined || actual?.torch === change.torch)
+          && (!change.focusMode || !actual?.focusMode || actual.focusMode === change.focusMode);
+      };
+      for (const delay of [80, 160, 320]) {
+        if (confirmed()) break;
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+      if (!confirmed()) return false;
       applied = next;
       return true;
     });
     queue = result.then(() => {}, () => {});
     return result;
   }
-  return { hasTorch, torchOn: settings.torch === true, zoom: settings.zoom, levels, canPoint, pointMode, focusRequest, resumeFocus,
-    continuous: focusModes.includes("continuous"), apply };
+  return { ...read(), read, apply };
 }
 
 /** Video uses object-fit: contain. Ignore the bars around the image. */
@@ -63,52 +76,45 @@ export function focusPoint(video: HTMLVideoElement, x: number, y: number): Point
   return point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1 ? point : null;
 }
 
-export default function CameraLensControls({ track, video, focusTarget: focusTargetRef, disabled, showEdges }: { showEdges: boolean; track: MediaStreamTrack; video: RefObject<HTMLVideoElement | null>; focusTarget: RefObject<Point>; disabled: boolean }) {
-  const [lens] = useState(() => cameraLens(track));
-  const [torch, setTorch] = useState(lens.torchOn);
-  const [zoom, setZoom] = useState(lens.zoom);
+export default function CameraLensControls({ track, video, focusTarget: focusTargetRef, disabled, showEdges, onNative }: { onNative: () => void; showEdges: boolean; track: MediaStreamTrack; video: RefObject<HTMLVideoElement | null>; focusTarget: RefObject<Point>; disabled: boolean }) {
+  const [control] = useState(() => cameraLens(track));
+  const [lens, setLens] = useState(control);
+  const { torchOn: torch, zoom } = lens;
   const [waiting, setWaiting] = useState(false);
   const [message, setMessage] = useState("");
   const [point, setPoint] = useState<Point | null>(null);
-  const loupe = useRef<HTMLCanvasElement>(null);
   const lastTouch = useRef(-10000);
+  const refresh = useCallback(() => setLens({ ...control, ...control.read() }), [control]);
+  useEffect(() => {
+    const media = video.current;
+    media?.addEventListener("loadeddata", refresh);
+    const timers = [250, 1100, 2400].map(delay => window.setTimeout(refresh, delay));
+    return () => { media?.removeEventListener("loadeddata", refresh); timers.forEach(clearTimeout); };
+  }, [refresh, video]);
   useEffect(() => {
     if (!point || disabled) return;
-    const draw = () => {
-      const image = video.current, canvas = loupe.current;
-      if (!image?.videoWidth || !image.videoHeight || image.readyState < 2 || !canvas) return;
-      // Use the live camera pixels here, independent of the size of the displayed preview.
-      const width = Math.min(image.videoWidth * .18, image.videoHeight * 1.6);
-      const height = width / 1.6;
-      const x = Math.max(0, Math.min(image.videoWidth - width, point.x * image.videoWidth - width / 2));
-      const y = Math.max(0, Math.min(image.videoHeight - height, point.y * image.videoHeight - height / 2));
-      canvas.getContext("2d")?.drawImage(image, x, y, width, height, 0, 0, canvas.width, canvas.height);
-    };
-    draw();
-    const timer = window.setInterval(draw, 100);
-    const close = window.setTimeout(() => {
-      setPoint(null);
-      if (lens.pointMode === "single-shot" && lens.continuous) void lens.apply(lens.resumeFocus).catch(() => {});
-    }, 2400);
-    return () => { clearInterval(timer); clearTimeout(close); };
-  }, [point, disabled, lens, video]);
+    const close = window.setTimeout(() => setPoint(null), 2400);
+    return () => clearTimeout(close);
+  }, [point, disabled]);
 
   useEffect(() => {
-    if (!disabled && lens.continuous && (track.getSettings?.() as LensSettings | undefined)?.focusMode !== "continuous") void lens.apply(lens.resumeFocus).catch(() => {});
-  }, [disabled, lens, track]);
+    if (!disabled && !point && lens.continuous && (track.getSettings?.() as LensSettings | undefined)?.focusMode !== "continuous") void lens.apply(lens.resumeFocus).catch(() => {});
+  }, [disabled, lens, track, point]);
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => setMessage(""), 3000);
     return () => clearTimeout(timer);
   }, [message]);
-  async function change(next: LensSettings, success: () => void, failure: string) {
+  async function change(next: LensSettings, failure: string) {
     if (waiting || disabled) return;
     setWaiting(true);
     setMessage("");
     try {
       const confirmed = await lens.apply(next);
-      if (confirmed) success();
-      else setMessage("전환을 요청했어요. 카메라 화면에서 확인해 주세요.");
+      if (confirmed) {
+        refresh();
+        if (next.focusMode || next.pointsOfInterest) setMessage("자동 초점을 요청했어요.");
+      } else setMessage("설정을 확인할 수 없어요. 기본 카메라를 이용해 주세요.");
     }
     catch { setMessage(failure); }
     finally { setWaiting(false); }
@@ -121,23 +127,22 @@ export default function CameraLensControls({ track, video, focusTarget: focusTar
     focusTargetRef.current = point;
     setPoint(point);
     const request = lens.focusRequest(point);
-    if (request) void change(request,
-      () => setMessage("자동 초점을 요청했어요."), "조금 물러나거나 다른 촬영 렌즈를 선택해 주세요.");
+    if (request) void change(request, "조금 물러나거나 다른 촬영 렌즈를 선택해 주세요.");
   }
   return <>
     {!disabled && <Suspense fallback={null}><FocusGuide video={video} target={focusTargetRef} showEdges={showEdges} lens={lens} lastTouchRef={lastTouch} /></Suspense>}
-    <button type="button" className={styles.focusPad} aria-label={lens.canPoint ? "누른 곳에 초점 맞추기" : "누른 곳의 글씨 확대 보기"}
-      disabled={disabled || waiting} onClick={focus}><span className={styles.focusHint}>{lens.canPoint ? "글씨를 눌러 초점" : "글씨를 눌러 확대 보기"}</span>
+    {(lens.canPoint || lens.pointMode === "single-shot") && <button type="button" className={styles.focusPad} aria-label={lens.canPoint ? "누른 곳에 초점 맞추기" : "자동 초점 다시 맞추기"}
+      disabled={disabled || waiting} onClick={focus}><span className={styles.focusHint}>{lens.canPoint ? "글씨를 눌러 초점" : "눌러서 자동 초점"}</span>
       {point && !disabled && <span className={styles.imageBounds} aria-hidden="true"><i className={styles.focusRing} style={{ left: point.x * 100 + "%", top: point.y * 100 + "%" }} /></span>}
-    </button>
-    {point && !disabled && <canvas ref={loupe} width={256} height={160} aria-label="누른 곳의 실시간 확대 보기" className={styles.loupe} />}
+    </button>}
+    {!disabled && (lens.levels.length < 2 || !lens.canPoint && lens.pointMode !== "single-shot") && <button type="button" className={styles.nativeLens} onClick={onNative}>기본 카메라에서 줌·초점</button>}
     <div className={styles.lensTools}>
       {lens.hasTorch && <button type="button" aria-label="손전등" aria-pressed={torch} disabled={disabled || waiting}
-        onClick={() => void change({ torch: !torch }, () => setTorch(!torch), "손전등을 전환하지 못했어요. 기기 카메라를 이용해 주세요.")}>손전등 {torch ? "끄기" : "켜기"}</button>}
+        onClick={() => void change({ torch: !torch }, "손전등을 켜거나 끌 수 없어요.")}>손전등 {torch ? "끄기" : "켜기"}</button>}
     </div>
     {lens.levels.length > 1 && <div className={styles.zoom} role="group" aria-label="카메라 배율">
       {lens.levels.map(level => <button key={level} type="button" aria-label={level + "배 줌"} aria-pressed={zoom !== undefined && Math.abs(zoom - level) < 0.01}
-        disabled={disabled || waiting} onClick={() => void change({ zoom: level }, () => setZoom(level), "이 카메라에서는 배율을 바꾸지 못했어요.")}>{level}×</button>)}
+        disabled={disabled || waiting} onClick={() => void change({ zoom: level }, "배율을 바꿀 수 없어요.")}>{level}×</button>)}
     </div>}
     {message && <span className={styles.lensMessage} role="status">{message}</span>}
   </>;

@@ -25,6 +25,24 @@ describe("camera negotiation", () => {
     expect(await openCamera(media, "", "fhd", () => true)).toBe(stream);
     expect(getUserMedia.mock.lastCall?.[0].video).toEqual({ facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } });
   });
+  it("requests access to real zoom without choosing a magnification", async () => {
+    const getUserMedia = vi.fn().mockResolvedValue(stream);
+    const media = { getUserMedia, getSupportedConstraints: () => ({ zoom: true, focusMode: true }) } as unknown as MediaDevices;
+    await openCamera(media, "", "detail", () => true);
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: false, video: { facingMode: { ideal: "environment" },
+      width: { ideal: 3840 }, height: { ideal: 2160 }, zoom: true, focusMode: { ideal: "continuous" } } });
+  });
+  it("retains ordinary camera access when an already-authorized camera withholds zoom", async () => {
+    const denied = new DOMException("zoom denied", "NotAllowedError");
+    const getUserMedia = vi.fn().mockRejectedValueOnce(denied).mockResolvedValue(stream);
+    const media = { getUserMedia, getSupportedConstraints: () => ({ zoom: true }) } as unknown as MediaDevices;
+    vi.stubGlobal("navigator", { permissions: { query: async () => ({ state: "granted" }) } });
+    try {
+      expect(await openCamera(media, "", "fhd", () => true)).toBe(stream);
+      expect(getUserMedia.mock.calls[0]![0].video.zoom).toBe(true);
+      expect(getUserMedia.mock.calls[1]![0].video).not.toHaveProperty("zoom");
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("stops retrying if the user closes while a rejected request is pending", async () => {
     let active = true;
     const getUserMedia = vi.fn(async () => {

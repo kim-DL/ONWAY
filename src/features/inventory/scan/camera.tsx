@@ -14,11 +14,15 @@ import { useCameraStream } from "./camera-stream";
 import styles from "./camera.module.css";
 
 let preferLivePreview = true;
+const LiveRead = lazy(() => import("./live-read"));
+const CameraOptions = lazy(() => import("./camera-options"));
 const FrozenPreview = lazy(() => import("./frozen-preview"));
 const CameraLensControls = lazy(() => import("./camera-lens"));
 
 interface CameraProps {
   onCapture: (source: File, barcode?: string, original?: Blob) => void;
+  onLiveRead?: import("./live-read").ReadLivePhoto;
+  localOnly?: boolean;
   onCode: (code: string) => void;
   onClose: () => void;
   hint?: string;
@@ -31,7 +35,7 @@ const aimText: Record<AimState, string> = {
   glare: "빛이 반사되면 각도를 조금 바꿔주세요",
 };
 
-export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: CameraProps) {
+export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, onCode, onClose, hint }: CameraProps) {
   const video = useRef<HTMLVideoElement>(null);
   const focusTarget = useRef({ x: .5, y: .5 });
   const still = useRef<HTMLCanvasElement>(null);
@@ -48,6 +52,7 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
   const [work, setWork] = useState<"idle" | "openingFile" | "captured">("idle");
   const [error, setError] = useState("");
   const [manual, setManual] = useState(false);
+  const [livePhase, setLivePhase] = useState<"idle" | "aiming" | "reading">("idle");
   const [code, setCode] = useState("");
   const [invalidCode, setInvalidCode] = useState(false);
   const codeId = useId();
@@ -65,7 +70,9 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
   const [showLive, setShowLive] = useState(startLive);
   const stream = useCameraStream(video, suspend, startLive);
   const live = stream.status.kind === "ready";
-  const busy = work !== "idle" || !!frozen;
+  const occupied = work !== "idle" || !!frozen;
+  const lensBusy = occupied || livePhase === "reading";
+  const busy = lensBusy || livePhase === "aiming";
 
   useEffect(() => {
     if (!readScanMuted()) feedback.unlock();
@@ -75,7 +82,7 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
     if (manual) numberInput.current?.focus();
   }, [manual]);
   useEffect(() => {
-    if (!live || busy || manual) return;
+    if (!live || lensBusy || manual) return;
     if (!muted) { feedback.unlock(); feedback.ready(); }
     const sample = document.createElement("canvas");
     sample.width = 48;
@@ -102,7 +109,7 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
       } catch { /* Some cameras suppress sampling during a display or orientation change. */ }
     }, 220);
     return () => window.clearInterval(interval);
-  }, [live, busy, manual, muted, feedback]);
+  }, [live, lensBusy, manual, muted, feedback]);
 
   function unlockSound() { if (!muted) feedback.unlock(); }
   function toggleSound() {
@@ -227,7 +234,6 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
   const numberButton = <button type="button" className={live ? styles.nativeHelp : styles.sideAction} disabled={busy}
     aria-expanded={manual} aria-controls={codeId} onClick={() => { setManual(!manual); setInvalidCode(false); }}>
     {!live && <BarcodeGlyph />}<span>번호 입력</span></button>;
-  const activeSettings = stream.status.kind === "ready" ? stream.status.track.getSettings?.() : undefined;
   return (
     <BottomSheet open title="제품 스캔" onClose={close}>
       <div className={styles.scanner} data-show-live={showLive} onPointerDownCapture={unlockSound} onClickCapture={unlockSound} onKeyDownCapture={unlockSound}>
@@ -235,7 +241,7 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
         <div className={styles.viewer} hidden={!showLive && !captured} data-live={live || captured} data-captured={captured} data-aim={aim}>
           <video ref={video} autoPlay muted playsInline aria-hidden="true" className={styles.video} onLoadedMetadata={showResolution} onResize={showResolution} />
           <canvas ref={still} aria-hidden="true" className={styles.still} />
-          {stream.status.kind === "ready" && <Suspense fallback={null}><CameraLensControls key={stream.status.track.id} track={stream.status.track} video={video} focusTarget={focusTarget} showEdges={showEdges} disabled={busy} /></Suspense>}
+          {stream.status.kind === "ready" && <Suspense fallback={null}><CameraLensControls key={stream.status.track.id} track={stream.status.track} video={video} focusTarget={focusTarget} showEdges={showEdges} disabled={lensBusy} onNative={openNative} /></Suspense>}
           <button type="button" className={styles.sound} aria-label="효과음" aria-pressed={!muted} onClick={toggleSound}>
             <SoundGlyph muted={muted} />효과음 {muted ? "꺼짐" : "켜짐"}
           </button>
@@ -248,29 +254,20 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
           {live && !busy ? <p className={styles.aim}>{aimText[aim]}</p> : null}
           {work !== "idle" ? <p className={styles.acquired} role="status">{captured ? "촬영했어요 · 사진 확인 중" : "사진 여는 중"}</p> : null}
         </div>
-        {!showLive && !busy && <p className={styles.hint}>휴대폰 기본 카메라에서 글씨에 초점을 맞춰 찍으면 바로 AI가 읽어요.</p>}
+        {!showLive && !busy && <p className={styles.hint}>휴대폰 기본 카메라에서 글씨에 초점을 맞춰 찍어주세요.</p>}
+        {live && onLiveRead && !occupied && !manual && <Suspense fallback={null}><LiveRead video={video} target={focusTarget} submit={onLiveRead}
+          localOnly={localOnly} engage={setLivePhase} captured={() => { if (!muted) feedback.captured(); }} review={close} /></Suspense>}
         <div className={styles.controls}>
           <button type="button" className={styles.sideAction} disabled={busy} onClick={() => album.current?.click()}><Icon name="images" size={22} /><span>앨범</span></button>
           <ScanShutter live={live} disabled={busy} onHold={progress => { if (!muted) feedback.pulse(progress, true); }}
             onCapture={() => { unlockSound(); if (live) void takePhoto(); else openNative(); }} />
-          {live ? <button type="button" className={styles.sideAction} aria-label="기본 카메라로 촬영" disabled={busy} onClick={openNative}>
+          {live ? <button type="button" className={styles.sideAction} aria-label="기본 카메라로 촬영" disabled={lensBusy} onClick={openNative}>
             <Icon name="camera" size={22} /><span>기본 카메라</span></button> : numberButton}
         </div>
         {stream.status.kind === "ready" && <>
-          <p className={styles.hint}>{hint && hint + ". "}글씨가 흐리면 라벨에서 20~30cm 떨어져 글씨를 누르고, 필요하면 확대해 보세요.</p>
-          <details className={styles.permissionHelp}><summary>카메라 설정{resolution && " · " + resolution}</summary>
-            {stream.status.choices.length > 1 && <label className={styles.cameraChoice}>촬영 렌즈
-              <select disabled={busy} value={activeSettings?.deviceId || ""} onChange={event => stream.start.current(event.target.value)}>
-                {!activeSettings?.deviceId && <option value="">현재 카메라</option>}
-                {stream.status.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-              </select></label>}
-            <label className={styles.cameraChoice}><input type="checkbox" checked={showEdges} onChange={event => setShowEdges(event.target.checked)} />글씨·포장 윤곽 표시</label>
-            <label className={styles.cameraChoice}>미리보기 화질
-              <select disabled={busy} value={stream.status.quality}
-                onChange={event => stream.start.current(activeSettings?.deviceId || undefined, event.target.value === "fhd" ? "fhd" : "detail")}>
-                <option value="detail">고해상도 우선 (4K 요청)</option><option value="fhd">끊길 때 (FHD 요청)</option>
-              </select></label>
-          </details>
+          <p className={styles.hint}>{hint && hint + ". "}글씨가 흐리면 20~30cm 떨어져 비춰 보세요. 기본 카메라에서도 찍을 수 있어요.</p>
+          <Suspense fallback={null}><CameraOptions camera={stream.status} resolution={resolution} edges={showEdges}
+            onEdges={setShowEdges} busy={busy} onSwitch={(id, quality) => stream.start.current(id, quality)} /></Suspense>
         </>}
         {live && numberButton}
         {!busy && !showLive && <button type="button" className={styles.nativeHelp} onClick={openLive}>급식길 카메라 열기</button>}

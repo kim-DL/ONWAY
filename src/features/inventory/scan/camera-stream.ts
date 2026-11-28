@@ -22,7 +22,8 @@ export type CameraQuality = "detail" | "fhd";
 
 /** An ideal size may negotiate down successfully. Only a constraint rejection needs a retry. */
 export async function openCamera(media: MediaDevices, deviceId: string, quality: CameraQuality, active: () => boolean) {
-  const supportsFocus = (media.getSupportedConstraints?.() as { focusMode?: boolean } | undefined)?.focusMode;
+  const supported = media.getSupportedConstraints?.() as { focusMode?: boolean; zoom?: boolean } | undefined;
+  let requestZoom = supported?.zoom === true;
   const sizes = quality === "detail" ? [[3840, 2160], [1920, 1080], []] : [[1920, 1080], []];
   for (const [width, height] of sizes) {
     if (!active()) throw new DOMException("촬영을 닫았어요.", "AbortError");
@@ -31,17 +32,28 @@ export async function openCamera(media: MediaDevices, deviceId: string, quality:
     if (width && height) {
       video.width = { ideal: width };
       video.height = { ideal: height };
-      if (supportsFocus) video.focusMode = { ideal: "continuous" };
+      if (supported?.focusMode) video.focusMode = { ideal: "continuous" };
     }
-    try { return await media.getUserMedia({ audio: false, video }); }
-    catch (error) {
+    try {
+      if (requestZoom) {
+        try { return await media.getUserMedia({ audio: false, video: { ...video, zoom: true } as MediaTrackConstraints }); }
+        catch (error) {
+          if (!(error instanceof DOMException) || (error.name !== "NotAllowedError" && !(error.name === "OverconstrainedError" && "constraint" in error && error.constraint === "zoom"))) throw error;
+          // A browser can grant camera access while withholding the extra zoom permission.
+          if (error.name === "NotAllowedError" && (await navigator.permissions?.query({ name: "camera" }).catch(() => null))?.state !== "granted") throw error;
+          if (!active()) throw new DOMException("촬영을 닫았어요.", "AbortError");
+          requestZoom = false;
+        }
+      }
+      return await media.getUserMedia({ audio: false, video });
+    } catch (error) {
       if (!width || !(error instanceof DOMException) || error.name !== "OverconstrainedError" || ("constraint" in error && error.constraint === "deviceId")) throw error;
     }
   }
   throw new Error("카메라를 열 수 없어요.");
 }
 
-type CameraStatus =
+export type CameraStatus =
   | { kind: "opening" | "paused" }
   | { kind: "ready"; track: MediaStreamTrack; choices: CameraChoice[]; quality: CameraQuality }
   | { kind: "permission" | "unavailable"; message: string };

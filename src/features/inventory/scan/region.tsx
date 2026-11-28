@@ -4,6 +4,7 @@ import { GlassButton } from "@/components/ui/glass-button";
 import { detectFrameGtin } from "./camera-decoder";
 import { frameFromFile, frameToFile } from "./camera-frame";
 import { Thumbnail, type ScanPhoto } from "./photo-strip";
+import type { RegionFields } from "./review-model";
 import styles from "./region.module.css";
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -23,12 +24,13 @@ function selection(a: Point, b: Point, previous: Box): Box {
   return center({ ...previous, width: Math.max(.05, width), height: Math.max(.05, height) }, (a.x + b.x) / 2, (a.y + b.y) / 2);
 }
 
-export default function ScanRegion({ mode, photos, onClose, onRead, onBarcode }: {
+export default function ScanRegion({ mode, photos, initialFields, onClose, onRead, onBarcode }: {
   mode: "label" | "barcode"; onBarcode: (code: string) => void;
-  photos: ScanPhoto[]; onClose: () => void; onRead: (photo: ScanPhoto, file: File) => void;
+  photos: ScanPhoto[]; initialFields: RegionFields; onClose: () => void; onRead: (photo: ScanPhoto, file: File, fields: RegionFields) => void;
 }) {
   const [id, setId] = useState(photos.at(-1)!.id);
   const photo = photos.find(item => item.id === id)!;
+  const [fields, setFields] = useState(initialFields);
   const [box, setBox] = useState(initial);
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState("");
@@ -58,15 +60,18 @@ export default function ScanRegion({ mode, photos, onClose, onRead, onBarcode }:
         return;
       }
       const file = await frameToFile(canvas);
-      if (!controller.signal.aborted) onRead(photo, file);
+      if (!controller.signal.aborted) onRead(photo, file, fields);
     } catch { if (!controller.signal.aborted) setError("사진을 열지 못했어요. 다시 선택해 주세요."); }
     finally { if (!controller.signal.aborted) { task.current = null; setPreparing(false); } }
   }
-  return <BottomSheet open title={mode === "barcode" ? "바코드 영역 선택" : "날짜·원산지 영역 선택"} onClose={close}>
+  return <BottomSheet open title={mode === "barcode" ? "바코드 영역 선택" : "사진 글씨 확대 판독"} onClose={close}>
     <div className={styles.body}>
       {photos.length > 1 && <label>촬영 사진 <select value={id} disabled={preparing} onChange={event => { setId(event.target.value); setBox(initial); }}>
         {photos.map(item => <option key={item.id} value={item.id}>{item.ordinal}번 사진</option>)}</select></label>}
-      <p>{mode === "barcode" ? "등록할 포장의 바코드 하나와 양옆 흰 여백을 드래그해 주세요." : "한 제품의 ‘소비기한’이나 ‘원산지’ 표시와 값이 함께 들어오도록 사진을 누르거나 드래그해 주세요."}</p>
+      {mode === "label" && <label>읽을 항목 <select disabled={preparing} value={fields} onChange={event => setFields(event.target.value as RegionFields)}>
+        <option value="all">제품 표시 전체</option><option value="package">규격·박스 입수만</option><option value="lot">소비·유통기한과 원산지만</option>
+      </select></label>}
+      <p>{mode === "barcode" ? "등록할 포장의 바코드 하나와 양옆 흰 여백을 드래그해 주세요." : "제품의 표시 제목과 값이 함께 들어오도록 사진을 누르거나 드래그해 주세요."}</p>
       <button type="button" className={styles.image} aria-label="판독 영역 위치, 방향키로 이동" disabled={preparing} onKeyDown={key}
         onPointerDown={event => { if (!event.isPrimary || event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); drag.current = { id: event.pointerId, start: point(event), previous: box }; }}
         onPointerMove={event => { const move = drag.current; if (move?.id === event.pointerId) setBox(selection(move.start, point(event), move.previous)); }}
