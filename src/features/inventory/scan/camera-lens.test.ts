@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cameraLens, focusPoint } from "./camera-lens";
+import { zoomLevels } from "./camera-zoom";
 import { lensReport } from "./lens-details";
 import { captureLabelFrame, encodeScanFrame } from "./camera-frame";
 
@@ -11,7 +12,7 @@ it("applies focus, light and zoom on one track without losing an accepted settin
   const track = { getCapabilities: () => ({ torch: [false, true], focusMode: ["continuous"], zoom: { min: 1, max: 1.8, step: 0.2 } }), getSettings: () => ({ zoom: 1, torch: true }), applyConstraints };
   const lens = cameraLens(track as unknown as MediaStreamTrack);
   expect(lens.hasTorch).toBe(true);
-  expect(lens.levels).toEqual([1, 1.8]);
+  expect(zoomLevels(lens.range)).toEqual([1, 1.8]);
   expect(lens.pointMode).toBe("continuous");
   const first = lens.apply({ torch: true });
   const second = lens.apply({ zoom: 1.8 });
@@ -28,6 +29,60 @@ it("keeps metering the tapped label when single-shot returns to continuous focus
   await lens.apply(lens.focusRequest(point)!);
   await lens.apply(lens.resumeFocus);
   expect(applyConstraints.mock.lastCall?.[0]).toEqual({ advanced: [{ focusMode: "continuous", pointsOfInterest: [point] }] });
+});
+
+it("keeps the label's metering point when the preview acknowledges only continuous focus", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("navigator", { mediaDevices: { getSupportedConstraints: () => ({ pointsOfInterest: true }) } });
+  try {
+    const changes: Array<{ focusMode?: string; pointsOfInterest?: { x: number; y: number }[]; zoom?: number }> = [];
+    let zoom = 1;
+    const lens = cameraLens({
+      getCapabilities: () => ({ focusMode: ["single-shot", "continuous"], zoom: { min: 1, max: 3 } }),
+      getSettings: () => ({ focusMode: "continuous", zoom }),
+      applyConstraints: async ({ advanced }: { advanced: typeof changes }) => {
+        const next = advanced[0]!;
+        changes.push(next);
+        if (next.zoom) zoom = next.zoom;
+      },
+    } as unknown as MediaStreamTrack);
+    const point = { x: .72, y: .37 };
+    const focus = lens.apply(lens.focusRequest(point)!);
+    await vi.runAllTimersAsync();
+    expect(await focus).toBe(true);
+    expect(changes.map(change => change.focusMode)).toEqual(["single-shot", "continuous"]);
+    await lens.apply({ zoom: 2 });
+    expect(changes.at(-1)).toEqual({ focusMode: "continuous", pointsOfInterest: [point], zoom: 2 });
+    const secondPoint = { x: .4, y: .5 };
+    await lens.apply(lens.read().focusRequest(secondPoint)!);
+    expect(changes.at(-1)).toEqual({ focusMode: "continuous", pointsOfInterest: [secondPoint], zoom: 2 });
+  } finally { vi.useRealTimers(); }
+});
+
+it("retries a rejected single-shot setting without retrying a camera permission denial", async () => {
+  vi.stubGlobal("navigator", { mediaDevices: { getSupportedConstraints: () => ({ pointsOfInterest: true }) } });
+  const applyConstraints = vi.fn().mockRejectedValueOnce(new DOMException("preview", "OverconstrainedError")).mockResolvedValue(undefined);
+  const track = { getCapabilities: () => ({ focusMode: ["single-shot", "continuous"] }),
+    getSettings: () => ({ focusMode: "continuous" }), applyConstraints } as unknown as MediaStreamTrack;
+  const point = { x: .68, y: .35 };
+  const lens = cameraLens(track);
+  expect(await lens.apply(lens.focusRequest(point)!)).toBe(true);
+  expect(applyConstraints.mock.lastCall?.[0]).toEqual({ advanced: [{ focusMode: "continuous", pointsOfInterest: [point] }] });
+
+  const denied = new DOMException("permission", "NotAllowedError");
+  applyConstraints.mockClear().mockRejectedValueOnce(denied);
+  const reopened = cameraLens(track);
+  await expect(reopened.apply(reopened.focusRequest(point)!)).rejects.toBe(denied);
+  expect(applyConstraints).toHaveBeenCalledOnce();
+});
+
+it("reports driver zoom units without labeling them as magnification", () => {
+  vi.stubGlobal("navigator", {});
+  const track = { getCapabilities: () => ({ zoom: { min: 100, max: 400, step: 1 } }),
+    getSettings: () => ({ zoom: 200 }) } as unknown as MediaStreamTrack;
+  const report = lensReport(track, 1, "640 × 480");
+  expect(report).toContain("줌 설정값 100~400 · 현재 200");
+  expect(report).not.toContain("배");
 });
 
 it("reports the current lens settings without sharing camera or group identifiers", () => {
@@ -49,7 +104,7 @@ it("leaves unsupported camera controls hidden and ignores taps on the letterbox"
   const lens = cameraLens({ getCapabilities: () => ({ torch: [false] }) } as unknown as MediaStreamTrack);
   expect(lens.hasTorch).toBe(false);
   expect(lens.pointMode).toBeUndefined();
-  expect(lens.levels).toEqual([]);
+  expect(zoomLevels(lens.range)).toEqual([]);
   const video = { videoWidth: 1920, videoHeight: 1080, getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 400 }) } as HTMLVideoElement;
   expect(focusPoint(video, 300, 200)).toEqual({ x: .75, y: .5 });
   expect(focusPoint(video, 100, 10)).toBeNull();

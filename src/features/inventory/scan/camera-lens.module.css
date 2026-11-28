@@ -9,5 +9,7 @@
 .zoom { position: absolute; z-index: 2; top: 57px; right: 9px; display: flex; gap: 2px; }
 .zoom button { min-width: 44px; padding: 2px 5px; font-variant-numeric: tabular-nums; }
 .zoom button[aria-pressed="true"] { background: #e6f3fc; color: #16364d; }
+.zoom label { display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #152530eb; border-radius: 22px; color: white; font-size: 12px; }
+.zoom input { width: 90px; min-height: 44px; accent-color: #83f4d1; }
 .imageBounds { position: absolute; pointer-events: none; left: 50%; top: 50%; translate: -50% -50%; width: min(100cqw, calc(100cqh * var(--camera-ratio, 1.333))); height: min(100cqh, calc(100cqw / var(--camera-ratio, 1.333))); }
 .focusRing { position: absolute; width: 32px; height: 32px; translate: -50% -50%; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #20445c; }

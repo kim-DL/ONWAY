@@ -1774,8 +1774,13 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
         getSettings: { value: () => ({ ...settings }) },
         getCapabilities: { value: () => performance.now() - opened < 600 ? {} : ({ focusMode: ["continuous", "single-shot"], zoom: (request.video as { zoom?: boolean }).zoom ? { min: 1, max: 3, step: 0.1 } : {}, torch: [true, false] }) },
         applyConstraints: { value: async (input: MediaTrackConstraints) => {
-          Object.assign(settings, input.advanced?.[0]);
-          document.documentElement.dataset.scanLens = JSON.stringify(input.advanced?.[0]);
+          const change = input.advanced?.[0] as { focusMode?: string; zoom?: number; pointsOfInterest?: { x: number; y: number }[] } | undefined;
+          if (change?.zoom !== undefined) delete (settings as { pointsOfInterest?: unknown }).pointsOfInterest;
+          Object.assign(settings, change);
+          if (document.documentElement.dataset.continuousPreview && change?.focusMode === "single-shot") {
+            Object.assign(settings, { focusMode: "continuous" });
+          }
+          document.documentElement.dataset.scanLens = JSON.stringify(change);
         } },
       });
       Object.defineProperty(window, "ImageCapture", { configurable: true, value: class {
@@ -1819,6 +1824,20 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}")).toMatchObject({ torch: true, zoom: 2, focusMode: "single-shot", pointsOfInterest: [{ x: 0.5, y: 0.5 }] });
   await expect(camera.getByText("자동 초점을 요청했어요.")).toBeVisible();
   await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}")).toMatchObject({ zoom: 2, torch: true, focusMode: "continuous", pointsOfInterest: [{ x: .5, y: .5 }] });
+  // A preview can keep reporting continuous AF after it advertises single-shot capability.
+  await page.evaluate(() => { document.documentElement.dataset.continuousPreview = "true"; });
+  const focusPad = camera.getByRole("button", { name: "누른 곳에 초점 맞추기" });
+  const pad = (await focusPad.boundingBox())!;
+  await focusPad.click({ position: { x: pad.width * .67, y: pad.height * .55 } });
+  const lastLens = async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}");
+  await expect.poll(async () => {
+    const request = await lastLens();
+    return request.focusMode === "continuous" && request.pointsOfInterest?.[0]?.x > .55;
+  }).toBe(true);
+  const target = (await lastLens()).pointsOfInterest;
+  await camera.getByRole("button", { name: "3배 줌", exact: true }).click();
+  await expect.poll(lastLens).toMatchObject({ focusMode: "continuous", pointsOfInterest: target, zoom: 3, torch: true });
+  await expect(camera.getByRole("button", { name: "3배 줌", exact: true })).toHaveAttribute("aria-pressed", "true");
   await torch.click();
   await expect(torch).toHaveAttribute("aria-pressed", "false");
   await capture(page, info, "scan-camera-mobile");

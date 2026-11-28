@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { BottomSheet, BottomSheetActions } from "@/components/ui/bottom-sheet";
 import { GlassButton } from "@/components/ui/glass-button";
 import { forgetPrivateBlobUrl, registerPrivateBlobUrl } from "@/features/auth/private-client-state";
+import { cameraOptics, ratioZoom } from "./camera-optics";
 import styles from "./frozen-preview.module.css";
 
 export default function FrozenPreview({ frame, track, checkTarget, onRead, onClose }: { frame: HTMLCanvasElement; checkTarget?: boolean; track?: MediaStreamTrack | undefined; onRead: () => void; onClose: () => void }) {
-  const settings = track?.getSettings?.() as { zoom?: number; focusMode?: string } | undefined;
+  const optics = track && cameraOptics(track);
+  const settings = optics?.settings;
   const focus = settings?.focusMode === "continuous" ? "연속 초점 설정" : settings?.focusMode === "single-shot" ? "단일 초점 설정" : "";
-  const cameraInfo = [track?.label, settings?.zoom && settings.zoom + "×", focus].filter(Boolean).join(" · ");
+  const zoom = settings?.zoom;
+  const cameraInfo = [track?.label, zoom !== undefined && (ratioZoom(optics?.caps.zoom) ? zoom + "×" : "줌 설정값 " + zoom), focus].filter(Boolean).join(" · ");
   const container = useRef<HTMLDivElement>(null);
   const [download, setDownload] = useState("");
   const [failed, setFailed] = useState(false);

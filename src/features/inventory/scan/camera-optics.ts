@@ -1,7 +1,13 @@
 import type { CameraPoint } from "./capture-focus";
 
 export type LensSettings = { focusMode?: string; pointsOfInterest?: CameraPoint[]; torch?: boolean; zoom?: number };
-type Capabilities = { torch?: boolean | boolean[]; focusMode?: string[]; zoom?: { min: number; max: number; step?: number } };
+export type ZoomRange = { min: number; max: number; step?: number };
+type Capabilities = { torch?: boolean | boolean[]; focusMode?: string[]; zoom?: ZoomRange };
+
+/** Some drivers use hardware units such as 100–400 instead of magnification. */
+export function ratioZoom(range: ZoomRange | undefined) {
+  return !!range && range.min > 0 && range.min <= 1 && range.max >= 1;
+}
 
 /** Use the active track's capabilities for both its controls and the field report. */
 export function cameraOptics(track: MediaStreamTrack) {
