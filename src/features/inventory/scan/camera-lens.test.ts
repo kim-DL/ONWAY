@@ -36,6 +36,13 @@ it("can meter a tapped point when the browser exposes the point control independ
   expect(lens.canPoint).toBe(true);
 });
 
+it("can reacquire auto focus on cameras with a single-shot mode but no point-of-interest control", () => {
+  vi.stubGlobal("navigator", { mediaDevices: { getSupportedConstraints: () => ({}) } });
+  const lens = cameraLens({ getCapabilities: () => ({ focusMode: ["single-shot", "continuous"] }) } as unknown as MediaStreamTrack);
+  expect(lens.canPoint).toBe(false);
+  expect(lens.focusRequest({ x: .25, y: .75 })).toEqual({ focusMode: "single-shot" });
+  expect(lens.resumeFocus).toEqual({ focusMode: "continuous" });
+});
 it("crops the original sensor pixels before the full-photo transfer limit", async () => {
   const context = { fillRect: vi.fn(), drawImage: vi.fn() };
   const canvas = { width: 0, height: 0, getContext: () => context };
@@ -76,7 +83,10 @@ it("uses the frozen shutter frame when still photography fails or the stream is 
   vi.stubGlobal("ImageCapture", class { takePhoto() { return Promise.reject(new Error("unsupported")); } });
   expect((await captureLabelFrame(live, track, controller.signal)).frame).toBe(frame);
   vi.stubGlobal("ImageCapture", class { takePhoto() { return new Promise(() => {}); } });
-  const pending = captureLabelFrame(live, track, controller.signal);
+  const shutter = vi.fn();
+  const pending = captureLabelFrame(live, track, controller.signal, undefined, shutter);
+  expect(shutter).toHaveBeenCalledOnce();
+  expect(shutter).toHaveBeenCalledWith(frame);
   controller.abort();
   expect((await pending).frame).toBe(frame);
 });

@@ -106,10 +106,12 @@ export async function frameFromFile(source: Blob, signal: AbortSignal, region?: 
 }
 
 /** Prefer a camera still for small print. Freeze the shutter frame in case the still is unavailable or late. */
-export async function captureLabelFrame(video: HTMLVideoElement, track: MediaStreamTrack, signal: AbortSignal) {
+export async function captureLabelFrame(video: HTMLVideoElement, track: MediaStreamTrack, signal: AbortSignal, point = { x: .5, y: .5 }, onShutter?: (frame: HTMLCanvasElement) => void) {
   const videoEdge = Math.max(video.videoWidth, video.videoHeight);
   const fallback: { frame: HTMLCanvasElement; original?: Blob } = { frame: drawFrame(video, video.videoWidth, video.videoHeight, videoEdge) };
-  if (signal.aborted || typeof ImageCapture !== "function") return fallback;
+  if (signal.aborted) return fallback;
+  onShutter?.(fallback.frame);
+  if (typeof ImageCapture !== "function") return fallback;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancel: (() => void) | undefined;
   try {
@@ -121,7 +123,10 @@ export async function captureLabelFrame(video: HTMLVideoElement, track: MediaStr
     const still = await Promise.race([new ImageCapture(track).takePhoto(), deadline]);
     if (!still?.size || signal.aborted) return fallback;
     const frame = await frameFromFile(still, signal, undefined, Math.max(2400, videoEdge));
-    return frame.width * frame.height >= fallback.frame.width * fallback.frame.height ? { frame, original: still } : fallback;
+    if (signal.aborted || frame.width * frame.height < fallback.frame.width * fallback.frame.height) return fallback;
+    const { preferShutterFrame } = await import("./capture-focus");
+    if (signal.aborted || preferShutterFrame(fallback.frame, frame, point)) return fallback;
+    return { frame, original: still };
   } catch { return fallback; }
   finally {
     clearTimeout(timer);

@@ -44,7 +44,7 @@ WAiNQ의 공개 클라이언트는 카메라 트랙에서 조명 지원을 읽�
 
 ## 식품안전나라 연동과 운영 설정
 
-카메라 판독에는 서버의 기존 `OPENAI_API_KEY`를 사용한다. 기본 모델은 `gpt-6-luna`이고, Functions 환경의 `INVENTORY_SCAN_OPENAI_MODEL`로 교체할 수 있다. 식품안전나라 계정 등록은 공공 제품 후보 조회를 사용할 때 필요하다. 사내 바코드 조회와 사진 판독은 별도로 동작한다.
+카메라 판독에는 서버의 기존 `OPENAI_API_KEY`를 사용한다. 새 스캔 후보의 기본 모델은 `gpt-6.2-sol`이며 Functions 환경의 `INVENTORY_SCAN_OPENAI_MODEL`로 바꿀 수 있다. [동일 사진 비교와 선택 근거](inventory-product-vision.md) 식품안전나라 계정 등록은 공공 제품 후보 조회를 사용할 때 필요하다. 사내 바코드 조회와 사진 판독은 별도로 동작한다.
 
 1. 식품안전나라 데이터활용서비스에서 인증키를 발급받고, **바코드연계제품정보 C005**와 **식품(첨가물)품목제조보고 I1250** 각각의 OpenAPI 이용을 신청한다. 서비스별 이용 신청 누락은 기관의 `INFO-110` 응답으로 구분된다. [C005 신청 및 명세](https://www.foodsafetykorea.go.kr/api/openApiInfo.do?svc_no=C005) · [I1250 신청 및 명세](https://www.foodsafetykorea.go.kr/api/openApiInfo.do?svc_no=I1250)
 2. 운영 반영 시 서버 Secret Manager의 `FOODSAFETY_API_KEY`에 키를 설정하고 Functions의 `INVENTORY_FOOD_LOOKUP_ENABLED=true`를 적용한다. 이 플래그를 Firebase 배포 소스 분석과 런타임 양쪽에 제공해야 해당 조회 함수에만 키가 연결된다. 발급 전에는 플래그 기본값 false로 운영할 수 있다. 키를 브라우저 공개 변수에 넣지 않는다.

@@ -1020,7 +1020,7 @@ test("AI scan registration recovers after camera permission is changed", async (
     await picker.setFiles([]);
 
     await media.send("Browser.setPermission", { ...permission, setting: "granted" });
-    await camera.getByRole("button", { name: "카메라 다시 열기" }).click();
+    await camera.getByRole("button", { name: "급식길 카메라 열기" }).click();
     await expect(camera.getByRole("button", { name: "사진 촬영" })).toBeEnabled();
     await expect(help).toHaveCount(0);
     await expect(page.locator("html")).toHaveAttribute("data-scan-audio-heard", "yes");
@@ -1037,6 +1037,120 @@ test("AI scan registration recovers after camera permission is changed", async (
   } finally {
     await browser.close();
   }
+});
+
+test("AI scan registration reads the exact frozen portrait frame and preserves the native capture route", async ({ page }, info) => {
+  const token = await login(page, PHASE3_TEST_PINS.delivery);
+  const maker = "초점 검증 식품";
+  expect((await call("createInventoryManufacturer", token, { requestId: crypto.randomUUID(), name: maker })).status).toBe(200);
+  await page.setViewportSize({ width: 412, height: 892 });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: async () => {
+      const image = document.createElement("canvas"); image.width = 720; image.height = 1280;
+      const ctx = image.getContext("2d")!;
+      const soft = document.createElement("canvas"); soft.width = 360; soft.height = 280;
+      const patch = soft.getContext("2d")!;
+      for (let x = 0; x < soft.width; x++) {
+        const value = Math.round(125 + 90 * Math.sin(x * 2 * Math.PI / 125));
+        patch.fillStyle = "rgb(" + [value, value, value].join(",") + ")"; patch.fillRect(x, 0, 1, soft.height);
+      }
+      const paint = () => {
+        ctx.fillStyle = document.body.dataset.nextScene ? "#dd3428" : "#27875b";
+        ctx.fillRect(0, 0, image.width, image.height);
+        ctx.fillStyle = "white"; ctx.font = "30px sans-serif"; ctx.fillText("작은 포장 글씨 150 g", 120, 640);
+        if (document.body.dataset.softText) ctx.drawImage(soft, 180, 500);
+      };
+      paint();
+      const tick = setInterval(paint, 80);
+      const stream = image.captureStream(12);
+      const track = stream.getVideoTracks()[0]!;
+      Object.defineProperty(navigator.mediaDevices, "getSupportedConstraints", { configurable: true, value: () => ({ pointsOfInterest: true }) });
+      Object.defineProperty(track, "getCapabilities", { value: () => ({ focusMode: ["continuous", "single-shot"] }) });
+      const settings = track.getSettings.bind(track);
+      let focus = "continuous";
+      Object.defineProperty(track, "getSettings", { value: () => ({ ...settings(), focusMode: focus }) });
+      Object.defineProperty(track, "applyConstraints", { value: async (request: { advanced?: Array<{ focusMode?: string }> }) => {
+        focus = request.advanced?.[0]?.focusMode ?? focus;
+        document.body.dataset.testFocus = focus;
+      } });
+      (window as Window & { fixtureStream?: MediaStream }).fixtureStream = stream;
+      stream.getTracks()[0]!.addEventListener("ended", () => clearInterval(tick), { once: true });
+      return stream;
+    } });
+  });
+  const sent: Buffer[] = [];
+  await page.route("**/analyzeInventoryProductLabel", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    sent.push(Buffer.from(route.request().postDataJSON().data.fileBase64, "base64"));
+    await route.fulfill({ json: { result: { kind: "single", name: { value: "초점 검증", quote: "초점 검증" },
+      manufacturer: { value: maker, quote: "제조원 " + maker }, origin: null, expiry: null,
+      netContent: { value: "150 g", quote: "내용량 150 g" }, innerContents: null, casePack: null } },
+      headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
+  });
+  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  const camera = page.getByRole("dialog", { name: "제품 스캔", exact: true });
+  const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
+  await expect(camera.getByRole("button", { name: "사진 촬영", exact: true })).toBeVisible();
+  const activeHeight = await camera.locator("video").evaluate(element => {
+    const video = element as HTMLVideoElement;
+    const bounds = video.getBoundingClientRect();
+    return Math.min(bounds.height, bounds.width * video.videoHeight / video.videoWidth);
+  });
+  expect(activeHeight).toBeGreaterThan(540);
+  const oldHeight = await camera.locator("video").evaluate(element => {
+    const video = element as HTMLVideoElement;
+    const viewer = video.parentElement!, body = viewer.closest(".bottom-sheet__body") as HTMLElement;
+    const savedViewer = viewer.style.cssText, savedBody = body.style.cssText;
+    viewer.style.aspectRatio = "1 / 1.05";
+    viewer.style.maxHeight = "min(49dvh, 430px)";
+    body.style.paddingInline = "20px";
+    const bounds = video.getBoundingClientRect();
+    const height = Math.min(bounds.height, bounds.width * video.videoHeight / video.videoWidth);
+    viewer.style.cssText = savedViewer; body.style.cssText = savedBody;
+    return height;
+  });
+  expect(activeHeight / oldHeight).toBeGreaterThan(1.35);
+  await writeFile(info.outputPath("camera-viewport.json"), JSON.stringify({ previous: oldHeight, current: activeHeight }));
+  await page.evaluate(() => { document.body.dataset.softText = "yes"; });
+  await expect(page.locator("body")).toHaveAttribute("data-test-focus", "single-shot");
+  await page.evaluate(() => { delete document.body.dataset.softText; });
+  await expect(page.locator("body")).toHaveAttribute("data-test-focus", "continuous");
+  await capture(page, info, "portrait-scan");
+  await camera.getByRole("button", { name: "지금 화면 멈춰 보기" }).click();
+  const frozen = page.getByRole("dialog", { name: "멈춘 화면 확인" });
+  await expect(frozen.getByText(/720 × 1280/)).toBeVisible();
+  await page.evaluate(() => { document.body.dataset.nextScene = "red"; });
+  const downloadEvent = page.waitForEvent("download");
+  await frozen.getByRole("link", { name: "기기에 사진 저장" }).click();
+  const stream = await (await downloadEvent).createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+  const saved = Buffer.concat(chunks);
+  expect(await sharp(saved).metadata()).toMatchObject({ width: 720, height: 1280 });
+  expect(sent).toHaveLength(0);
+  await frozen.getByRole("button", { name: "이 화면으로 판독" }).click();
+  await expect(review.getByLabel(/품목명.*필수/)).toHaveValue("초점 검증");
+  await expect(review.getByRole("button", { name: maker, exact: true })).toBeVisible();
+  expect(sent).toHaveLength(1);
+  expect(await sharp(sent[0]).metadata()).toMatchObject({ width: 720, height: 1280 });
+  const digest = (bytes: Buffer) => sharp(bytes).removeAlpha().raw().toBuffer()
+    .then(pixels => createHash("sha256").update(pixels).digest("hex"));
+  expect(await digest(saved)).toBe(await digest(sent[0]!));
+  const [r, g] = await sharp(saved).extract({ left: 40, top: 40, width: 1, height: 1 }).raw().toBuffer();
+  expect(g).toBeGreaterThan(r! + 45);
+  const isStopped = () => page.evaluate(() => (window as Window & { fixtureStream?: MediaStream }).fixtureStream!.getTracks().every(track => track.readyState === "ended"));
+  expect(await isStopped()).toBe(true);
+  await review.getByRole("button", { name: "다른 면 촬영" }).click();
+  await expect(camera.getByRole("button", { name: "사진 촬영", exact: true })).toBeVisible();
+  const choose = page.waitForEvent("filechooser");
+  await camera.getByRole("button", { name: "기본 카메라로 촬영" }).click();
+  const picker = await choose;
+  expect(await picker.element().getAttribute("capture")).toBe("environment");
+  expect(await isStopped()).toBe(true);
+  await picker.setFiles({ name: "camera.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
+  await expect.poll(() => sent.length).toBe(2);
+  await expect(review.getByRole("button", { name: maker, exact: true })).toBeVisible();
+  await expect(review.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
 });
 
 test("AI scan registration keeps edits, confirms the first receipt and reuses the barcode", async ({ page }, info) => {

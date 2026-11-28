@@ -52,7 +52,7 @@ export function ScanShutter({ live, disabled, onCapture, onHold }: {
     }
   }
   return <button ref={button} type="button" className={styles.shutter} disabled={disabled}
-    aria-label={live ? "사진 촬영" : "기기 카메라로 촬영"} onPointerDown={begin} onPointerMove={move}
+    aria-label={live ? "사진 촬영" : "기본 카메라로 촬영"} onPointerDown={begin} onPointerMove={move}
     onPointerUp={event => {
       if (hold.current?.pointer !== event.pointerId) return;
       if (event.currentTarget.dataset.holding) skipClick.current = true;
@@ -62,6 +62,6 @@ export function ScanShutter({ live, disabled, onCapture, onHold }: {
     onLostPointerCapture={() => { if (hold.current) { skipClick.current = true; stop(); } }}
     onContextMenu={event => { if (live) event.preventDefault(); }}
     onClick={event => { if (!skipClick.current || event.detail === 0) onCapture(); skipClick.current = false; }}>
-    <span className={styles.shutterRing}><Icon name="camera" size={25} /></span><span>{live ? "촬영" : "기기 카메라"}</span>
+    <span className={styles.shutterRing}><Icon name="camera" size={25} /></span><span>{live ? "촬영" : "기본 카메라"}</span>
   </button>;
 }

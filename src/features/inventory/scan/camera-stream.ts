@@ -56,8 +56,8 @@ function cameraErrorStatus(error: unknown): CameraStatus {
     : "카메라를 열 수 없어요. 기기 카메라나 앨범을 이용해주세요." };
 }
 
-export function useCameraStream(videoRef: RefObject<HTMLVideoElement | null>, onSuspend: () => void) {
-  const [status, setStatus] = useState<CameraStatus>({ kind: "opening" });
+export function useCameraStream(videoRef: RefObject<HTMLVideoElement | null>, onSuspend: () => void, startOnOpen: boolean) {
+  const [status, setStatus] = useState<CameraStatus>({ kind: startOnOpen ? "opening" : "paused" });
   const start = useRef<(deviceId?: string, quality?: CameraQuality) => void>(() => {});
   const stop = useRef<() => void>(() => {});
   const pauseStream = useRef<() => void>(() => {});
@@ -127,7 +127,7 @@ export function useCameraStream(videoRef: RefObject<HTMLVideoElement | null>, on
     start.current = (deviceId, nextQuality) => { onSuspend(); void open(deviceId, nextQuality); };
     stop.current = release;
     pauseStream.current = pause;
-    void open();
+    if (startOnOpen) void open();
     return () => {
       document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("pagehide", pause);
@@ -136,6 +136,6 @@ export function useCameraStream(videoRef: RefObject<HTMLVideoElement | null>, on
       pauseStream.current = () => {};
       release();
     };
-  }, [videoRef, onSuspend]);
+  }, [videoRef, onSuspend, startOnOpen]);
   return { status, start, stop, pause: pauseStream };
 }

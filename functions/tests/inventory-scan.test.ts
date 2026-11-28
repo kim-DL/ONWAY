@@ -58,6 +58,17 @@ describe("inventory scan evidence", () => {
     expect(readLabelResponse(raw({ kind: "single", name: printed("단호박 미니전") })).casePack).toBeNull();
     expect(labelReadingSchema.safeParse({ ...good, initialStock: 18 }).success).toBe(false);
   });
+  it("keeps a factory's name in its own row and accepts counted units per case in either order", () => {
+    const factory = (value: string, quote: string) => readLabelResponse(raw({ kind: "single", manufacturer: { value, quote } })).manufacturer?.value;
+    expect(factory("팔도", "제조원 팔도 이천공장 F1")).toBe("팔도");
+    expect(factory("GS", "제조원 팔도 / 유통전문판매원 GS")).toBeUndefined();
+    expect(factory("GS", "유통전문판매원 GS")).toBeUndefined();
+    const pack = (quote: string) => readLabelResponse(raw({ kind: "single", casePack: { count: 12, unit: "봉", quote } })).casePack?.count;
+    expect(pack("12봉/박스")).toBe(12);
+    expect(pack("12봉 / 1 BOX")).toBe(12);
+    expect(pack("112봉/박스")).toBeUndefined();
+    expect(pack("12개/봉")).toBeUndefined();
+  });
   it("requires product-country evidence and accepts dates printed on either side of the expiry label", () => {
     const date = "2027-02-17";
     const expiry = (quote: string) => readLabelResponse(raw({ kind: "single", expiry: { value: date, quote } })).expiry?.value;

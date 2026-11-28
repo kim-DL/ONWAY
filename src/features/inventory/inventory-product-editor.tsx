@@ -33,6 +33,7 @@ export function InventoryProductEditorImpl({ product, location, canCreateManufac
   const [photoBusy, setPhotoBusy] = useState(false);
   const [scanLinks, setScanLinks] = useState<ScanBarcodeLink[]>([]);
   const [scanBlocked, setScanBlocked] = useState(false);
+  const [printedMaker, setPrintedMaker] = useState("");
   const [makerQuery, setMakerQuery] = useState<string | null>(null);
   const [edits] = useState(() => {
     const fields = new Set<string>();
@@ -73,6 +74,10 @@ export function InventoryProductEditorImpl({ product, location, canCreateManufac
   function applyScan(item: Suggestion, explicit: boolean) {
     if (busy) return;
     const field = item.field;
+    if (!explicit && field === "manufacturer") {
+      if (!draft.manufacturer && !edits.has(field) && item.source.startsWith("사진 ")) setPrintedMaker(item.value);
+      return;
+    }
     if (!explicit && !autoFillAllowed(item, editorValue(field, draft, initialLot), edits.has(field))) return;
     if (explicit) edits.mark(field);
     if (field === "manufacturer") { setMakerQuery(item.value); return; }
@@ -124,7 +129,7 @@ export function InventoryProductEditorImpl({ product, location, canCreateManufac
       <label className={styles.field}>품목명 <span className={styles.required}>필수</span><input required maxLength={200} value={draft.name} onChange={(event) => set("name", event.target.value)} disabled={busy} autoComplete="off" /></label>
       <label className={styles.field}>기본 보관 장소<select value={draft.defaultLocationId} onChange={(event) => set("defaultLocationId", event.target.value as InventoryLocation)} disabled={busy}>{INVENTORY_LOCATIONS.map((item) => <option key={item} value={item}>{INVENTORY_LOCATION_LABELS[item]}</option>)}</select></label>
       <hr className={formStyles.divider} />
-      <div className={styles.field}><span>제조사</span><Suspense fallback={<span className={styles.muted} role="status">제조사 선택 준비 중…</span>}><InventoryManufacturerField current={manufacturerCurrent} scanQuery={makerQuery} onScanDismiss={() => setMakerQuery(null)} allowCreate={canCreateManufacturer} canAdmin={canManageManufacturers} disabled={busy} onSelect={(manufacturer, saveProduct) => { edits.mark("manufacturer"); manufacturerSave.current = saveProduct; setDraft((old) => ({ ...old, manufacturerId: manufacturer.manufacturerId, manufacturer: manufacturer.name })); setClearManufacturerReference(false); }} onClear={(saveProduct) => { edits.mark("manufacturer"); manufacturerSave.current = saveProduct; setDraft((old) => { const next = { ...old, manufacturer: "" }; delete next.manufacturerId; return next; }); setClearManufacturerReference(true); }} /></Suspense></div>
+      <div className={styles.field}><span>제조사</span><Suspense fallback={<span className={styles.muted} role="status">제조사 선택 준비 중…</span>}><InventoryManufacturerField current={manufacturerCurrent} observedName={!edits.has("manufacturer") ? printedMaker : ""} scanQuery={makerQuery} onScanDismiss={() => setMakerQuery(null)} allowCreate={canCreateManufacturer} canAdmin={canManageManufacturers} disabled={busy} onSelect={(manufacturer, saveProduct) => { edits.mark("manufacturer"); manufacturerSave.current = saveProduct; setDraft((old) => ({ ...old, manufacturerId: manufacturer.manufacturerId, manufacturer: manufacturer.name })); setClearManufacturerReference(false); }} onClear={(saveProduct) => { edits.mark("manufacturer"); manufacturerSave.current = saveProduct; setDraft((old) => { const next = { ...old, manufacturer: "" }; delete next.manufacturerId; return next; }); setClearManufacturerReference(true); }} /></Suspense></div>
       <PresetChoices label="원산지" presets={ORIGIN_PRESETS} selected={isCustom("origin", ORIGIN_PRESETS) ? null : draft.origin} disabled={busy} onSelect={(value) => selectPreset("origin", value)} />
       {isCustom("origin", ORIGIN_PRESETS) ? customInput("원산지 직접입력", "origin") : null}
       <GlassButton className={formStyles.select} aria-haspopup="dialog" aria-expanded={specificationPicker} disabled={busy} onClick={() => setSpecificationPicker(true)}>{draft.specification ? `규격 · ${draft.specification}` : "규격 선택하기"}</GlassButton>

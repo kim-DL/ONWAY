@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import styles from "./camera-lens.module.css";
 
+const FocusGuide = lazy(() => import("./focus-guide"));
 type Point = { x: number; y: number };
 type LensSettings = { focusMode?: string; pointsOfInterest?: Point[]; torch?: boolean; zoom?: number };
 type Capabilities = { torch?: boolean | boolean[]; focusMode?: string[]; zoom?: { min: number; max: number; step?: number } };
@@ -26,6 +27,11 @@ export function cameraLens(track: MediaStreamTrack) {
   const supported = navigator.mediaDevices?.getSupportedConstraints?.() as { pointsOfInterest?: boolean } | undefined;
   const pointMode = focusModes.includes("single-shot") ? "single-shot" : focusModes.includes("continuous") ? "continuous" : undefined;
   const canPoint = !!supported?.pointsOfInterest && (!!pointMode || "pointsOfInterest" in settings);
+  function focusRequest(point: Point): LensSettings | undefined {
+    if (canPoint) return { ...(pointMode && { focusMode: pointMode }), pointsOfInterest: [point] };
+    if (pointMode === "single-shot") return { focusMode: pointMode };
+  }
+  const resumeFocus: LensSettings = { focusMode: "continuous", ...(canPoint && { pointsOfInterest: [] }) };
   let applied: LensSettings = settings.focusMode === "continuous" ? { focusMode: "continuous" } : {};
   let queue = Promise.resolve();
   // Each applyConstraints replaces the last request. Keep the other successful camera controls.
@@ -43,8 +49,8 @@ export function cameraLens(track: MediaStreamTrack) {
     queue = result.then(() => {}, () => {});
     return result;
   }
-  return { hasTorch, torchOn: settings.torch === true, zoom: settings.zoom, levels, canPoint, pointMode: canPoint ? pointMode : undefined,
-    continuous: focusModes.includes("continuous"), focusMode: settings.focusMode, apply };
+  return { hasTorch, torchOn: settings.torch === true, zoom: settings.zoom, levels, canPoint, pointMode, focusRequest, resumeFocus,
+    continuous: focusModes.includes("continuous"), apply };
 }
 
 /** Video uses object-fit: contain. Ignore the bars around the image. */
@@ -57,7 +63,7 @@ export function focusPoint(video: HTMLVideoElement, x: number, y: number): Point
   return point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1 ? point : null;
 }
 
-export default function CameraLensControls({ track, video, disabled }: { track: MediaStreamTrack; video: RefObject<HTMLVideoElement | null>; disabled: boolean }) {
+export default function CameraLensControls({ track, video, focusTarget: focusTargetRef, disabled, showEdges }: { showEdges: boolean; track: MediaStreamTrack; video: RefObject<HTMLVideoElement | null>; focusTarget: RefObject<Point>; disabled: boolean }) {
   const [lens] = useState(() => cameraLens(track));
   const [torch, setTorch] = useState(lens.torchOn);
   const [zoom, setZoom] = useState(lens.zoom);
@@ -65,6 +71,7 @@ export default function CameraLensControls({ track, video, disabled }: { track: 
   const [message, setMessage] = useState("");
   const [point, setPoint] = useState<Point | null>(null);
   const loupe = useRef<HTMLCanvasElement>(null);
+  const lastTouch = useRef(-10000);
   useEffect(() => {
     if (!point || disabled) return;
     const draw = () => {
@@ -81,14 +88,14 @@ export default function CameraLensControls({ track, video, disabled }: { track: 
     const timer = window.setInterval(draw, 100);
     const close = window.setTimeout(() => {
       setPoint(null);
-      if (lens.pointMode === "single-shot" && lens.continuous) void lens.apply({ focusMode: "continuous", pointsOfInterest: [] }).catch(() => {});
+      if (lens.pointMode === "single-shot" && lens.continuous) void lens.apply(lens.resumeFocus).catch(() => {});
     }, 2400);
     return () => { clearInterval(timer); clearTimeout(close); };
   }, [point, disabled, lens, video]);
 
   useEffect(() => {
-    if (lens.continuous && lens.focusMode !== "continuous") void lens.apply({ focusMode: "continuous" }).catch(() => {});
-  }, [lens]);
+    if (!disabled && lens.continuous && (track.getSettings?.() as LensSettings | undefined)?.focusMode !== "continuous") void lens.apply(lens.resumeFocus).catch(() => {});
+  }, [disabled, lens, track]);
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => setMessage(""), 3000);
@@ -110,11 +117,15 @@ export default function CameraLensControls({ track, video, disabled }: { track: 
     if (!video.current) return;
     const point = event.detail ? focusPoint(video.current, event.clientX, event.clientY) : { x: 0.5, y: 0.5 };
     if (!point) return;
+    lastTouch.current = performance.now();
+    focusTargetRef.current = point;
     setPoint(point);
-    if (lens.canPoint) void change({ ...(lens.pointMode && { focusMode: lens.pointMode }), pointsOfInterest: [point] },
-      () => setMessage("누른 곳에 초점을 요청했어요."), "조금 물러나거나 다른 촬영 렌즈를 선택해 주세요.");
+    const request = lens.focusRequest(point);
+    if (request) void change(request,
+      () => setMessage("자동 초점을 요청했어요."), "조금 물러나거나 다른 촬영 렌즈를 선택해 주세요.");
   }
   return <>
+    {!disabled && <Suspense fallback={null}><FocusGuide video={video} target={focusTargetRef} showEdges={showEdges} lens={lens} lastTouchRef={lastTouch} /></Suspense>}
     <button type="button" className={styles.focusPad} aria-label={lens.canPoint ? "누른 곳에 초점 맞추기" : "누른 곳의 글씨 확대 보기"}
       disabled={disabled || waiting} onClick={focus}><span className={styles.focusHint}>{lens.canPoint ? "글씨를 눌러 초점" : "글씨를 눌러 확대 보기"}</span>
       {point && !disabled && <span className={styles.imageBounds} aria-hidden="true"><i className={styles.focusRing} style={{ left: point.x * 100 + "%", top: point.y * 100 + "%" }} /></span>}
