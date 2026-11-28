@@ -52,29 +52,35 @@ export function fitFrame(width: number, height: number, maxEdge: number) {
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-export function drawFrame(source: CanvasImageSource, width: number, height: number, maxEdge = 2400) {
+export type PhotoRegion = { left: number; top: number; width: number; height: number };
+
+export function drawFrame(source: CanvasImageSource, width: number, height: number, maxEdge = 2400, region?: PhotoRegion) {
+  const x = region ? Math.max(0, Math.min(width - 1, Math.floor(region.left * width))) : 0;
+  const y = region ? Math.max(0, Math.min(height - 1, Math.floor(region.top * height))) : 0;
+  const cropWidth = region ? Math.max(1, Math.min(width - x, Math.round(region.width * width))) : width;
+  const cropHeight = region ? Math.max(1, Math.min(height - y, Math.round(region.height * height))) : height;
   const canvas = document.createElement("canvas");
-  const fitted = fitFrame(width, height, maxEdge);
+  const fitted = fitFrame(cropWidth, cropHeight, maxEdge);
   canvas.width = fitted.width;
   canvas.height = fitted.height;
   const context = canvas.getContext("2d", { alpha: false });
   if (!context) throw new Error("사진을 준비하지 못했어요. 카메라를 다시 열어주세요.");
   context.fillStyle = "#fff";
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  context.drawImage(source, x, y, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
   return canvas;
 }
 
 function abortError() { return new DOMException("촬영을 닫았어요.", "AbortError"); }
 
-export async function frameFromFile(source: Blob, signal: AbortSignal) {
+export async function frameFromFile(source: Blob, signal: AbortSignal, region?: PhotoRegion, maxEdge = 2400) {
   if (signal.aborted) throw abortError();
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(source);
       try {
         if (signal.aborted) throw abortError();
-        return drawFrame(bitmap, bitmap.width, bitmap.height);
+        return drawFrame(bitmap, bitmap.width, bitmap.height, maxEdge, region);
       } finally { bitmap.close(); }
     } catch (error) { if (signal.aborted) throw error; }
   }
@@ -95,13 +101,14 @@ export async function frameFromFile(source: Blob, signal: AbortSignal) {
       signal.addEventListener("abort", cancel, { once: true });
       image.src = url;
     });
-    return drawFrame(image, image.naturalWidth, image.naturalHeight);
+    return drawFrame(image, image.naturalWidth, image.naturalHeight, maxEdge, region);
   } finally { URL.revokeObjectURL(url); }
 }
 
 /** Prefer a camera still for small print. Freeze the shutter frame in case the still is unavailable or late. */
 export async function captureLabelFrame(video: HTMLVideoElement, track: MediaStreamTrack, signal: AbortSignal) {
-  const fallback = drawFrame(video, video.videoWidth, video.videoHeight);
+  const videoEdge = Math.max(video.videoWidth, video.videoHeight);
+  const fallback: { frame: HTMLCanvasElement; original?: Blob } = { frame: drawFrame(video, video.videoWidth, video.videoHeight, videoEdge) };
   if (signal.aborted || typeof ImageCapture !== "function") return fallback;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancel: (() => void) | undefined;
@@ -113,8 +120,8 @@ export async function captureLabelFrame(video: HTMLVideoElement, track: MediaStr
     });
     const still = await Promise.race([new ImageCapture(track).takePhoto(), deadline]);
     if (!still?.size || signal.aborted) return fallback;
-    const frame = await frameFromFile(still, signal);
-    return frame.width * frame.height >= fallback.width * fallback.height ? frame : fallback;
+    const frame = await frameFromFile(still, signal, undefined, Math.max(2400, videoEdge));
+    return frame.width * frame.height >= fallback.frame.width * fallback.frame.height ? { frame, original: still } : fallback;
   } catch { return fallback; }
   finally {
     clearTimeout(timer);
@@ -131,9 +138,17 @@ function jpegBlob(frame: HTMLCanvasElement, quality: number): Promise<Blob> {
   });
 }
 
-export async function frameToFile(frame: HTMLCanvasElement): Promise<File> {
-  let blob = await jpegBlob(frame, 0.9);
-  // Leave room for Base64 in the 8 MiB callable input on high-detail photos.
-  if (blob.size > 5 * 1024 * 1024) blob = await jpegBlob(drawFrame(frame, frame.width, frame.height, 1800), 0.82);
-  return new File([blob], "제품-스캔.jpg", { type: "image/jpeg" });
+export async function encodeScanFrame(frame: HTMLCanvasElement, quality = 0.95) {
+  const full = await jpegBlob(frame, quality);
+  const limit = 5 * 1024 * 1024;
+  let upload = full;
+  // The review may need the original pixels even when the callable needs a smaller JPEG.
+  if (upload.size > limit) upload = await jpegBlob(drawFrame(frame, frame.width, frame.height, 2400), 0.88);
+  if (upload.size > limit) upload = await jpegBlob(drawFrame(frame, frame.width, frame.height, 1800), 0.82);
+  const file = new File([upload], "제품-스캔.jpg", { type: "image/jpeg" });
+  return { file, ...(upload !== full && { original: full }) };
+}
+
+export async function frameToFile(frame: HTMLCanvasElement) {
+  return (await encodeScanFrame(frame, 0.9)).file;
 }

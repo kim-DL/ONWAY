@@ -54,6 +54,21 @@ describe("camera barcode decoding", () => {
     expect(decodeGtinPixels(...raster([symbol!]))).toBe(expected);
     expect(decodeGtinPixels(...raster([reverse(symbol!)], true))).toBe(expected);
   });
+  it("reads a low-contrast label crossing a shadow without accepting a clipped print", () => {
+    const [pixels, width, height] = raster([ean13("4006381333931")]);
+    function shadow(clipped: boolean) {
+      const output = pixels.slice();
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const offset = 4 * (y * width + x);
+        const paper = 65 + 145 * x / width;
+        const value = paper - (pixels[offset] === 0 && (!clipped || x > width / 3) ? 27 : 0);
+        output.fill(value, offset, offset + 3);
+      }
+      return output;
+    }
+    expect(decodeGtinPixels(shadow(false), width, height)).toBe("4006381333931");
+    expect(decodeGtinPixels(shadow(true), width, height)).toBeUndefined();
+  });
   it("does not attach ambiguous, invalid or nonretail codes", () => {
     expect(decodeGtinPixels(...raster([ean13("4006381333931"), ean13("5901234123457")]))).toBeUndefined();
     expect(decodeGtinPixels(...raster([ean13("4006381333931") + "0".repeat(24) + ean13("5901234123457")]))).toBeUndefined();

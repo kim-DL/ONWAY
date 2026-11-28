@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type SyntheticEvent } from "react";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Icon } from "@/components/ui/icon";
 import { canonicalGtin } from "@/domain/inventory-scan";
@@ -8,14 +8,15 @@ import { readCustomerPhotoSource, validateCustomerPhotoFile } from "@/features/c
 import { detectFrameGtin } from "./camera-decoder";
 import { ScanFeedback } from "./camera-feedback";
 import { readScanMuted, writeScanMuted } from "./audio-gesture";
-import { captureLabelFrame, fitFrame, frameFromFile, frameToFile, sampleAim, type AimSample, type AimState } from "./camera-frame";
-import { CameraLensControls } from "./camera-lens";
+import { captureLabelFrame, encodeScanFrame, fitFrame, frameFromFile, sampleAim, type AimSample, type AimState } from "./camera-frame";
 import { ScanShutter } from "./scan-shutter";
 import { useCameraStream } from "./camera-stream";
 import styles from "./camera.module.css";
 
+const CameraLensControls = lazy(() => import("./camera-lens"));
+
 interface CameraProps {
-  onCapture: (source: File, barcode?: string) => void;
+  onCapture: (source: File, barcode?: string, original?: Blob) => void;
   onCode: (code: string) => void;
   onClose: () => void;
   hint?: string;
@@ -38,6 +39,7 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
   const [feedback] = useState(() => new ScanFeedback());
   const [muted, setMuted] = useState(readScanMuted);
   const [aim, setAim] = useState<AimState>("searching");
+  const [resolution, setResolution] = useState("");
   const [work, setWork] = useState<"idle" | "openingFile" | "captured">("idle");
   const [error, setError] = useState("");
   const [manual, setManual] = useState(false);
@@ -50,6 +52,7 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
     feedback.release();
     setWork("idle");
     setAim("searching");
+    setResolution("");
   }, [feedback]);
   const stream = useCameraStream(video, suspend);
   const live = stream.status.kind === "ready";
@@ -120,7 +123,7 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
     setWork("idle");
     setError(cause instanceof Error ? cause.message : "사진을 준비하지 못했어요. 다시 촬영해주세요.");
   }
-  async function acceptFrame(frame: HTMLCanvasElement, task: AbortController) {
+  async function acceptFrame(frame: HTMLCanvasElement, task: AbortController, original?: Blob) {
     if (task.signal.aborted) return;
     if (still.current) {
       const fitted = fitFrame(frame.width, frame.height, 900);
@@ -130,12 +133,12 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
     }
     setWork("captured");
     if (!muted) feedback.captured();
-    const photo = await frameToFile(frame);
+    const photo = await encodeScanFrame(frame);
     if (task.signal.aborted) return;
     const digits = await detectFrameGtin(frame, task.signal);
     if (task.signal.aborted || operation.current !== task) return;
     feedback.finishCapture();
-    onCapture(photo, digits);
+    onCapture(photo.file, digits, original ?? photo.original);
     if (task.signal.aborted || operation.current !== task) return;
     operation.current = null;
     setWork("idle");
@@ -145,7 +148,10 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
     if (stream.status.kind !== "ready" || !camera?.videoWidth || camera.readyState < 2) { setError("카메라 화면이 보이면 다시 촬영해주세요."); return; }
     const task = begin();
     if (!task) return;
-    try { await acceptFrame(await captureLabelFrame(camera, stream.status.track, task.signal), task); }
+    try {
+      const { frame, original } = await captureLabelFrame(camera, stream.status.track, task.signal);
+      await acceptFrame(frame, task, original);
+    }
     catch (cause) { failed(task, cause); }
   }
   async function selectPhoto(event: ChangeEvent<HTMLInputElement>) {
@@ -162,7 +168,7 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
         throw new Error("사진 원본을 읽지 못했어요. 기기에 내려받은 사진을 다시 선택해주세요.");
       });
       const frame = await frameFromFile(source, task.signal);
-      await acceptFrame(frame, task);
+      await acceptFrame(frame, task, source);
     } catch (cause) { failed(task, cause); }
     finally { if (input.files?.[0] === file) input.value = ""; }
   }
@@ -174,18 +180,23 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
   const statusText = "message" in stream.status ? stream.status.message
     : stream.status.kind === "paused" ? "카메라가 잠시 꺼졌어요."
     : "카메라를 여는 중이에요";
+  function showResolution(event: SyntheticEvent<HTMLVideoElement>) {
+    const media = event.currentTarget;
+    if (!media.videoWidth || !media.videoHeight) return;
+    media.parentElement?.style.setProperty("--camera-ratio", String(media.videoWidth / media.videoHeight));
+    const settings = (media.srcObject as MediaStream | null)?.getVideoTracks()[0]?.getSettings?.();
+    setResolution(`${settings?.width || media.videoWidth} × ${settings?.height || media.videoHeight}`);
+  }
   const captured = work === "captured";
+  const activeSettings = stream.status.kind === "ready" ? stream.status.track.getSettings?.() : undefined;
   return (
     <BottomSheet open title="제품 스캔" onClose={close}>
       <div className={styles.scanner} onPointerDownCapture={unlockSound} onClickCapture={unlockSound} onKeyDownCapture={unlockSound}>
         <p className={styles.hint}>{hint || "포장이나 박스에서 제품명이 보이는 면을 비춰주세요. 바코드만 찍어도 돼요."}</p>
         <div className={styles.viewer} data-live={live || captured} data-captured={captured} data-aim={aim}>
-          <video ref={video} autoPlay muted playsInline aria-hidden="true" className={styles.video} onLoadedMetadata={(event) => {
-            const media = event.currentTarget;
-            if (media.videoHeight) media.parentElement?.style.setProperty("--camera-ratio", String(media.videoWidth / media.videoHeight));
-          }} />
+          <video ref={video} autoPlay muted playsInline aria-hidden="true" className={styles.video} onLoadedMetadata={showResolution} onResize={showResolution} />
           <canvas ref={still} aria-hidden="true" className={styles.still} />
-          {stream.status.kind === "ready" && <CameraLensControls key={stream.status.track.id} track={stream.status.track} video={video} disabled={busy} />}
+          {stream.status.kind === "ready" && <Suspense fallback={null}><CameraLensControls key={stream.status.track.id} track={stream.status.track} video={video} disabled={busy} /></Suspense>}
           <button type="button" className={styles.sound} aria-label="효과음" aria-pressed={!muted} onClick={toggleSound}>
             <SoundGlyph muted={muted} />효과음 {muted ? "꺼짐" : "켜짐"}
           </button>
@@ -203,7 +214,22 @@ export function InventoryScanCamera({ onCapture, onCode, onClose, hint }: Camera
             onCapture={() => { unlockSound(); if (live) void takePhoto(); else nativeCamera.current?.click(); }} />
           <button type="button" className={styles.sideAction} disabled={busy} aria-expanded={manual} aria-controls={codeId} onClick={() => { setManual(!manual); setInvalidCode(false); }}><BarcodeGlyph /><span>번호 입력</span></button>
         </div>
-        {live && !busy && <button type="button" className={styles.nativeHelp} onClick={() => { stream.pause.current(); nativeCamera.current?.click(); }}>초점이 흐릴 때 · 기기 카메라로 촬영</button>}
+        {stream.status.kind === "ready" && <>
+          <p className={styles.hint}>글씨가 흐리면 라벨에서 20~30cm 떨어져 글씨를 누르고, 필요하면 확대해 보세요.</p>
+          <details className={styles.permissionHelp}><summary>카메라 설정{resolution && " · " + resolution}</summary>
+            {stream.status.choices.length > 1 && <label className={styles.cameraChoice}>촬영 렌즈
+              <select disabled={busy} value={activeSettings?.deviceId || ""} onChange={event => stream.start.current(event.target.value)}>
+                {!activeSettings?.deviceId && <option value="">현재 카메라</option>}
+                {stream.status.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+              </select></label>}
+            <label className={styles.cameraChoice}>미리보기 화질
+              <select disabled={busy} value={stream.status.quality}
+                onChange={event => stream.start.current(activeSettings?.deviceId || undefined, event.target.value === "fhd" ? "fhd" : "detail")}>
+                <option value="detail">고해상도 우선 (4K 요청)</option><option value="fhd">끊길 때 (FHD 요청)</option>
+              </select></label>
+          </details>
+        </>}
+        {!busy && stream.status.kind !== "opening" && <button type="button" className={styles.nativeHelp} onClick={() => { stream.pause.current(); nativeCamera.current?.click(); }}>기본 카메라로 촬영</button>}
         <input ref={album} type="file" accept="image/*" hidden onChange={(event) => { void selectPhoto(event); }} />
         <input ref={nativeCamera} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void selectPhoto(event); }} />
         {stream.status.kind === "permission" ? <details className={styles.permissionHelp}>

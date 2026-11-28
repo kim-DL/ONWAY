@@ -1,0 +1,13 @@
+.lensTools { position: absolute; z-index: 2; top: 9px; left: 9px; display: flex; gap: 4px; }
+.lensTools button { min-height: 44px; padding: 4px 9px; font-size: 12px; font-weight: 600; }
+.lensTools button[aria-pressed="true"] { background: #e6f3fc; color: #16364d; }
+.focusPad { position: absolute; inset: 0; width: 100%; border: 0; background: transparent; }
+.loupe { pointer-events: none; position: absolute; z-index: 2; bottom: 8px; right: 8px; width: min(36%, 145px); border: 2px solid white; border-radius: 7px; background: #192b38; }
+.focusHint { position: absolute; left: 9px; top: 57px; color: white; background: #152530dc; padding: 2px 6px; border-radius: 5px; font-size: 11px; }
+.lensMessage { position: absolute; z-index: 2; inset: auto 9px 9px; padding: 6px; border-radius: 8px; background: #152530; color: white; text-align: center; font-size: 13px; }
+.lensTools button, .zoom button { min-height: 44px; border: 1px solid #ffffff61; border-radius: 999px; background: #152530eb; color: white; font: inherit; font-size: 12px; font-weight: 600; }
+.zoom { position: absolute; z-index: 2; top: 57px; right: 9px; display: flex; gap: 2px; }
+.zoom button { min-width: 34px; padding: 2px 5px; font-variant-numeric: tabular-nums; }
+.zoom button[aria-pressed="true"] { background: #e6f3fc; color: #16364d; }
+.imageBounds { position: absolute; pointer-events: none; left: 50%; top: 50%; translate: -50% -50%; width: min(100cqw, calc(100cqh * var(--camera-ratio, 1.333))); height: min(100cqh, calc(100cqw / var(--camera-ratio, 1.333))); }
+.focusRing { position: absolute; width: 32px; height: 32px; translate: -50% -50%; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #20445c; }

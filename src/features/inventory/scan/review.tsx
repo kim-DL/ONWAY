@@ -48,7 +48,7 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [conflict, setConflict] = useState<Suggestion[] | null>(null);
   const [retry, setRetry] = useState<ReadingPhoto | null>(null);
-  const [regionOpen, setRegionOpen] = useState(false);
+  const [region, setRegion] = useState<"label" | "barcode" | null>(null);
   useLayoutEffect(() => {
     current.current = editor;
     metrics.reviewValues(field => editorValue(field, editor.draft, editor.lot));
@@ -121,9 +121,9 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
     } catch (error) { if (alive(token)) { setRetry(shot); setStatus(scanError(error)); } }
     finally { stop(); }
   }
-  async function capture(file: File, raw?: string) {
+  async function capture(file: File, raw?: string, original?: Blob) {
     const token = ++generation.current;
-    const shot = { id: crypto.randomUUID(), file, ordinal: metrics.photographed() };
+    const shot = { id: crypto.randomUUID(), file, ...(original && { original }), ordinal: metrics.photographed() };
     setPhotos(old => [...old, shot]); setCamera(false); setBusy(true); setRetry(null);
     setStatus("촬영한 사진을 받았어요.");
     try {
@@ -215,7 +215,8 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
         <GlassButton compact onClick={() => setConflict(null)}>새 후보 제외</GlassButton></div></div>}
       <div className={styles.row}>
         {photos.length < 3 && <GlassButton disabled={!!conflict} onClick={() => { primeScanSound(); setCamera(true); }}><Icon name="camera" size={16} />{photos.length ? "다른 면 촬영" : code ? "제품 사진으로 AI 판독" : "스캔 열기"}</GlassButton>}
-        {photos.length > 0 && <GlassButton disabled={!!conflict} onClick={() => setRegionOpen(true)}>사진에서 날짜·원산지 선택</GlassButton>}
+        {photos.length > 0 && <GlassButton disabled={!!conflict} onClick={() => setRegion("label")}>사진에서 날짜·원산지 선택</GlassButton>}
+        {photos.length > 0 && !code && <GlassButton disabled={!!conflict} onClick={() => setRegion("barcode")}>사진에서 바코드 선택</GlassButton>}
         {retry && <GlassButton disabled={!!conflict} onClick={() => void analyzeAgain(retry, true)}>{retry.regionOf ? "이 영역 다시 읽기" : "이 사진 판독하기"}</GlassButton>}
         {editor.draft.name.trim().length >= 2 && <GlassButton disabled={foodBusy || !!conflict} onClick={() => void searchFood({ by: "name", value: editor.draft.name.trim().slice(0, 100) })}>식품안전나라 제품명 조회</GlassButton>}
       </div>
@@ -223,9 +224,10 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
       <InternalMatches products={products} name={editor.draft.name} linked={editor.links.length > 0} onExisting={openExisting} />
     </fieldset>
     {suggestions.length > 0 && <small className={styles.hint}>{[!editor.draft.name && "품목명", !editor.draft.manufacturer && "제조사", !editor.draft.specification && "규격"].filter(Boolean).join(" · ") || "기본 정보"} 확인 · 실제 입고 수량은 아래에서 입력해주세요.</small>}
-    {regionOpen && photos.length > 0 && <Suspense fallback={<p role="status">사진 여는 중…</p>}>
-      <ScanRegion photos={photos} onClose={() => setRegionOpen(false)} onRead={(shot, file) => {
-        setRegionOpen(false);
+    {region && photos.length > 0 && <Suspense fallback={<p role="status">사진 여는 중…</p>}>
+      <ScanRegion mode={region} photos={photos} onClose={() => setRegion(null)}
+        onBarcode={raw => { setRegion(null); void onlyCode(raw); }} onRead={(shot, file) => {
+        setRegion(null);
         void analyzeAgain({ id: crypto.randomUUID(), regionOf: shot.id, ordinal: shot.ordinal, file });
       }} /></Suspense>}
     {camera && <InventoryScanCamera hint={photos.length ? "같은 제품의 소비·유통기한이나 원산지가 인쇄된 면을 비춰주세요" : "제품명, 포장 라벨 또는 바코드를 비춰주세요"} onCapture={capture} onCode={onlyCode} onClose={() => { setCamera(false); metrics.review(); }} />}

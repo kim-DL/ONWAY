@@ -1013,6 +1013,11 @@ test("AI scan registration recovers after camera permission is changed", async (
     await expect(camera.getByText("안드로이드 Chrome", { exact: true })).toBeVisible();
     await expect(camera.getByRole("button", { name: "앨범", exact: true })).toBeEnabled();
     await expect(camera.getByRole("button", { name: "번호 입력", exact: true })).toBeEnabled();
+    const pickerPromise = page.waitForEvent("filechooser");
+    await camera.getByRole("button", { name: "기본 카메라로 촬영" }).click();
+    const picker = await pickerPromise;
+    expect(await picker.element().getAttribute("capture")).toBe("environment");
+    await picker.setFiles([]);
 
     await media.send("Browser.setPermission", { ...permission, setting: "granted" });
     await camera.getByRole("button", { name: "카메라 다시 열기" }).click();
@@ -1057,7 +1062,8 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
     await route.fulfill({ json: { result }, headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
   });
   await page.evaluate(() => {
-    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: async () => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: async (request: MediaStreamConstraints) => {
+      document.documentElement.dataset.scanVideoRequest = JSON.stringify(request.video);
       Object.defineProperty(navigator.mediaDevices, "getSupportedConstraints", { configurable: true, value: () => ({ pointsOfInterest: true }) });
       const frame = document.createElement("canvas"); frame.width = 640; frame.height = 600;
       const ctx = frame.getContext("2d")!;
@@ -1074,9 +1080,14 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
       draw();
       const stream = frame.captureStream(12);
       const track = stream.getVideoTracks()[0]!;
+      const settings = { ...track.getSettings(), deviceId: "fixture-rear", zoom: 1, torch: false };
       Object.defineProperties(track, {
-        getCapabilities: { value: () => ({ focusMode: ["continuous"], zoom: { min: 1, max: 3, step: 0.1 }, torch: [true, false] }) },
-        applyConstraints: { value: async (input: MediaTrackConstraints) => { document.documentElement.dataset.scanLens = JSON.stringify(input.advanced?.[0]); } },
+        getSettings: { value: () => ({ ...settings }) },
+        getCapabilities: { value: () => ({ focusMode: ["continuous", "single-shot"], zoom: { min: 1, max: 3, step: 0.1 }, torch: [true, false] }) },
+        applyConstraints: { value: async (input: MediaTrackConstraints) => {
+          Object.assign(settings, input.advanced?.[0]);
+          document.documentElement.dataset.scanLens = JSON.stringify(input.advanced?.[0]);
+        } },
       });
       Object.defineProperty(window, "ImageCapture", { configurable: true, value: class {
         async takePhoto() {
@@ -1097,16 +1108,34 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
   await expect(camera.getByRole("button", { name: "사진 촬영", exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-scan-lens", /"focusMode":"continuous"/);
+  await expect(camera.getByRole("button", { name: "1배 줌", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const cameraSettings = camera.getByText("카메라 설정 · 640 × 600", { exact: true });
+  await expect(cameraSettings).toBeVisible();
+  const oldTrack = await camera.locator("video").evaluateHandle(video => ((video as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]!);
+  await cameraSettings.click();
+  await camera.getByLabel("미리보기 화질").selectOption("fhd");
+  await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-video-request")) ?? "{}")).toMatchObject({
+    deviceId: { exact: "fixture-rear" }, width: { ideal: 1920 }, height: { ideal: 1080 },
+  });
+  expect(await oldTrack.evaluate(track => track.readyState)).toBe("ended");
+  await oldTrack.dispose();
+  await expect(cameraSettings).toBeVisible();
   const torch = camera.getByRole("button", { name: "손전등", exact: true });
   await torch.click();
   await expect(torch).toHaveAttribute("aria-pressed", "true");
-  await camera.getByRole("button", { name: "작은 글씨 확대" }).click();
+  await camera.getByRole("button", { name: "2배 줌", exact: true }).click();
   await camera.getByRole("button", { name: "누른 곳에 초점 맞추기" }).press("Enter");
-  await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}")).toMatchObject({ torch: true, zoom: 2, focusMode: "continuous", pointsOfInterest: [{ x: 0.5, y: 0.5 }] });
+  await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}")).toMatchObject({ torch: true, zoom: 2, focusMode: "single-shot", pointsOfInterest: [{ x: 0.5, y: 0.5 }] });
+  await expect(camera.getByLabel("누른 곳의 실시간 확대 보기")).toBeVisible();
+  await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}")).toMatchObject({ zoom: 2, torch: true, focusMode: "continuous", pointsOfInterest: [] });
   await torch.click();
   await expect(torch).toHaveAttribute("aria-pressed", "false");
   await capture(page, info, "scan-camera-mobile");
-  const photograph = (bytes: Buffer) => camera.locator('input[type=file]:not([capture])').setInputFiles({ name: "fixture.jpg", mimeType: "image/jpeg", buffer: bytes });
+  async function photograph(bytes: Buffer) {
+    const pickerPromise = page.waitForEvent("filechooser");
+    await camera.getByRole("button", { name: "기본 카메라로 촬영" }).click();
+    await (await pickerPromise).setFiles({ name: "fixture.jpg", mimeType: "image/jpeg", buffer: bytes });
+  }
   const shutter = camera.getByRole("button", { name: "사진 촬영", exact: true });
   const box = (await shutter.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -1127,7 +1156,17 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   await review.getByLabel("원산지 직접입력").fill("한국");
   await review.getByLabel(/품목명.*필수/).fill(finalName);
   await review.getByRole("button", { name: "다른 면 촬영" }).click();
-  await photograph(replacementPhoto);
+  await cameraSettings.click();
+  await expect(camera.getByLabel("미리보기 화질")).toHaveValue("fhd");
+  // Two real EAN-13 symbols. The initial field selection encloses the centre one with its quiet zones.
+  const symbols = [
+    [76, "10100011010100111010111101111010001001011001101010100001010000101000010111010010000101100110101"],
+    [302, "10101101110100111001100100100010010111001100101010111001011100101110010110011011101001101100101"],
+  ] as const;
+  const bars = symbols.flatMap(([y, bits]) => [...bits].map((bit, i) => bit === "1"
+    ? `<rect x="${265 + i * 4}" y="${y}" width="4" height="94"/>` : "")).join("");
+  const twoCodes = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720"><rect width="960" height="720" fill="white"/>${bars}</svg>`)).jpeg().toBuffer();
+  await photograph(twoCodes);
   await expect(review.getByLabel("원산지 직접입력")).toHaveValue("한국");
   await expect(review.getByLabel(/품목명.*필수/)).toHaveValue(finalName);
   await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue(date);
@@ -1151,13 +1190,17 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   await expect(review.getByText(/촬영 사진 2장/)).toBeVisible();
   await review.getByRole("button", { name: "박스 입수 8 확인" }).click();
   await expect(review.getByLabel("박스 수", { exact: true })).toHaveValue("");
-  await review.getByRole("button", { name: "다른 면 촬영" }).click();
+  await review.getByRole("button", { name: "사진에서 바코드 선택" }).click();
+  const codeRegion = page.getByRole("dialog", { name: "바코드 영역 선택" });
+  await codeRegion.getByRole("button", { name: "선택한 바코드 읽기" }).click();
+  await expect(codeRegion).toHaveCount(0);
+  await expect(review.getByLabel(/품목명.*필수/)).toHaveValue(finalName);
+  expect(calls).toBe(3);
   async function enterBarcode() {
     await camera.getByRole("button", { name: "번호 입력" }).click();
     await camera.getByLabel("바코드 아래 숫자").fill(barcode);
     await camera.getByRole("button", { name: "조회", exact: true }).click();
   }
-  await enterBarcode();
   await review.getByLabel("바코드 포장 단위").selectOption("case");
   await review.getByRole("button", { name: "다른 면 촬영" }).click();
   const [foodResponse] = await Promise.all([waitForMutationResponse(page, "searchInventoryFoodProducts"), enterBarcode()]);

@@ -10,14 +10,10 @@
 .viewer[data-live="true"] .video { opacity: 1; }
 .still { visibility: hidden; }
 .viewer[data-captured="true"] .still { visibility: visible; background: #14232d; }
-.sound, .fallback button, .lensTools button { min-height: 40px; border: 1px solid #ffffff61; border-radius: 999px; background: #152530eb; color: #fff; font: inherit; }
+.sound, .fallback button { min-height: 40px; border: 1px solid #ffffff61; border-radius: 999px; background: #152530eb; color: #fff; font: inherit; }
 .sound { position: absolute; z-index: 2; top: 9px; right: 9px; display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; font-size: 12px; font-weight: 600; }
-.lensTools { position: absolute; z-index: 2; top: 9px; left: 9px; display: flex; gap: 4px; }
-.lensTools button { min-height: 44px; padding: 4px 9px; font-size: 12px; font-weight: 600; }
-.lensTools button[aria-pressed="true"] { background: #e6f3fc; color: #16364d; }
-.focusPad { position: absolute; inset: 0; width: 100%; border: 0; background: transparent; }
-.focusHint { position: absolute; left: 9px; top: 57px; color: white; background: #152530dc; padding: 2px 6px; border-radius: 5px; font-size: 11px; }
-.lensMessage { position: absolute; z-index: 2; inset: auto 9px 9px; padding: 6px; border-radius: 8px; background: #152530; color: white; text-align: center; font-size: 13px; }
+.cameraChoice { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.cameraChoice select { min-width: 0; max-width: 78%; min-height: 40px; font: inherit; }
 .nativeHelp { justify-self: start; min-height: 36px; border: 0; padding: 0 3px; color: #295c80; background: transparent; font: inherit; font-size: 13px; text-decoration: underline; }
 .guide {
   pointer-events: none; position: absolute; left: 50%; top: 50%; translate: var(--guide-position, -50% -50%); color: #eaf6fd;

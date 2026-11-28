@@ -98,6 +98,8 @@ for (const engine of [chromium, webkit]) {
 
 </details>
 
+28장에 같은 조건을 적용한 후속 검증과 새 촬영 조작은 [저조도·작은 글씨 비교](inventory-camera-low-light.md)에 정리했다.
+
 ## 초점 점수와 날짜·원산지 판독
 
 - **자동 촬영 판단.** 동일한 400×200 영역에서 4방향 라플라시안 분산을 구했다. 선명한 바코드는 16,090, 흐린 바코드는 68이었지만 같은 흐린 사진에 합성 노이즈를 더하면 5,883이었다. 아무 글씨가 없는 회색 면도 노이즈만 더하면 0에서 8,677로 올랐다. 창고 조준선은 밝기·질감·흔들림 안내로 사용하고, 이 수치로 초점 성공을 선언하거나 자동 촬영하지 않는다. [OpenCV 라플라시안 예제](https://docs.opencv.org/4.x/d5/db5/tutorial_laplace_operator.html) · [Pertuz 등 초점 척도 비교 연구](https://doi.org/10.1016/j.patcog.2012.11.011)
