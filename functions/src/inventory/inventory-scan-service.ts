@@ -22,7 +22,12 @@ export async function analyzeInventoryImage(db: Firestore, input: z.infer<typeof
     const saved = (await tx.get(ref)).data();
     if (saved) {
       if (saved.uid !== actor.uid || saved.fingerprint !== fingerprint) throw new HttpsError("already-exists", "이 촬영 요청을 확인할 수 없습니다.");
-      if (saved.state === "ready") return labelReadingSchema.parse(saved.reading);
+      if (saved.state === "ready") {
+        const reading = labelReadingSchema.parse(saved.reading);
+        const mark = labelReadingSchema.shape.expiryMark.safeParse(saved.expiryMark);
+        if (mark.success && mark.data && reading.kind === "single" && !reading.expiry) reading.expiryMark = mark.data;
+        return reading;
+      }
       if (saved.state === "pending") throw new HttpsError("failed-precondition", "앞선 사진 요청이 처리 중이에요.");
       if (saved.state !== "failed" || !input.retryFailed) throw new HttpsError("failed-precondition", "이 사진의 판독을 마치지 못했어요. 사진 판독을 다시 눌러주세요.");
     }
@@ -40,7 +45,9 @@ export async function analyzeInventoryImage(db: Firestore, input: z.infer<typeof
   catch (error) { await ref.update({ state: "failed" }); throw error; }
   await db.runTransaction(async tx => {
     await verifyInventoryTransactionActor(db, tx, actor, "write");
-    tx.update(ref, { state: "ready", reading });
+    // Previous callable revisions validate the cached reading with a strict schema.
+    const { expiryMark, ...compatibleReading } = reading;
+    tx.update(ref, { state: "ready", reading: compatibleReading, ...(expiryMark && { expiryMark }) });
   });
   return reading;
 }

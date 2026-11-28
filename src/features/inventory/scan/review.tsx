@@ -11,18 +11,21 @@ import { primeScanSound } from "./audio-gesture";
 import { InventoryScanCamera } from "./camera";
 import type { ExistingReceipt, ScanEditor } from "./editor-types";
 import type { RegistrationMetrics } from "./metrics";
-import { ScanPhotos, type ScanPhoto } from "./photo-strip";
+import type { ScanPhoto } from "./photo-strip";
+import { expiryEvidence } from "./expiry-evidence";
 import { scanRepository } from "./repository";
-import { editorValue, identityDifference, labelSuggestions, sameText, scanFieldLabels, supplementSpecification, type IdentityDifference, type RegionFields, type Suggestion } from "./review-model";
+import { editorValue, identityDifference, sameText, scanFieldLabels, supplementSpecification, type IdentityDifference, type RegionFields, type Suggestion } from "./review-model";
 import styles from "./review.module.css";
 
+const ScanPhotos = lazy(() => import("./photo-strip").then(module => ({ default: module.ScanPhotos })));
+const ExpiryCheck = lazy(() => import("./expiry-check").then(module => ({ default: module.ExpiryCheck })));
 const SuggestedFields = lazy(() => import("./suggestions").then(module => ({ default: module.SuggestedFields })));
 const BarcodeReview = lazy(() => import("./catalog-review").then(module => ({ default: module.BarcodeReview })));
 const FoodResults = lazy(() => import("./catalog-review").then(module => ({ default: module.FoodResults })));
 const InternalMatches = lazy(() => import("./internal-matches"));
 const ScanRegion = lazy(() => import("./region"));
 type ReadingPhoto = Pick<ScanPhoto, "id" | "ordinal" | "file"> & { region?: { photoId: string; fields: RegionFields }; barcodeDifference?: IdentityDifference; deferredCode?: string };
-type PhotoIdentity = { id: string; visual: NonNullable<ScanPhoto["visual"]> };
+type PhotoIdentity = Pick<ScanPhoto, "id" | "visual" | "expiryMark">;
 type FoodState = Awaited<ReturnType<typeof scanRepository.food>>;
 type CodeState = { raw: string; match: BarcodeMatch };
 function scanError(error: unknown) {
@@ -62,7 +65,7 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
   useEffect(() => () => { ++generation.current; ++foodGeneration.current; }, []);
   const alive = (token: number) => generation.current === token;
   function incorporate(items: Suggestion[], photo?: PhotoIdentity) {
-    if (photo) setPhotos(old => old.map(shot => shot.id === photo.id ? { ...shot, visual: photo.visual } : shot));
+    if (photo) setPhotos(old => old.map(shot => shot.id === photo.id ? { ...shot, ...photo } : shot));
     const fields = current.current;
     const additions = items.map(item => supplementSpecification(suggestions, item));
     for (const item of additions) {
@@ -120,13 +123,12 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
     setStatus(shot.region ? "선택한 영역의 글씨를 읽는 중…" : "AI가 제품 모양과 포장의 글씨를 살펴보는 중…");
     const stop = metrics.analyze();
     try {
-      const reading = await scanRepository.analyze(shot.file, shot.id, retryFailed);
+      const [reading, { describeReading }] = await Promise.all([scanRepository.analyze(shot.file, shot.id, retryFailed), import("./reading-feedback")]);
       if (!alive(token)) return;
-      const source = "사진 " + shot.ordinal + (shot.region ? " · 선택 영역" : "");
-      const items = labelSuggestions(reading, source, shot.region?.fields);
-      const fields = current.current;
-      const additions = items.filter(item => !sameText(editorValue(item.field, fields.draft, fields.lot), item.value));
-      const difference = reviewItems(items, !shot.region && reading.visual ? { id: shot.id, visual: reading.visual } : undefined, shot);
+      const { items, message, summary } = describeReading(reading, shot.ordinal, shot.region?.fields, current.current);
+      const photo = !shot.region && (reading.visual || reading.expiryMark)
+        ? { id: shot.id, visual: reading.visual, expiryMark: reading.expiryMark } : undefined;
+      const difference = reviewItems(items, photo, shot);
       if (difference) {
         const message = "앞서 확인한 " + (difference.field === "barcode" ? "바코드" : scanFieldLabels[difference.field]) + " 표시와 달라요. 같은 제품인지 확인해 주세요.";
         setStatus(message); metrics.review(); return message;
@@ -135,16 +137,8 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
         await readCode(shot.deferredCode, token, true);
         if (!alive(token)) return;
       }
-      const message = reading.kind === "multiple" ? (shot.region ? "여러 제품이 보여요. 한 제품의 표시만 들어오게 범위를 바꿔 주세요." : "서로 다른 제품이 보여요. 한 품목만 비춰주세요.")
-        : shot.region ? (items.length ? "선택한 영역에서 읽은 값과 표시 원문을 확인해 주세요." : "표시와 값을 함께 읽지 못했어요. 범위를 바꾸거나 아래에서 입력해 주세요.")
-        : !items.length && reading.visual ? "AI가 사진에서 찾은 제품 후보를 확인해주세요."
-        : items.length ? "초안이 준비됐어요. 읽은 값과 이번 입고를 확인해주세요."
-        : "읽을 수 있는 항목이 없어요. 제품명이나 라벨이 보이는 면을 촬영해주세요.";
       setStatus(message); metrics.review();
-      if (shot.ordinal > 1 && additions.length) return additions.map(item =>
-        scanFieldLabels[item.field] + " " + item.value + (item.unit ?? "")).join(" · ");
-      const product = reading.name?.value ?? (reading.visual ? "AI 후보 " + reading.visual.name : "");
-      return [product, reading.netContent?.value].filter(Boolean).join(" · ") || message;
+      return summary;
     } catch (error) { if (alive(token)) { const message = scanError(error); setRetry(shot); setStatus(message); return message; } }
     finally { stop(); }
   }
@@ -223,8 +217,11 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
   const needsPhoto = (field: Suggestion["field"]) => !editorValue(field, editor.draft, editor.lot) && !suggestions.some(item => item.field === field);
   const missing = [needsPhoto("name") && "품목명", needsPhoto("specification") && "내용량", needsPhoto("manufacturer") && "제조원",
     needsPhoto("origin") && "원산지", needsPhoto("expiry") && "소비·유통기한"].filter(Boolean);
-  const faceHint = missing.length ? "같은 제품에서 " + missing.join("·") + " 표시가 있는 면을 비춰 주세요."
-    : "같은 제품의 박스 입수나 추가로 확인할 표시를 비춰 주세요.";
+  const evidence = needsPhoto("expiry") ? expiryEvidence(photos) : undefined;
+  const suggestedDate = evidence?.suggestion?.value;
+  useEffect(() => { if (suggestedDate) metrics.suggest("expiry", suggestedDate); }, [metrics, suggestedDate]);
+  const faceHint = evidence?.hint ?? (missing.length ? "같은 제품에서 " + missing.join("·") + " 표시가 있는 면을 비춰 주세요."
+    : "같은 제품의 박스 입수나 추가로 확인할 표시를 비춰 주세요.");
   const anotherFace = photos.length > 0 && photos.length < 3 && !busy && !conflict && !retry && (!code || code.match.status === "missing");
   return <section className={styles.panel} aria-label="스캔 검토">
     <div className={styles.heading}><Icon name="camera" size={20} /><strong>촬영한 제품 확인</strong></div>
@@ -241,6 +238,10 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
           editor.apply({ field: "name", value: visual.name, evidence: visual.clues, source: "AI 제품 추정" }, true);
         }}>이 이름 사용</GlassButton>}
       </div>)}
+      {evidence && !conflict && <Suspense fallback={null}><ExpiryCheck evidence={evidence} onConfirm={item => {
+        editor.apply(item, true);
+        setStatus("이번 입고 소비·유통기한을 " + item.value + "로 입력했어요.");
+      }} /></Suspense>}
       {suggestions.length > 0 && <Suspense fallback={null}><SuggestedFields editor={editor} suggestions={suggestions} /></Suspense>}
       {photos.length > 0 && !busy && missing.length > 0 && <small className={styles.hint}>{missing.join(" · ")} 표시를 확인해 주세요. {photos.length < 3 ? "사진에서 표시를 선택하거나 다른 면을 촬영할 수 있어요." : "사진에서 표시를 선택하거나 아래에서 입력할 수 있어요."}</small>}
       {code && <Suspense fallback={null}><BarcodeReview code={code.raw} match={code.match} links={editor.links} disabled={disabled}
@@ -263,7 +264,7 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
         {retry && <GlassButton disabled={!!conflict} onClick={() => void analyzeAgain(retry, true)}>{retry.region ? "이 영역 다시 읽기" : "이 사진 판독하기"}</GlassButton>}
         {editor.draft.name.trim().length >= 2 && <GlassButton disabled={foodBusy || !!conflict} onClick={() => void searchFood({ by: "name", value: editor.draft.name.trim().slice(0, 100) })}>식품안전나라 제품명 조회</GlassButton>}
       </div>
-      <ScanPhotos photos={photos} cover={cover} disabled={disabled} onCover={chooseCover} onRemove={removePhoto} />
+      {photos.length > 0 && <Suspense fallback={null}><ScanPhotos photos={photos} cover={cover} disabled={disabled} onCover={chooseCover} onRemove={removePhoto} /></Suspense>}
       {!camera && <Suspense fallback={null}><InternalMatches products={products} name={editor.draft.name} visual={visual} net={net} maker={editor.draft.manufacturer} linked={editor.links.length > 0} onExisting={openExisting} /></Suspense>}
     </fieldset>
     {photos.length > 0 && !busy && <small className={styles.hint}>실제 입고 수량은 아래에서 입력해주세요.</small>}

@@ -1,19 +1,9 @@
-/* eslint-disable @next/next/no-img-element -- Session-owned local camera frames. */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import type { LabelReading } from "@/domain/inventory-scan";
-import { registerPrivateBlobUrl, forgetPrivateBlobUrl } from "@/features/auth/private-client-state";
+import { Thumbnail } from "./photo-thumbnail";
 import styles from "./review.module.css";
-export type ScanPhoto = { id: string; ordinal: number; file: File; original?: Blob; visual?: LabelReading["visual"] };
-export function Thumbnail({ file, label }: { file: File; label: string }) {
-  const element = useRef<HTMLImageElement>(null);
-  useEffect(() => {
-    const next = URL.createObjectURL(file); registerPrivateBlobUrl(next);
-    if (element.current) element.current.src = next;
-    return () => forgetPrivateBlobUrl(next);
-  }, [file]);
-  return <img ref={element} alt={label} />;
-}
+export type ScanPhoto = { id: string; ordinal: number; file: File; original?: Blob; visual?: LabelReading["visual"]; expiryMark?: LabelReading["expiryMark"] };
 export function ScanPhotos({ photos, cover, disabled, onCover, onRemove }: { photos: ScanPhoto[]; cover: string | null;
   disabled: boolean; onCover: (shot: ScanPhoto) => void; onRemove: (shot: ScanPhoto) => void }) {
   const [view, setView] = useState<ScanPhoto | null>(null);

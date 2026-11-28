@@ -1292,7 +1292,7 @@ test("AI scan registration collects three package faces on one live camera and l
         ctx.fillStyle = ["", "#f1ece4", "#d0ead1", "#b9cee6"][face]!;
         ctx.fillRect(0, 0, 720, 1000);
         ctx.fillStyle = "#162738"; ctx.font = "bold 35px sans-serif";
-        const line = ["", "현장 봉지면", "총 내용량 600 g / 120 g × 5봉지", "소비기한 2030.05.01"][face]!;
+        const line = ["", "현장 봉지면 · 소비기한 용기 밑면 표기", "총 내용량 600 g / 120 g × 5봉지", "2030.05.01까지"][face]!;
         for (let y = 245; y < 770; y += 57) ctx.fillText(line, 210 - face * 35, y);
       }
       paint();
@@ -1310,9 +1310,9 @@ test("AI scan registration collects three package faces on one live camera and l
     if (route.request().method() !== "POST") return route.continue();
     const data = route.request().postDataJSON().data as { fileBase64: string };
     images.push(createHash("sha256").update(Buffer.from(data.fileBase64, "base64")).digest("hex"));
-    const result = images.length === 1 ? { ...blank, name: print("현장 봉지면"), netContent: print("0.6 kg") }
+    const result = images.length === 1 ? { ...blank, name: print("현장 봉지면"), netContent: print("0.6 kg"), expiryMark: { kind: "location", place: "밑면", quote: "소비기한 용기 밑면 표기" } }
       : images.length === 2 ? { ...blank, name: print("현장 봉지라면"), netContent: print("600 g"), innerContents: print("120 g×5봉지"), origin: print("대한민국", "제품 원산지 대한민국") }
-      : { ...blank, expiry: print("2030-05-01", "소비기한 2030.05.01") };
+      : { ...blank, expiryMark: { kind: "stamp", value: "2030-05-01", quote: "2030.05.01까지" } };
     return route.fulfill({ json: { result }, headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
   });
   await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
@@ -1320,6 +1320,7 @@ test("AI scan registration collects three package faces on one live camera and l
   await camera.getByRole("button", { name: "비추며 AI 인식" }).click();
   await expect(camera.getByText("현장 봉지면 · 0.6 kg", { exact: true })).toBeVisible();
   const track = await camera.locator("video").evaluateHandle(video => ((video as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]!);
+  await expect(camera.getByText("같은 제품의 밑면에 찍힌 날짜를 비춰 주세요.", { exact: true }).last()).toBeVisible();
   const next = camera.getByRole("button", { name: "다른 면 읽기" });
   await next.click();
   await expect(camera.getByText(/방금 읽은 화면이에요/)).toBeVisible();
@@ -1343,7 +1344,14 @@ test("AI scan registration collects three package faces on one live camera and l
   await expect.poll(() => track.evaluate(t => t.readyState)).toBe("ended");
   const draft = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
   await expect(draft.getByLabel(/품목명.*필수/)).toHaveValue("현장 봉지면");
-  await expect(draft.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue("2030-05-01");
+  const dateField = draft.getByLabel("첫 유통기한 날짜", { exact: true });
+  await expect(dateField).toHaveValue("");
+  const evidence = draft.getByRole("group", { name: "소비·유통기한 표시 확인" });
+  await expect(evidence.getByText("사진 1 · 소비기한 용기 밑면 표기")).toBeVisible();
+  await expect(evidence.getByText("사진 3 · 2030.05.01까지")).toBeVisible();
+  await evidence.getByRole("button", { name: "이번 입고에 2030-05-01 사용" }).click();
+  await expect(dateField).toHaveValue("2030-05-01");
+  await expect(draft.getByRole("status").filter({ hasText: "이번 입고 소비·유통기한을 2030-05-01로 입력했어요." })).toBeVisible();
   await expect(draft.getByRole("button", { name: "규격 선택하기", exact: true })).toBeVisible();
   const units = draft.getByRole("group", { name: "규격에 적용할 포장" });
   const single = units.getByRole("button", { name: "한 봉지 120 g" });
@@ -1356,6 +1364,43 @@ test("AI scan registration collects three package faces on one live camera and l
   await expect(draft.getByLabel("규격 직접입력")).toHaveValue("120 g");
   await expect(draft.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
   expect(saves).toBe(0);
+});
+
+test("AI scan registration keeps a first date stamp unassigned and honors the employee's receipt date", async ({ page }) => {
+  await login(page, PHASE3_TEST_PINS.delivery);
+  let reads = 0;
+  const blank = { kind: "single", name: null, manufacturer: null, netContent: null, expiry: null, casePack: null, innerContents: null, origin: null };
+  await page.route("**/analyzeInventoryProductLabel", route => {
+    if (route.request().method() !== "POST") return route.continue();
+    expect(route.request().postDataJSON().data.includeExpiryMark).toBe(true);
+    const expiryMark = ++reads === 1 ? { kind: "stamp", value: "2028-02-16", quote: "2028.02.16까지" }
+      : { kind: "location", place: "밑면", quote: "소비기한 용기 밑면에 별도 표기" };
+    return route.fulfill({ json: { result: { ...blank, expiryMark } }, headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
+  });
+  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  const camera = page.getByRole("dialog", { name: "제품 스캔", exact: true });
+  const draft = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
+  const gallery = camera.locator('input[type=file]:not([capture])');
+  const confirm = draft.getByRole("button", { name: "이번 입고에 2028-02-16 사용" });
+  const date = draft.getByLabel("첫 유통기한 날짜", { exact: true });
+  await gallery.setInputFiles({ name: "stamp.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
+  await expect(draft.getByText(/기한을 어디에 표시하는지/)).toBeVisible();
+  await expect(date).toHaveValue("");
+  await expect(confirm).toHaveCount(0);
+  await date.fill("2028-08-25");
+  await draft.getByRole("button", { name: "다른 면 촬영" }).click();
+  await gallery.setInputFiles({ name: "panel.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
+  await expect(draft.getByText("소비·유통기한 표시 위치 · 밑면", { exact: true })).toBeVisible();
+  await expect(date).toHaveValue("2028-08-25");
+  await expect(confirm).toHaveCount(0);
+  await date.fill("");
+  await expect(confirm).toBeVisible();
+  await draft.locator("summary").filter({ hasText: "촬영 사진 2장" }).click();
+  await draft.getByRole("button", { name: "1번 사진 확대" }).click();
+  await page.getByRole("button", { name: "이 사진 제외" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(date).toHaveValue("");
+  expect(reads).toBe(2);
 });
 
 test("AI scan registration reads a steady live frame once and recovers printed fields from the same photograph", async ({ page }) => {
@@ -1448,8 +1493,18 @@ test("AI scan registration matches a printed size, follows staff corrections and
     ? route.fulfill({ json: { result: { products, nextCursor: null } }, headers }) : route.continue());
   let reads = 0, saves = 0;
   page.on("request", request => { if (request.method() === "POST" && /\/saveInventoryProduct(?:WithManufacturer)?$/.test(new URL(request.url()).pathname)) saves++; });
+  const priorRequests = new Map<string, string>();
   await page.route("**/analyzeInventoryProductLabel", route => {
     if (route.request().method() !== "POST") return route.continue();
+    const input = route.request().postDataJSON().data;
+    const digest = createHash("sha256").update(input.fileBase64).digest("hex");
+    if (input.includeExpiryMark) {
+      // The previous callable strictly validates its input before invoking the provider.
+      priorRequests.set(input.requestId, digest);
+      return route.fulfill({ status: 400, headers, json: { error: { status: "INVALID_ARGUMENT", message: "unsupported input field" } } });
+    }
+    expect(priorRequests.get(input.requestId)).toBe(digest);
+    expect(input.includeVisual).toBe(true);
     reads++;
     return route.fulfill({ headers, json: { result: { kind: "single", name: { value: name, quote: name }, manufacturer: null,
       netContent: { value: "750 g", quote: "내용량 750 g" }, expiry: reads > 1 ? { value: "2030-05-01", quote: "소비기한 2030.05.01" } : null,

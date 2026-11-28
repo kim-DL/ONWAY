@@ -10,8 +10,17 @@ export const scanRepository = {
     const generation = inventoryAccessGeneration();
     const uid = getFirebaseClientServices()?.auth.currentUser?.uid;
     const fileBase64 = await inventoryPhotoBase64(file);
-    return callInventory("analyzeInventoryProductLabel", { requestId, contentType: file.type, fileBase64, includeVisual: true, ...(retryFailed ? { retryFailed: true } : {}) }, labelReadingSchema,
-      () => { if (!uid || uid !== getFirebaseClientServices()?.auth.currentUser?.uid || generation !== inventoryAccessGeneration()) throw inventoryAuthenticationError(); });
+    const input = { requestId, contentType: file.type, fileBase64, includeVisual: true, ...(retryFailed ? { retryFailed: true } : {}) };
+    const assertCurrent = () => {
+      if (!uid || uid !== getFirebaseClientServices()?.auth.currentUser?.uid || generation !== inventoryAccessGeneration()) throw inventoryAuthenticationError();
+    };
+    try {
+      return await callInventory("analyzeInventoryProductLabel", { ...input, includeExpiryMark: true }, labelReadingSchema, assertCurrent);
+    } catch (error) {
+      if (!error || typeof error !== "object" || !("code" in error) || error.code !== "functions/invalid-argument") throw error;
+      // A previous callable rejects the optional field before analyzing the photo.
+      return callInventory("analyzeInventoryProductLabel", input, labelReadingSchema, assertCurrent);
+    }
   },
   barcode: (code: string) => callInventory("lookupInventoryBarcode", { code }, barcodeMatchSchema),
   bind: (productId: string, expectedRevision: number, scanBarcodes: ScanBarcodeLink[], requestId: string) =>

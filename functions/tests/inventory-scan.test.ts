@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { canonicalGtin, scanBarcodesSchema } from "../src/inventory/inventory-barcode-contract.js";
 import { findFoodProducts } from "../src/inventory/inventory-food-provider.js";
 import { readLabelResponse } from "../src/inventory/inventory-label-provider.js";
-import { labelReadingSchema } from "../src/inventory/inventory-scan-contract.js";
+import { labelReadingForClient, labelReadingSchema } from "../src/inventory/inventory-scan-contract.js";
 import { saveInventoryProductWithManufacturerInputSchema } from "../src/inventory/inventory-manufacturer-contract.js";
 
 const raw = (fields: object) => ({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(fields) }] }] });
@@ -39,6 +39,31 @@ describe("inventory scan evidence", () => {
     expect(readLabelResponse(raw({ kind: "single", visual }))).toMatchObject({ name: null, visual, casePack: null, expiry: null });
     expect(readLabelResponse(raw({ kind: "multiple", visual }))).not.toHaveProperty("visual");
     expect(readLabelResponse(raw({ kind: "single", visual: { name: "만두", clues: "" } }))).not.toHaveProperty("visual");
+  });
+  it("keeps the printed location and a separate date stamp as evidence only", () => {
+    const read = (expiryMark: unknown, extra = {}) => readLabelResponse(raw({ kind: "single", expiryMark, ...extra }));
+    for (const [quote, place] of [
+      ["소비기한　용기 밑면에 별도 표기", "밑면"], ["유통기한: 캔 뚜껑에 표시된 날짜까지", "뚜껑"],
+      ["소비기한 제품 밑면 표기일까지", "밑면"], ["소비기한 : 용기 상단 별도표시일까지", "상단"],
+    ]) expect(read(quote)).toMatchObject({ expiry: null, expiryMark: { kind: "location", place, quote } });
+    for (const quote of ["2028.02.16까지", "2028년 2월 16일", "2028/2/16", "2028-02-16"]) {
+      expect(read(quote)).toMatchObject({ expiry: null, expiryMark: { kind: "stamp", value: "2028-02-16", quote } });
+    }
+    for (const quote of ["소비기한 별도표기", "소비기한 밑면 또는 윗면 표기", "제조일 캔 뚜껑에 표기", "품질유지기한 캔 밑면에 표기",
+      "제조일 2028.02.16", "MFG 2028/02/16", "2028-02-16 2028-04-18", "2028.02.31", "02/03/04", "LOT 20280216", "20280216", "02.16까지",
+      "소비기한 15개월", "2028.02.16 F2", "소비기한 밑면 표기 / 제조일 2028.02.16"]) expect(read(quote), quote).not.toHaveProperty("expiryMark");
+    expect(read("2028.02.16까지", { kind: "multiple" })).not.toHaveProperty("expiryMark");
+    expect(read("2028.02.16", { expiry: { value: "2028-02-16", quote: "제조일 2028.02.16" } })).not.toHaveProperty("expiryMark");
+    expect(read("2028.02.16", { expiry: { value: "2028-02-16", quote: "소비기한 2028.02.16" } })).not.toHaveProperty("expiryMark");
+  });
+  it("serves only optional reading fields understood by each app version", () => {
+    const reading = readLabelResponse(raw({ kind: "single", expiryMark: "2028.02.16", visual: { name: "라면", clues: "라면 그림" } }));
+    const printed = labelReadingSchema.omit({ visual: true, expiryMark: true });
+    const prior = labelReadingSchema.omit({ expiryMark: true });
+    expect(printed.safeParse(labelReadingForClient(reading, {})).success).toBe(true);
+    expect(prior.parse(labelReadingForClient(reading, { includeVisual: true })).visual).toEqual(reading.visual);
+    expect(labelReadingForClient(reading, { includeExpiryMark: true })).not.toHaveProperty("visual");
+    expect(labelReadingForClient(reading, { includeVisual: true, includeExpiryMark: true })).toEqual(reading);
   });
   it("keeps clear printed names while rejecting unsupported fields and lot dates", () => {
     const fields = { kind: "single", name: printed("들깨수제비"), manufacturer: { value: "판매업체", quote: "판매원 판매업체" },

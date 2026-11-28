@@ -125,7 +125,8 @@ describe.skipIf(!enabled)("inventory isolated Firestore emulator integration", (
   it("bounds paid requests, replays only their owner's identical input, and keeps image bytes out of storage", async () => {
     const fileBase64 = (await sharp({ create: { width: 8, height: 8, channels: 3, background: "#fff" } }).jpeg().toBuffer()).toString("base64");
     const input = { requestId: randomUUID(), contentType: "image/jpeg" as const, fileBase64 };
-    const reading = { kind: "unsupported" as const, name: null, manufacturer: null, origin: null, netContent: null, innerContents: null, casePack: null, expiry: null };
+    const priorReading = { kind: "single" as const, name: null, manufacturer: null, origin: null, netContent: null, innerContents: null, casePack: null, expiry: null };
+    const reading = { ...priorReading, expiryMark: { kind: "stamp" as const, value: "2028-02-16", quote: "2028.02.16까지" } };
     let calls = 0;
     const reader = async () => { calls++; return reading; };
     const day = new Date("2026-11-28T00:00:00Z");
@@ -136,7 +137,15 @@ describe.skipIf(!enabled)("inventory isolated Firestore emulator integration", (
     expect(calls).toBe(1);
     const path = "companies/onnuri/inventoryScanRequests/" + input.requestId;
     const stored = (await db.doc(path).get()).data()!;
-    expect(stored).toMatchObject({ state: "ready", reading }); expect(JSON.stringify(stored)).not.toContain(fileBase64);
+    expect(stored).toMatchObject({ state: "ready", expiryMark: reading.expiryMark });
+    expect(stored.reading).toEqual(priorReading);
+    expect(JSON.stringify(stored)).not.toContain(fileBase64);
+    const legacy = { ...input, requestId: randomUUID() };
+    await db.doc("companies/onnuri/inventoryScanRequests/" + legacy.requestId).set({
+      uid: member.uid, fingerprint: stored.fingerprint, state: "ready", reading: priorReading,
+    });
+    expect(await analyzeInventoryImage(db, legacy, member, reader, day)).toEqual(priorReading);
+    expect(calls).toBe(1);
     const client = environment.authenticatedContext(member.uid).firestore();
     await assertFails(getDocFromServer(doc(client, path)));
     await assertFails(setDoc(doc(client, path), { state: "ready" }));
