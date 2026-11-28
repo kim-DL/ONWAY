@@ -8,7 +8,7 @@ import { analyzeLabel } from "./inventory-label-provider.js";
 import { findFoodProducts } from "./inventory-food-provider.js";
 import { analyzeInventoryImage, recordRegistrationOutcome } from "./inventory-scan-service.js";
 import { barcodeQuery, barcodeMatchSchema, bindBarcodeInput, boundBarcodeResult, foodQuerySchema,
-  foodSearchResult, labelReadingSchema, registrationOutcomeSchema, scanImageInput } from "./inventory-scan-contract.js";
+  foodSearchResult, labelReadingForClient, labelReadingSchema, registrationOutcomeSchema, scanImageInput } from "./inventory-scan-contract.js";
 
 const emulator = process.env.FUNCTIONS_EMULATOR === "true";
 const options = { region: "asia-northeast3" as const, enforceAppCheck: !emulator, maxInstances: 4 };
@@ -20,11 +20,8 @@ export const analyzeInventoryProductLabel = onCall({ ...options, memory: "1GiB",
     const key = emulator ? process.env.OPENAI_API_KEY : openai.value();
     if (!key) throw new HttpsError("failed-precondition", "사진 판독 서비스 설정을 확인해주세요.");
     const reading = await analyzeInventoryImage(getAdminFirestore(), input, actor,
-      image => analyzeLabel(image, key, process.env.INVENTORY_SCAN_OPENAI_MODEL || "gpt-6-luna"));
-    if (input.includeVisual || !reading.visual) return reading;
-    const printed = { ...reading };
-    delete printed.visual;
-    return printed;
+      (image, reference) => analyzeLabel(image, key, process.env.INVENTORY_SCAN_OPENAI_MODEL || "gpt-6.2-sol", fetch, reference));
+    return labelReadingForClient(reading, input);
   }, false));
 export const lookupInventoryBarcode = onCall(options, inventoryHandler(barcodeQuery, barcodeMatchSchema, "write",
   (input, actor) => new InventoryService().lookupBarcode(input.code, actor), false));

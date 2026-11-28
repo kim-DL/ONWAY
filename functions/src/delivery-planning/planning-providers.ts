@@ -20,7 +20,7 @@ export interface PlanningProviders {
   optimize(settings: PlanningSettings, stops: RouteStop[], lastId: string, now: Date, firstId?: string): Promise<OptimizedRoute>;
 }
 
-export async function invoiceImage(base64: string, contentType: string) {
+export async function invoiceImage(base64: string, contentType: string, maxEdge = 2400) {
   if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(base64)) throw new HttpsError("invalid-argument", "사진 형식을 확인해주세요.");
   const bytes = Buffer.from(base64, "base64");
   if (!bytes.length || bytes.length > INVOICE_MAX_BYTES || bytes.toString("base64") !== base64 || detectPhotoContentType(bytes) !== contentType) {
@@ -29,7 +29,7 @@ export async function invoiceImage(base64: string, contentType: string) {
   try {
     // Entirely in RAM; orientation is applied and all EXIF/GPS metadata is stripped.
     return await sharp(bytes, { limitInputPixels: 40_000_000, animated: false }).rotate()
-      .resize({ width: 2400, height: 2400, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
+      .resize({ width: maxEdge, height: maxEdge, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
   } catch { throw new HttpsError("invalid-argument", "사진을 읽지 못했어요. 한 장씩 다시 촬영해주세요."); }
 }
 

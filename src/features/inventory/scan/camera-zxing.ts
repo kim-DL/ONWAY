@@ -41,6 +41,36 @@ function compressedUpc(row: BitArray): RowCode | undefined {
   if (oneCheck >= 0) return { rawValue: "1" + data + oneCheck, format: "upc_e", start: start[0]!, end: end[1]! };
 }
 
+// A shadow can put white paper below the black bars on the bright side of the same label.
+// Use neighbouring blocks to estimate the local midpoint. Interpolate threshold crossings
+// at half-pixel intervals so a blurred two-pixel bar is not rounded away.
+function localContrastRow(pixels: Uint8ClampedArray): BitArray {
+  const width = pixels.length;
+  const blockSize = Math.max(8, Math.min(32, Math.round(width / 32)));
+  const blocks = Math.ceil(width / blockSize);
+  const low = new Uint8Array(blocks).fill(255);
+  const high = new Uint8Array(blocks);
+  for (let x = 0; x < width; x++) {
+    const block = Math.floor(x / blockSize);
+    low[block] = Math.min(low[block]!, pixels[x]!);
+    high[block] = Math.max(high[block]!, pixels[x]!);
+  }
+  const row = new BitArray(width * 2);
+  let previous = 0;
+  for (let x = 0; x < width; x++) {
+    const block = Math.floor(x / blockSize);
+    const left = Math.max(0, block - 1), right = Math.min(blocks - 1, block + 1);
+    const dark = Math.min(low[left]!, low[block]!, low[right]!);
+    const light = Math.max(high[left]!, high[block]!, high[right]!);
+    const sharpened = 4 * pixels[x]! - pixels[Math.max(0, x - 2)]! - pixels[Math.min(width - 1, x + 2)]!;
+    const difference = light - dark < 8 ? 8 : sharpened - dark - light;
+    if (x > 0 && previous + difference < 0) row.set(2 * x - 1);
+    if (difference < 0) row.set(2 * x);
+    previous = difference;
+  }
+  return row;
+}
+
 /** Sample four orientations in either reading direction, with bounded work on each still photo. */
 export function decodeGtinPixels(rgba: Uint8ClampedArray, width: number, height: number, detections: DetectedCode[] = []): string | undefined {
   const hints = new Map<DecodeHintType, number[]>([
@@ -86,24 +116,33 @@ export function decodeGtinPixels(rgba: Uint8ClampedArray, width: number, height:
       return;
     }
   }
-  function scan(vertical: boolean) {
+  function scan(vertical: boolean, lowLight = false) {
+    let supportedLines = 0;
     const w = vertical ? height : width, h = vertical ? width : height;
-    const rows = Math.min(72, h);
+    const rows = Math.min(lowLight && Math.max(w, h) <= 960 ? 144 : 72, h);
+    const stride = vertical ? 4 : 4 * width;
+    const luminance = (i: number) => (rgba[i]! + 2 * rgba[i + 1]! + rgba[i + 2]!) / 4;
     const pixels = new Uint8ClampedArray(w * rows);
     // Only the scan lines are needed, even at full still-photo resolution.
     for (let line = 0; line < rows; line++) {
       const y = Math.floor((line + 0.5) * h / rows);
       for (let x = 0; x < w; x++) {
         const offset = 4 * (vertical ? (height - 1 - x) * width + y : y * width + x);
-        pixels[line * w + x] = (rgba[offset]! + 2 * rgba[offset + 1]! + rgba[offset + 2]!) / 4;
+        const center = luminance(offset);
+        pixels[line * w + x] = lowLight && y > 0 && y + 1 < h
+          ? (luminance(offset - stride) + 2 * center + luminance(offset + stride)) / 4 : center;
       }
     }
-    const bitmap = new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(pixels, w, rows)));
+    const bitmap = lowLight ? null : new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(pixels, w, rows)));
     let row = new BitArray(w);
     for (let y = 0; y < rows; y++) {
-      try { row = bitmap.getBlackRow(y, row); } catch { continue; }
+      if (!bitmap) row = localContrastRow(pixels.subarray(y * w, (y + 1) * w));
+      else { try { row = bitmap.getBlackRow(y, row); } catch { continue; } }
+      const start = detections.length;
       readBothDirections(row, y);
+      if (lowLight && detections.length > start && uniqueRetailCodes(detections.slice(start)).length) supportedLines++;
     }
+    return supportedLines;
   }
   // Traverse the actual pixels on each diagonal. A short printed code can fit
   // between horizontal scan lines or end before an angled line crosses all its bars.
@@ -133,6 +172,12 @@ export function decodeGtinPixels(rgba: Uint8ClampedArray, width: number, height:
   if (uniqueRetailCodes(detections).length <= 1) {
     scanDiagonals(false);
     scanDiagonals(true);
+  }
+  if (!uniqueRetailCodes(detections).length) {
+    const start = detections.length;
+    const support = scan(false, true) + scan(true, true);
+    // Require independent scan lines before using a newly recovered identity.
+    if (support < 2) detections.splice(start);
   }
   const valid = uniqueRetailCodes(detections);
   return valid.length === 1 ? valid[0] : undefined;

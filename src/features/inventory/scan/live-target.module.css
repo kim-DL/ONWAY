@@ -1,0 +1,6 @@
+.image { position: absolute; inset: 0; margin: auto; width: min(100cqw, calc(100cqh * var(--camera-ratio, 1.333))); height: min(100cqh, calc(100cqw / var(--camera-ratio, 1.333))); overflow: hidden; pointer-events: none; }
+.pad { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; touch-action: none; pointer-events: auto; }
+.pad span { position: absolute; box-sizing: border-box; border: var(--target-border, 2px solid #adf8da); border-radius: 4px; box-shadow: 0 0 0 1px #174d41, 0 0 0 110vmax #14212c83; pointer-events: none; }
+.pad:focus-visible { outline: 3px solid white; outline-offset: -4px; }
+.tools { position: absolute; left: 8px; bottom: 7px; z-index: 2; display: flex; gap: 3px; }
+.tools button { min-width: 44px; min-height: 44px; border: 1px solid #ffffff75; border-radius: 8px; color: white; background: #152530eb; font: 600 20px/1 sans-serif; }

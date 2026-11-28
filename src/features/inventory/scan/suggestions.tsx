@@ -1,6 +1,6 @@
 import { GlassButton } from "@/components/ui/glass-button";
 import type { ScanEditor } from "./editor-types";
-import { editorValue, sameText, scanFieldLabels, type Suggestion } from "./review-model";
+import { editorValue, innerSalesUnit, sameText, scanFieldLabels, type Suggestion } from "./review-model";
 import styles from "./review.module.css";
 
 export function SuggestedFields({ suggestions, editor }: { suggestions: Suggestion[]; editor: ScanEditor }) {
@@ -17,6 +17,16 @@ export function SuggestedFields({ suggestions, editor }: { suggestions: Suggesti
     const current = editorValue(item.field, editor.draft, editor.lot);
     const wrongUnit = item.field === "boxPackSize" && !sameText(item.unit ?? "", editor.draft.unitLabel);
     const applied = !wrongUnit && sameText(current, item.value);
+    const inner = innerSalesUnit(item);
+    if (inner) return <div className={styles.field} key={item.field + "|" + item.value}>
+      <div><small>입고할 포장의 규격 · {item.source}</small><span>{item.evidence}</span>
+        <div className={styles.row} role="group" aria-label="규격에 적용할 포장">
+          <GlassButton compact aria-pressed={sameText(current, inner.amount)} disabled={editor.busy}
+            onClick={() => editor.apply({ field: "specification", value: inner.amount, net: inner.amount,
+              source: item.source, evidence: item.evidence }, true)}>한 {inner.unit} {inner.amount}</GlassButton>
+          <GlassButton compact aria-pressed={applied} disabled={editor.busy}
+            onClick={() => editor.apply(item, true)}>{inner.count}{inner.unit} 묶음 {item.net}</GlassButton>
+        </div></div></div>;
     return <div className={styles.field} key={[item.field, item.value, item.unit].join("|")}>
       <div><small>{scanFieldLabels[item.field]} · {item.source}</small><strong>{item.value}{item.unit}</strong>
         {item.evidence !== item.value && <span>{item.evidence}</span>}

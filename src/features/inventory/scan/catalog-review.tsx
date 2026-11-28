@@ -1,8 +1,5 @@
-import { useState } from "react";
 import { GlassButton } from "@/components/ui/glass-button";
-import type { InventoryProduct } from "@/domain/inventory";
 import { canonicalGtin, scanBarcodesSchema, type BarcodeMatch, type FoodCandidate, type ScanBarcodeLink } from "@/domain/inventory-scan";
-import { similarProducts } from "./review-model";
 import styles from "./review.module.css";
 
 export function BarcodeReview({ code, match, links, disabled, onLinks, onIgnore, onExisting }: {
@@ -31,16 +28,4 @@ export function FoodResults({ data, onPick }: { data: { status: string; items: F
     : !data.items.length ? <span>표시할 제품 후보가 없어요.</span> : null}
     {data.more && <span>검색 결과가 더 있어요. 정확한 제품명으로 좁혀주세요.</span>}
   </div>;
-}
-export function InternalMatches({ products, name, linked, onExisting }: {
-  products: InventoryProduct[]; name: string; linked: boolean; onExisting: (id: string) => void;
-}) {
-  const [search, setSearch] = useState<string | null>(null);
-  const items = similarProducts(products, search ?? name);
-  return <details className={styles.matches} key={linked ? "link" : "find"} open={items.length > 0 || search !== null || undefined}>
-    <summary>급식길 기존 품목 찾기{items.length > 0 ? " · " + items.length + "개" : ""}</summary>
-    <input aria-label="기존 품목명 검색" value={search ?? name} maxLength={100} placeholder="품목명 두 글자 이상" onChange={event => setSearch(event.target.value)} />
-    {items.map(p => <button type="button" key={p.productId} className={styles.choice} onClick={() => onExisting(p.productId)}>
-      <strong>{p.name}</strong><span>{[p.manufacturer, p.specification, linked ? "바코드 확인 · 입고" : "입고하기"].filter(Boolean).join(" · ")}</span></button>)}
-  </details>;
 }

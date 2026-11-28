@@ -1,0 +1,23 @@
+.field-actions, .comparison-actions, .comparison-tabs, .comparison-share { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.field-actions button, .comparison-actions button, .comparison-tabs button, .comparison-share button, .comparison-answer select {
+  min-height: 44px; padding: 8px 13px; word-break: keep-all; border: 1px solid #91a7b6; border-radius: 8px; background: white; color: #23485c;
+}
+.field-actions .launch, .comparison-tabs button[aria-pressed="true"] { color: white; background: #265e7d; border-color: #265e7d; }
+.focus-comparison { display: grid; gap: 12px; }
+.focus-comparison h1, .focus-comparison h2, .focus-comparison p, .comparison-detail { margin: 0; }
+.focus-comparison p, .field-check > p { color: #425966; }
+.comparison-back { justify-self: start; min-height: 44px; padding: 6px 0; color: #275979; background: transparent; border: 0; text-decoration: underline; }
+.comparison-actions > button { flex: 1; }
+.comparison-selection { display: grid; gap: 9px; margin-top: 4px; }
+.comparison-tabs button:disabled, .comparison-actions button:disabled { color: #65717a; background: #eef1f3; }
+.comparison-overview { position: relative; display: block; justify-self: center; max-width: 100%; padding: 0; border: 0; line-height: 0; cursor: crosshair; }
+.comparison-overview canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: min(32dvh, 248px); }
+.comparison-overview span { position: absolute; width: 18px; height: 18px; transform: translate(-50%, -50%); border: 2px solid white; border-radius: 50%; box-shadow: 0 0 0 2px #194560; pointer-events: none; }
+.comparison-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px; }
+.comparison-detail { color: #29414c; font-size: 14px; }
+.comparison-detail canvas { display: block; margin-top: 4px; width: 280px; max-width: 100%; height: auto; background: #edf1f4; }
+.comparison-answer { display: grid; gap: 4px; }
+.comparison-link, .field-check a { color: #215675; }
+.comparison-link { display: inline-flex; align-items: center; min-height: 44px; }
+.focus-comparison summary { min-height: 44px; align-content: center; cursor: pointer; }
+.focus-comparison pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }

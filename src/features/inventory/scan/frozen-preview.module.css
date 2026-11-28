@@ -1,0 +1,5 @@
+.body { display: grid; gap: 10px; padding: 12px 16px; min-width: 0; }
+.body div { display: grid; place-items: center; }
+.body canvas { display: block; max-width: 100%; max-height: 54dvh; object-fit: contain; }
+.body p { margin: 0; font-size: 14px; }
+.body a { justify-self: start; display: inline-flex; align-items: center; min-height: 44px; color: #245675; }

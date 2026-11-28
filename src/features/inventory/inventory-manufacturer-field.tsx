@@ -1,9 +1,10 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useState } from "react";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { GlassButton } from "@/components/ui/glass-button";
 import { Icon } from "@/components/ui/icon";
+import { normalizeInventoryManufacturerName, type InventoryManufacturer } from "@/domain/inventory-manufacturer";
 import type { InventoryProduct, SaveInventoryProductInput } from "@/domain/inventory";
 import { useAuth } from "@/features/auth/auth-context";
 import { inventoryManufacturerRepository } from "./inventory-manufacturer-repository";
@@ -14,12 +15,13 @@ const loadInventoryManufacturerPicker = () => import("./inventory-manufacturer-p
   .then((module) => ({ default: module.InventoryManufacturerPicker }));
 const InventoryManufacturerPicker = lazy(loadInventoryManufacturerPicker);
 
-export function InventoryManufacturerField({ current, allowCreate, canAdmin = false, disabled, scanQuery, onScanDismiss, onSelect, onClear }: {
+export function InventoryManufacturerField({ current, allowCreate, canAdmin = false, disabled, scanQuery, observedName, onScanDismiss, onSelect, onClear }: {
   current: InventoryManufacturerCurrent;
   allowCreate: boolean;
   canAdmin?: boolean;
   disabled: boolean;
   scanQuery?: string | null;
+  observedName?: string;
   onScanDismiss?: () => void;
   onSelect: (manufacturer: { manufacturerId: string; name: string }, saveProduct: (input: SaveInventoryProductInput) => Promise<InventoryProduct>) => void;
   onClear: (saveProduct: (input: SaveInventoryProductInput) => Promise<InventoryProduct>) => void;
@@ -29,6 +31,19 @@ export function InventoryManufacturerField({ current, allowCreate, canAdmin = fa
     ? `${auth.state.session.uid}:${auth.state.session.claims.sessionVersion}:${auth.state.session.claims.permissionsVersion}` : "signed-out";
   const [opened, setOpened] = useState(false);
   const open = opened || !!scanQuery;
+  const selectObserved = useEffectEvent((item: InventoryManufacturer) => {
+    if (observedName && !disabled && !open && !current.name) onSelect(item, inventoryManufacturerRepository.saveProduct);
+  });
+  useEffect(() => {
+    if (!observedName || current.name || open || disabled || sessionNamespace === "signed-out") return;
+    let active = true;
+    const key = normalizeInventoryManufacturerName(observedName);
+    void inventoryManufacturerRepository.list(sessionNamespace).then(items => {
+      const matches = items.filter(item => item.active && item.normalizedName === key);
+      if (active && matches.length === 1) selectObserved(matches[0]!);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [observedName, current.name, open, disabled, sessionNamespace]);
   function setOpen(value: boolean) { setOpened(value); if (!value) onScanDismiss?.(); }
   useEffect(() => {
     if (sessionNamespace === "signed-out" || !navigator.onLine) return;

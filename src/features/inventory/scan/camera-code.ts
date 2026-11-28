@@ -1,4 +1,4 @@
-import { canonicalGtin } from "@/domain/inventory-scan";
+import { canonicalGtin } from "@/domain/inventory-gtin";
 
 export interface DetectedCode { rawValue: string; format: string }
 

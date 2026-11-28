@@ -5,9 +5,9 @@ import { GlassButton } from "@/components/ui/glass-button";
 import { attachPhotoGestures } from "./photo-gestures";
 import styles from "./photo-pan-zoom.module.css";
 
-export function PhotoPanZoom({ stageRef, origin, onZoomedChange, onSwipe }: {
-  stageRef: RefObject<HTMLDivElement | null>; origin: HTMLElement | null; onZoomedChange: (zoomed: boolean) => void;
-  onSwipe?: (direction: -1 | 1) => void;
+export function PhotoPanZoom({ stageRef, origin, onZoomedChange, onSwipe, sourceLabel = "저장된 사진 기준" }: {
+  stageRef: RefObject<HTMLDivElement | null>; origin: HTMLElement | null; onZoomedChange?: (zoomed: boolean) => void;
+  onSwipe?: (direction: -1 | 1) => void; sourceLabel?: string;
 }) {
   const api = useRef<ReturnType<typeof attachPhotoGestures> | null>(null);
   const [status, setStatus] = useState<{ percent: number; zoomed: boolean; atMax: boolean } | null>(null);
@@ -19,7 +19,7 @@ export function PhotoPanZoom({ stageRef, origin, onZoomedChange, onSwipe }: {
     stage.classList.add(styles.viewport!); stage.setAttribute("aria-describedby", hint);
     let zoomed = false;
     api.current = attachPhotoGestures(stage, (view, geometry, nextZoomed) => {
-      if (zoomed !== nextZoomed) { zoomed = nextZoomed; onZoomedChange(zoomed); }
+      if (zoomed !== nextZoomed) { zoomed = nextZoomed; onZoomedChange?.(zoomed); }
       const percent = Math.round(view.scale / geometry.nativeScale * 100);
       const atMax = view.scale >= geometry.max - .0001;
       setStatus((previous) => previous?.percent === percent && previous.zoomed === nextZoomed && previous.atMax === atMax ? previous : { percent, zoomed: nextZoomed, atMax });
@@ -36,7 +36,7 @@ export function PhotoPanZoom({ stageRef, origin, onZoomedChange, onSwipe }: {
     };
   }, [stageRef, origin, onZoomedChange, hint, onSwipe]);
   return <>
-    <p className={styles.help} id={hint}><output aria-label="사진 배율" aria-live="off">{status ? `${status.percent}%` : "준비 중"}</output><span>저장된 사진 기준 · 휠·두 손가락 확대 · 끌어서 이동 · 두 번 눌러 확대/복원</span></p>
+    <p className={styles.help} id={hint}><output aria-label="사진 배율" aria-live="off">{status ? `${status.percent}%` : "준비 중"}</output><span>{sourceLabel} · 휠·두 손가락 확대 · 끌어서 이동 · 두 번 눌러 확대/복원</span></p>
     <BottomSheetActions className={styles.actions ?? ""}>
       <GlassButton aria-label="사진 축소" disabled={!status?.zoomed} onClick={() => api.current?.zoomOut()}>−</GlassButton>
       <GlassButton aria-label="사진 확대" disabled={!status || status.atMax} onClick={() => api.current?.zoomIn()}>＋</GlassButton>

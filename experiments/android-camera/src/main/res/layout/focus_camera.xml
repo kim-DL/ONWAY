@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/screen" style="@style/CameraScreen" android:background="#10191C"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <FrameLayout android:id="@+id/viewfinder" style="@style/CameraViewport">
+        <androidx.camera.view.PreviewView android:id="@+id/preview"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:clickable="true" android:focusable="true" android:contentDescription="@string/focus_preview" />
+        <kr.onnuriway.camerastudy.ReadingOverlay android:id="@+id/overlay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" />
+    </FrameLayout>
+    <ScrollView style="@style/CameraControls" android:fillViewport="false">
+        <LinearLayout android:orientation="vertical" android:paddingHorizontal="12dp"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <TextView android:id="@+id/reading" android:text="@string/starting_camera"
+                android:textSize="17sp" android:textColor="#FFFFFF" android:gravity="center_vertical"
+                android:minHeight="44dp" android:maxLines="2" android:ellipsize="end"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <TextView android:id="@+id/notice" android:textColor="#B9DCD4" android:textSize="14sp"
+                android:accessibilityLiveRegion="polite" android:visibility="gone"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <Button android:id="@+id/zoom1" style="@style/CameraButton" android:text="@string/zoom_1" android:contentDescription="@string/describe_zoom_1" />
+                <Button android:id="@+id/zoom2" style="@style/CameraButton" android:text="@string/zoom_2" android:contentDescription="@string/describe_zoom_2" />
+                <Button android:id="@+id/zoom3" style="@style/CameraButton" android:text="@string/zoom_3" android:contentDescription="@string/describe_zoom_3" />
+                <Button android:id="@+id/torch" style="@style/CameraButton" android:layout_weight="1.6" android:text="@string/torch_button" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <Button android:id="@+id/lens" style="@style/CameraButton" android:text="@string/lens_selector" android:visibility="gone" />
+                <Button android:id="@+id/info" style="@style/CameraButton" android:text="@string/lens_info" />
+                <Button android:id="@+id/save" style="@style/CameraButton" android:layout_weight="1.3" android:text="@string/save_photo" />
+            </LinearLayout>
+            <TextView android:id="@+id/return_hint" android:text="@string/return_hint" android:visibility="gone"
+                android:textColor="#C4D9D5" android:textSize="14sp"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <LinearLayout android:id="@+id/diagnostic_panel" android:orientation="horizontal"
+                android:visibility="gone" android:gravity="center_vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content">
+                <TextView android:id="@+id/diagnostics" android:textIsSelectable="true"
+                    android:textColor="#C4D9D5" android:textSize="14sp" android:paddingBottom="8dp"
+                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
+                <Button android:id="@+id/copy_info" android:text="@string/copy_info"
+                    android:layout_width="wrap_content" android:minHeight="48dp" android:layout_height="wrap_content" />
+            </LinearLayout>
+            <Button android:id="@+id/retry" android:text="@string/reopen_camera" android:visibility="gone"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

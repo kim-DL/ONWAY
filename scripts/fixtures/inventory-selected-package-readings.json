@@ -1,0 +1,56 @@
+{
+  "model": "gpt-6.2-sol",
+  "scenes": [
+      {"scene":"cups","width":1320,"height":840,"crops":[{"id":"bowl","rect":[34,28,602,784]},{"id":"cup","rect":[684,28,602,784]}]},
+      {"scene":"bags","width":1320,"height":840,"crops":[{"id":"bag","rect":[34,28,602,784]},{"id":"gold","rect":[684,28,602,784]}]},
+      {"scene":"shelf","width":348,"height":348,"crops":[{"id":"arla","rect":[63,17,166,295]},{"id":"alpro","rect":[230,52,79,141]}]}
+  ],
+  "readings": [
+      {"id":"cups-full","sha256":"7db33271e0a60c2c140b337c4c318d2f7f25726104fd8b18fb1eeddd29ca44fa","ms":3800,"kind":"multiple","name":null,"visual":null,"net":null,"insidePack":null},
+      {"id":"bowl","sha256":"b7db5b5e2e246deb39c60df022ba95ad81fb28149bb0b30536bcf3c294ed0b17","ms":4367,"kind":"single","name":"신라면큰사발면","visual":"농심 신라면 큰컵","net":"114 g","insidePack":null},
+      {"id":"bags-full","sha256":"dadd3b4994cc8b512d742adce1d1c9385136e69bb3c4e67dbc5f89b859eccb43","ms":1964,"kind":"multiple","name":null,"visual":null,"net":null,"insidePack":null},
+      {"id":"cup","sha256":"72972de178f9cebeb25d2c30e0ff29711b95d167f8628321eee7ecb8c5920272","ms":3135,"kind":"single","name":"신라면컵","visual":"농심 辛라면 빨간 컵","net":"65 g","insidePack":null},
+      {"id":"bag","sha256":"cb01f42d0de9ee4e0cd29062451c9c4c5ee0603f4d5955ea886d671fa62c052d","ms":3252,"kind":"single","name":"신라면","visual":"농심 신라면 5개입","net":"600 g","insidePack":"120 g×5봉지"},
+      {"id":"gold","sha256":"836eb37348c17d322e94b2d36b8e4388748cc5f5c2a5020163758ca3c54a9d20","ms":3371,"kind":"single","name":"신라면골드","visual":"농심 신라면 골드 4개입","net":"500 g","insidePack":"125 g×4봉지"},
+      {"id":"shelf-full","sha256":"e6d87d775a79aab4bc6a0b3c2dfcd645155b4a0a53c4261009d191997fd771a5","ms":3078,"kind":"single","name":"SOMMARMJÖLK","visual":"Arla 무유당 여름 우유","net":null,"insidePack":null},
+      {"id":"arla","sha256":"c97c48bee7b5ec5a24cc05df3273b118988688f6d74a02c286c4d5572a45e880","ms":3607,"kind":"single","name":"SOMMARMJÖLK","visual":"Arla 락토프리 중지방 우유","net":null,"insidePack":null},
+      {"id":"alpro","sha256":"68f7219c4ba639f5428690b0bc13028a2bc36b24add02de88cc3966b2580405f","ms":2408,"kind":"single","name":"alpro EKO","visual":"alpro EKO 종이팩 음료","net":null,"insidePack":null}
+  ],
+  "liveShelf": {
+    "scene": "shelf",
+    "crop": "alpro",
+    "sampledNativeSize": [78,59],
+    "upsampledSize": [128,96],
+    "detailBefore": 0.27435,
+    "detailAfter": 0.40309,
+    "minimumDetail": 0.35,
+    "beforeCaptured": false,
+    "beforeObservedMs": 61963,
+    "beforeSubmissions": 0,
+    "submittedSize": [79,141],
+    "submittedSha256": "bc89cc57d2acf6a8f4070709d01a7efc1edce7887c014db461bd34b477fc7d36",
+    "displayMs": 5404,
+    "apiMs": 4317,
+    "name": "alpro EKO",
+    "netContent": null,
+    "origin": null,
+    "expiry": null,
+    "cameraAtResult": "live",
+    "syntheticControls": [
+      {"transform":"Gaussian blur sigma 3", "nativeDetail":0.14804, "automaticSubmissionsBeforeWaitingHint":0},
+      {"transform":"RGB scaled by 0.09", "nativeDetail":0.05506, "automaticSubmissionsBeforeWaitingHint":0}
+    ]
+  },
+  "segmentation": {
+    "package": "@mediapipe/tasks-vision@1.2.3",
+    "model": "MediaPipe Interactive Segmenter MagicTouch",
+    "modelSha256": "38431bc66b883404e8397f74c3579404315b9b52b04a46c6346fe906a7309b03",
+    "cases": [
+      {"source":"dataset/test/Packages/Milk/Arla-Lactose-Medium-Fat-Milk/Arla-Lactose-Medium-Fat-Milk_018.jpg","target":"arla-front","tap":[0.47,0.49],"inside":[[0.38,0.22],[0.54,0.66],[0.55,0.83]],"outside":[[0.8,0.34],[0.08,0.68]],"insideMask":[1,1,1],"outsideMask":[0,0],"segmentMs":7444},
+      {"source":"dataset/test/Packages/Milk/Arla-Lactose-Medium-Fat-Milk/Arla-Lactose-Medium-Fat-Milk_018.jpg","target":"alpro-on-shelf","tap":[0.77,0.32],"inside":[[0.77,0.32],[0.77,0.39],[0.73,0.46]],"outside":[[0.46,0.49],[0.94,0.37]],"insideMask":[1,1,1],"outsideMask":[0,1],"segmentMs":7134},
+      {"source":"dataset/test/Packages/Yoghurt/Yoggi-Vanilla-Yoghurt/Yoggi-Vanilla-Yoghurt_013.jpg","target":"vanilla","tap":[0.53,0.41],"inside":[[0.53,0.41],[0.64,0.63],[0.68,0.84]],"outside":[[0.93,0.35],[0.82,0.63]],"insideMask":[1,1,1],"outsideMask":[0,0],"segmentMs":7100},
+      {"source":"dataset/test/Packages/Juice/Bravo-Apple-Juice/Bravo-Apple-Juice_017.jpg","target":"apple","tap":[0.59,0.56],"inside":[[0.56,0.24],[0.58,0.56],[0.61,0.77]],"outside":[[0.82,0.68],[0.24,0.63]],"insideMask":[1,1,1],"outsideMask":[0,0],"segmentMs":7084},
+      {"source":"dataset/test/Packages/Oat-Milk/Oatly-Oat-Milk/Oatly-Oat-Milk_023.jpg","target":"oat","tap":[0.63,0.58],"inside":[[0.68,0.25],[0.63,0.58],[0.64,0.86]],"outside":[[0.9,0.2],[0.18,0.19]],"insideMask":[1,1,1],"outsideMask":[0,0],"segmentMs":7087}
+    ]
+  }
+}
