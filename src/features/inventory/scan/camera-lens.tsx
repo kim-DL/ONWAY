@@ -1,19 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import type { PhotoRegion } from "./camera-frame";
+import { cameraOptics, type LensSettings } from "./camera-optics";
 import styles from "./camera-lens.module.css";
 
 const LiveTarget = lazy(() => import("./live-target"));
 const FocusGuide = lazy(() => import("./focus-guide"));
 type Point = { x: number; y: number };
-type LensSettings = { focusMode?: string; pointsOfInterest?: Point[]; torch?: boolean; zoom?: number };
-type Capabilities = { torch?: boolean | boolean[]; focusMode?: string[]; zoom?: { min: number; max: number; step?: number } };
 
 function readLens(track: MediaStreamTrack) {
-  let caps: Capabilities = {};
-  try { caps = (track.getCapabilities?.() ?? {}) as Capabilities; } catch { /* Embedded browsers can hide capabilities. */ }
-  const focusModes = caps.focusMode ?? [];
+  const { caps, settings, modes, pointMode, canPoint } = cameraOptics(track);
   const hasTorch = Array.isArray(caps.torch) ? caps.torch.includes(true) && caps.torch.includes(false) : caps.torch === true;
-  const settings = (track.getSettings?.() ?? {}) as LensSettings;
   const range = caps.zoom;
   const levels: number[] = [];
   if (range && range.max > range.min) {
@@ -26,16 +22,13 @@ function readLens(track: MediaStreamTrack) {
       if (value >= 1 && value <= 3 && !levels.includes(value)) levels.push(value);
     }
   }
-  const supported = navigator.mediaDevices?.getSupportedConstraints?.() as { pointsOfInterest?: boolean } | undefined;
-  const pointMode = focusModes.includes("single-shot") ? "single-shot" : focusModes.includes("continuous") ? "continuous" : undefined;
-  const canPoint = !!supported?.pointsOfInterest && (!!pointMode || "pointsOfInterest" in settings);
   function focusRequest(point: Point): LensSettings | undefined {
     if (canPoint) return { ...(pointMode && { focusMode: pointMode }), pointsOfInterest: [point] };
     if (pointMode === "single-shot") return { focusMode: pointMode };
   }
-  const resumeFocus: LensSettings = { focusMode: "continuous", ...(canPoint && { pointsOfInterest: [] }) };
+  const resumeFocus: LensSettings = { focusMode: "continuous" };
   return { hasTorch, torchOn: settings.torch === true, zoom: settings.zoom, levels, canPoint, pointMode, focusRequest, resumeFocus,
-    continuous: focusModes.includes("continuous") };
+    continuous: modes.includes("continuous") };
 }
 
 export function cameraLens(track: MediaStreamTrack) {

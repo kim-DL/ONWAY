@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { edgeDetail, focusRegion, sameFaceSample, sampleFocusPatch } from "./capture-focus";
 import { frameArea } from "./camera-frame";
+import { newVideoFrame } from "./live-focus-sample";
 import { centerRegion, dragRegion, resizeRegion } from "./region-geometry";
 import { paintFocusEdges } from "./focus-guide";
 
@@ -36,6 +37,24 @@ it("samples a narrow carton at its native pixel size for the autofocus and autom
     expect(context.drawImage).toHaveBeenLastCalledWith(media, 200, 60, sourceWidth, sourceHeight, 0, 0, width, height);
     expect(context.getImageData).toHaveBeenLastCalledWith(0, 0, width, height);
   }
+});
+
+it("waits for a new camera frame even if the playback clock advances, with a clock fallback", () => {
+  const fresh = newVideoFrame();
+  let count = 14;
+  const video = { currentTime: 1, getVideoPlaybackQuality: () => ({ totalVideoFrames: count }) };
+  expect(fresh(video as HTMLVideoElement)).toBe(true);
+  video.currentTime = 2;
+  expect(fresh(video as HTMLVideoElement)).toBe(false);
+  count++;
+  expect(fresh(video as HTMLVideoElement)).toBe(true);
+  expect(fresh(video as HTMLVideoElement)).toBe(false);
+  const fallback = newVideoFrame();
+  const clock = { currentTime: 3 };
+  expect(fallback(clock as HTMLVideoElement)).toBe(true);
+  expect(fallback(clock as HTMLVideoElement)).toBe(false);
+  clock.currentTime++;
+  expect(fallback(clock as HTMLVideoElement)).toBe(true);
 });
 
 it("draws the selected package's visible perimeter detail and keeps its text and adjacent packs clear", () => {

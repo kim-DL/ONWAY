@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cameraLens, focusPoint } from "./camera-lens";
+import { lensReport } from "./lens-details";
 import { captureLabelFrame, encodeScanFrame } from "./camera-frame";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -17,6 +18,30 @@ it("applies focus, light and zoom on one track without losing an accepted settin
   await first; await expect(second).rejects.toThrow();
   await lens.apply({ focusMode: "continuous" });
   expect(applyConstraints.mock.lastCall?.[0]).toEqual({ advanced: [{ torch: true, focusMode: "continuous" }] });
+});
+
+it("keeps metering the tapped label when single-shot returns to continuous focus", async () => {
+  vi.stubGlobal("navigator", { mediaDevices: { getSupportedConstraints: () => ({ pointsOfInterest: true }) } });
+  const applyConstraints = vi.fn().mockResolvedValue(undefined);
+  const lens = cameraLens({ getCapabilities: () => ({ focusMode: ["continuous", "single-shot"] }), applyConstraints } as unknown as MediaStreamTrack);
+  const point = { x: .76, y: .28 };
+  await lens.apply(lens.focusRequest(point)!);
+  await lens.apply(lens.resumeFocus);
+  expect(applyConstraints.mock.lastCall?.[0]).toEqual({ advanced: [{ focusMode: "continuous", pointsOfInterest: [point] }] });
+});
+
+it("reports the current lens settings without sharing camera or group identifiers", () => {
+  vi.stubGlobal("navigator", { mediaDevices: { getSupportedConstraints: () => ({ pointsOfInterest: true }) } });
+  let zoom = 1;
+  const track = { label: "후면", getCapabilities: () => ({ zoom: { min: 1, max: 3 }, focusMode: ["continuous"] }),
+    getSettings: () => ({ width: 1280, height: 720, zoom, focusMode: "continuous", deviceId: "private-camera", groupId: "private-group" }) };
+  const describe = () => lensReport(track as unknown as MediaStreamTrack, 2, "");
+  expect(describe()).toContain("영상 1280 × 720 · 줌 1~3배 · 현재 1배");
+  zoom = 3;
+  expect(describe()).toContain("현재 3배 · 초점 연속 · 현재 연속 · 지점 지정 요청 가능");
+  expect(describe()).not.toContain("private-");
+  const unavailable = { getCapabilities() { throw new Error("unavailable"); } };
+  expect(lensReport(unavailable as unknown as MediaStreamTrack, 0, "")).toContain("초점 모드 미제공 · 지점 지정 미제공 · 렌즈 목록 미제공");
 });
 
 it("leaves unsupported camera controls hidden and ignores taps on the letterbox", () => {

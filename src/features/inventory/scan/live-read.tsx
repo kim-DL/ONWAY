@@ -1,7 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { detectFrameGtin } from "./camera-decoder";
 import { captureVideoFrame, encodeScanFrame, frameArea, sampleAim, type AimSample, type PhotoRegion } from "./camera-frame";
-import { edgeDetail, focusRegion, sameFaceSample, sampleFocusPatch, type CameraPoint } from "./capture-focus";
+import type { CameraPoint } from "./capture-focus";
+import { useLiveFocus } from "./use-live-focus";
 import styles from "./live-read.module.css";
 
 export type ReadLivePhoto = (file: File, code?: string, original?: Blob) => Promise<string>;
@@ -12,6 +13,7 @@ export default function LiveRead({ video, target, submit, localOnly, area, toggl
   video: RefObject<HTMLVideoElement | null>; target: RefObject<CameraPoint>; submit: ReadLivePhoto;
   localOnly: boolean; area?: PhotoRegion | null; toggleArea?: () => void; adjusting?: boolean; nextFaceHint?: string | undefined; confirmation?: FaceConfirmation | undefined; engage: (value: LivePhase) => void; captured: () => void; review: () => void;
 }) {
+  const sampling = useLiveFocus();
   const [phase, setPhase] = useState<LivePhase>("idle");
   const [message, setMessage] = useState("");
   const [stillWaiting, setStillWaiting] = useState(false);
@@ -43,33 +45,31 @@ export default function LiveRead({ video, target, submit, localOnly, area, toggl
     if (!context || !task) return;
     if (compare) { compare.canvas.width = 48; compare.canvas.height = 24; }
     context.canvas.width = 128; context.canvas.height = 96;
-    let previous: AimSample | undefined, sharpFrames = 0, picked = false, lastFrameTime = -1, lastWidth = 0;
+    const fresh = sampling.newVideoFrame();
+    let previous: AimSample | undefined, sharpFrames = 0, picked = false, lastWidth = 0;
     const waitingHint = window.setTimeout(() => setStillWaiting(true), 4500);
     const timer = window.setInterval(() => {
       const feed = video.current;
-      if (picked || task.signal.aborted || !feed?.videoWidth || feed.readyState < 2 || feed.paused || document.hidden || feed.currentTime === lastFrameTime) return;
-      lastFrameTime = feed.currentTime;
+      if (picked || task.signal.aborted || !feed?.videoWidth || feed.readyState < 2 || feed.paused || document.hidden || !fresh(feed)) return;
       if (feed.videoWidth !== lastWidth) { previous = undefined; sharpFrames = 0; lastWidth = feed.videoWidth; }
       try {
-        const region = focusRegion(feed.videoWidth, feed.videoHeight, target.current, Math.min(.6, 320 / feed.videoWidth), area);
-        const patch = sampleFocusPatch(context, feed, region);
+        const { region, patch, quality } = sampling.sampleLiveLabel(context, feed, target.current, area);
         if (previous && previous.pixels.length !== patch.width * patch.height) { previous = undefined; sharpFrames = 0; }
         previous = sampleAim(patch.data, patch.width, previous);
-        const clarity = edgeDetail(patch.data, patch.width, patch.height);
-        sharpFrames = previous.state === "steady" && clarity.contrast > 3 && clarity.detail >= .35 ? sharpFrames + 1 : 0;
+        sharpFrames = previous.state === "steady" && quality === "clear" ? sharpFrames + 1 : 0;
         if (sharpFrames < 2) { if (previous.state !== "steady") setSameFace(false); return; }
         if (compare && !localOnly) {
           compare.drawImage(feed, ...frameArea(feed.videoWidth, feed.videoHeight, area), 0, 0, 24, 24);
           compare.drawImage(feed, ...region, 24, 0, 24, 24);
           const stamp = compare.getImageData(0, 0, 48, 24).data;
-          if (faces.current.some(face => sameFaceSample(face, stamp))) { setSameFace(true); return; }
+          if (faces.current.some(face => sampling.sameFaceSample(face, stamp))) { setSameFace(true); return; }
           faces.current.push(stamp);
         }
         picked = true; void read(feed, task);
       } catch { previous = undefined; sharpFrames = 0; }
     }, 210);
     return () => { clearInterval(timer); clearTimeout(waitingHint); };
-  }, [phase, video, target, localOnly, area]);
+  }, [phase, video, target, localOnly, area, sampling]);
   function start() {
     if (current.current && !current.current.signal.aborted && phase !== "done") return;
     current.current?.abort();

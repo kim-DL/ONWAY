@@ -1072,6 +1072,7 @@ test("AI scan registration reads the exact frozen portrait frame and preserves t
       Object.defineProperty(track, "applyConstraints", { value: async (request: { advanced?: Array<{ focusMode?: string }> }) => {
         focus = request.advanced?.[0]?.focusMode ?? focus;
         document.body.dataset.testFocus = focus;
+        if (focus === "single-shot") document.body.dataset.focusPulses = String(Number(document.body.dataset.focusPulses || 0) + 1);
       } });
       (window as Window & { fixtureStream?: MediaStream }).fixtureStream = stream;
       stream.getTracks()[0]!.addEventListener("ended", () => clearInterval(tick), { once: true });
@@ -1111,8 +1112,10 @@ test("AI scan registration reads the exact frozen portrait frame and preserves t
   });
   expect(activeHeight / oldHeight).toBeGreaterThan(1.35);
   await writeFile(info.outputPath("camera-viewport.json"), JSON.stringify({ previous: oldHeight, current: activeHeight }));
+  await camera.getByRole("button", { name: "누른 곳에 초점 맞추기" }).press("Enter");
+  await expect(page.locator("body")).toHaveAttribute("data-focus-pulses", "1");
   await page.evaluate(() => { document.body.dataset.softText = "yes"; });
-  await expect(page.locator("body")).toHaveAttribute("data-test-focus", "single-shot");
+  await expect(page.locator("body")).toHaveAttribute("data-focus-pulses", "2", { timeout: 9000 });
   await page.evaluate(() => { delete document.body.dataset.softText; });
   await expect(page.locator("body")).toHaveAttribute("data-test-focus", "continuous");
   await capture(page, info, "portrait-scan");
@@ -1580,6 +1583,8 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   await expect(cameraSettings).toBeVisible();
   const oldTrack = await camera.locator("video").evaluateHandle(video => ((video as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]!);
   await cameraSettings.click();
+  await expect(camera.getByRole("button", { name: "렌즈 정보 복사" })).toBeVisible();
+  await expect(camera.getByText(/영상 640 × 600/)).toBeVisible();
   await camera.getByLabel("미리보기 화질").selectOption("fhd");
   await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-video-request")) ?? "{}")).toMatchObject({
     deviceId: { exact: "fixture-rear" }, width: { ideal: 1920 }, height: { ideal: 1080 },
@@ -1594,7 +1599,7 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   await camera.getByRole("button", { name: "누른 곳에 초점 맞추기" }).press("Enter");
   await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}")).toMatchObject({ torch: true, zoom: 2, focusMode: "single-shot", pointsOfInterest: [{ x: 0.5, y: 0.5 }] });
   await expect(camera.getByText("자동 초점을 요청했어요.")).toBeVisible();
-  await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}")).toMatchObject({ zoom: 2, torch: true, focusMode: "continuous", pointsOfInterest: [] });
+  await expect.poll(async () => JSON.parse((await page.locator("html").getAttribute("data-scan-lens")) ?? "{}")).toMatchObject({ zoom: 2, torch: true, focusMode: "continuous", pointsOfInterest: [{ x: .5, y: .5 }] });
   await torch.click();
   await expect(torch).toHaveAttribute("aria-pressed", "false");
   await capture(page, info, "scan-camera-mobile");

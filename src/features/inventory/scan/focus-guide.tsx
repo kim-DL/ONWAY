@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { edgeDetail, focusRegion, sampleFocusPatch, type CameraPoint } from "./capture-focus";
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import type { CameraPoint } from "./capture-focus";
+import { useLiveFocus } from "./use-live-focus";
 import type { PhotoRegion } from "./camera-frame";
 import type { cameraLens } from "./camera-lens";
 import styles from "./focus-guide.module.css";
@@ -49,8 +50,10 @@ export default function FocusGuide({ video, target, showEdges, area, lens, lastT
   video: RefObject<HTMLVideoElement | null>; target: RefObject<CameraPoint>; showEdges: boolean; area: PhotoRegion | null;
   lens: ReturnType<typeof cameraLens>; lastTouchRef: RefObject<number>;
 }) {
+  const sampling = useLiveFocus();
   const overlay = useRef<HTMLCanvasElement>(null);
   const [soft, setSoft] = useState(false);
+  const controls = useEffectEvent(() => ({ lens, area, showEdges }));
   useEffect(() => {
     const scene = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     const patch = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -58,12 +61,14 @@ export default function FocusGuide({ video, target, showEdges, area, lens, lastT
     if (!scene || !patch || !graphics) return;
     patch.canvas.width = 128;
     patch.canvas.height = 96;
-    let stableSoft = 0, lastAttempt = -10000;
+    const fresh = sampling.newVideoFrame();
+    let stableSoft = 0, attempts = 0, lastAttempt = -10000;
     let restore: ReturnType<typeof setTimeout> | undefined;
-    let previous: Uint8ClampedArray | undefined, previousPoint: CameraPoint | undefined;
+    let previous: Uint8ClampedArray | undefined, previousPoint: CameraPoint | undefined, previousArea: PhotoRegion | null;
     const timer = window.setInterval(() => {
       const media = video.current;
-      if (!media?.videoWidth || !media.videoHeight || media.readyState < 2 || document.hidden) return;
+      if (!media?.videoWidth || !media.videoHeight || media.readyState < 2 || media.paused || document.hidden || !fresh(media)) return;
+      const { lens, area, showEdges } = controls();
       try {
         const scale = 192 / Math.max(media.videoWidth, media.videoHeight);
         const width = Math.max(1, Math.round(media.videoWidth * scale));
@@ -76,17 +81,18 @@ export default function FocusGuide({ video, target, showEdges, area, lens, lastT
         scene.drawImage(media, 0, 0, width, height);
         const image = scene.getImageData(0, 0, width, height);
         const point = target.current;
-        const region = focusRegion(media.videoWidth, media.videoHeight, point, Math.min(.42, 300 / media.videoWidth), area);
-        const detail = sampleFocusPatch(patch, media, region);
-        const reading = edgeDetail(detail.data, detail.width, detail.height);
+        const { patch: detail, quality } = sampling.sampleLiveLabel(patch, media, point, area);
         const motionPixels = area ? detail.data : image.data;
-        const steady = previousPoint === point && sceneIsSteady(previous, motionPixels);
-        stableSoft = steady && reading.contrast > 3 && reading.detail < .25 ? stableSoft + 1 : 0;
+        const sameTarget = previousPoint === point && previousArea === area;
+        const steady = sameTarget && sceneIsSteady(previous, motionPixels);
+        stableSoft = steady && quality === "soft" ? stableSoft + 1 : 0;
         setSoft(stableSoft >= 3);
         const now = performance.now(), lastTouch = lastTouchRef.current;
-        const request = stableSoft === 3 && now - lastAttempt > 6500 && now - lastTouch > 4000 && lens.focusRequest(point);
+        if (!sameTarget || quality === "clear" || (!steady && now - lastAttempt > 2500)) attempts = 0;
+        const request = stableSoft >= 3 && attempts < 2 && now - lastAttempt > 6500 && now - lastTouch > 4000 && lens.focusRequest(point);
         if (request) {
           lastAttempt = now;
+          attempts++;
           void lens.apply(request).catch(() => {});
           if (lens.pointMode === "single-shot" && lens.continuous) {
             clearTimeout(restore);
@@ -97,6 +103,7 @@ export default function FocusGuide({ video, target, showEdges, area, lens, lastT
         }
         previous = motionPixels;
         previousPoint = point;
+        previousArea = area;
         if (showEdges || area) {
           const out = graphics.createImageData(width, height);
           paintFocusEdges(image.data, width, height, point, out.data, area, !showEdges);
@@ -105,6 +112,6 @@ export default function FocusGuide({ video, target, showEdges, area, lens, lastT
       } catch { /* Dimensions may change while a lens switches. */ }
     }, 300);
     return () => { clearInterval(timer); clearTimeout(restore); graphics.clearRect(0, 0, graphics.canvas.width, graphics.canvas.height); };
-  }, [video, target, lens, lastTouchRef, showEdges, area]);
-  return <><canvas ref={overlay} aria-hidden="true" className={styles.edges} />{soft && <span className={styles.advice} role="status">{lens.canPoint ? "글씨가 흐려 보여요. 조금 물러나서 글씨를 눌러보세요." : "글씨가 흐려 보여요. 조금 물러나거나 기본 카메라로 찍어 주세요."}</span>}</>;
+  }, [video, target, lastTouchRef, sampling]);
+  return <><canvas ref={overlay} hidden={!showEdges && !area} aria-hidden="true" className={styles.edges} />{soft && <span className={styles.advice} role="status">{lens.canPoint ? "글씨가 흐려 보여요. 조금 물러나서 글씨를 눌러보세요." : "글씨가 흐려 보여요. 조금 물러나거나 기본 카메라로 찍어 주세요."}</span>}</>;
 }

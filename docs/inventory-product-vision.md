@@ -38,6 +38,29 @@ S26에서 같은 컵을 다시 비교할 수 있도록 Android 전용 로컬 시
 
 별도 카메라 전용 공개 화면에서는 가상 장치가 뒤늦게 제공한 2·3배와 단일 초점, 카메라를 켠 채 EAN-13 판독, 줌·초점 미제공 시 기본 카메라 열기를 검사했다. 공개 화면의 판독은 기기 안에서 끝난다. 수정한 웹 카메라가 실제 S26의 창고 조명과 촬영 거리에서 작은 글씨에 초점을 맞추는지는 현장 재시험이 필요하다.
 
+## 작은 글씨를 누른 뒤에도 화면이 흐린 경우
+
+오모리 김치찌개라면 참고 사진의 같은 부위를 960 × 720 카메라 영상으로 재생했다. 원본과 두 단계의 가우시안 흐림을 사용했다. 이전 버전에서는 손가락으로 누른 직후의 대기 시간에 세 번째 흐린 프레임을 만나면, 가만히 비추고 있어도 초점을 다시 요청할 기회를 놓쳤다. 글씨가 약간 흐릴 때에는 선명도 값이 촬영 기준과 재초점 기준 사이에 머물렀다.
+
+수정본은 직원이 고른 위치에서 같은 크기의 원본 영역을 평가해 촬영과 재초점을 결정한다. 눌렀던 좌표는 연속 초점으로 돌아갈 때도 유지한다. 같은 대상이 계속 흐리면 새 영상 프레임에서 간격을 두고 최대 두 번 자동 초점을 요청한다. 브라우저가 실제 영상 프레임 수를 제공하면 재생 시간만 흐르는 경우에는 대기한다.
+
+| 같은 영상을 비춘 조건 | 수정 전 | 수정 후 |
+| --- | --- | --- |
+| 누른 뒤 첫 초점 요청에도 흐림 | 10초 동안 포착 0장 | 두 번째 요청 후 5.40초에 1장 |
+| 촬영 기준에 조금 못 미치는 글씨 | 10초 동안 재초점·포착 0회 | 첫 자동 요청 후 2.47초에 1장 |
+| 처음부터 읽히는 글씨 | 초점 요청 없이 1장 | 초점 요청 없이 1장 |
+| 초점을 제어할 수 없는 카메라 | 흐린 사진 포착 0장 | 흐린 사진 포착 0장 |
+| 18초 동안 계속 흐림 | 초점 요청 1회, 포착 0장 | 초점 요청 2회, 포착 0장 |
+| 영상 공급이 멈춤 | 초점 요청 1회, 포착 0장 | 초점 요청·포착 0회 |
+
+시간은 재현 장면을 비추기 시작한 시점부터 앱이 사진을 확보할 때까지다. 첫 두 조건에서는 가상 카메라가 정해진 횟수의 초점 요청을 받으면 원래의 선명한 사진으로 전환했다. 이 비교는 앱이 언제 초점을 요청하고 사진을 포착하는지 측정한다. 여섯 조건 모두 외부 이미지 전송은 0건이었다. S26에서의 판정 기준은 동일한 거리·조명에서 실제 미리보기의 ‘내용량 150 g’ 글씨가 읽히는지다.
+
+같은 수정본에서 농심 공식 사진 두 장을 영상으로 재생하고 실제 OpenAI 판독을 다시 호출했다. 포장 앞면의 ‘辛라면 큰사발면’은 6.44초, 표시 면의 ‘신라면큰사발면 · 114 g’은 5.02초에 화면에 나타났다. 순수 API 시간은 각각 4.97초와 4.04초였다. 같은 영상 트랙이 켜진 채 두 장을 처리했고, 이미 읽은 앞면을 계속 비추는 동안 추가 요청은 0건이었다. [농심 상품 표시 사진](https://www.hi-nongshim.net/product/detail.html?product_no=2660)
+
+현장에서 **카메라 설정 → 렌즈 정보 복사**를 누르면 현재 영상 크기와 줌 범위·배율, 초점 모드와 지점 지정 가능 여부, 브라우저에 표시된 카메라 수를 복사할 수 있다. 사진이나 기기 식별자를 첨부하는 과정은 없다. 사용자가 다른 렌즈나 배율을 선택한 뒤 복사하면 그 시점의 설정을 읽는다. 웹 트랙이 공개하는 설정의 의미는 W3C의 Image Capture 규격을 따른다. [W3C Image Capture](https://w3c.github.io/mediacapture-image/)
+
+수정본은 단위 검사 2,237개(조건부 26개 제외), 인증 에뮬레이터의 등록 시나리오 9개와 Firestore 검사 16개, 로컬 Hosting 빌드와 번들 크기 검사를 통과했다. Windows용 WebKit은 가상 카메라 영상을 제공하지 않아 기본 카메라 파일 선택과 EAN-13 판독을 확인했다. 기존 24시간 테스트 링크의 파일 4개를 로컬과 대조했다. 기기 정보 복사·배율 변경·바코드 판독·원본 사진 다운로드에서 사진 업로드는 0건이었다.
+
 ## 제공 사진으로 확인한 결과
 
 참고 사진 중앙의 포장 표시 영역만 잘라 실제 OpenAI Responses API에 제출했다. 원본 사진은 저장소에 포함하지 않았다.
@@ -146,7 +169,7 @@ S26에서 같은 컵을 다시 비교할 수 있도록 Android 전용 로컬 시
 
 WAiNQ의 공개 클라이언트에서는 영상 탐지 상자, 선택 지점 기반 마스크, 마스크 안에 합성하는 그래픽을 확인했다. 조준·홀드 음과 포착 피드백은 사용자의 조작에 반응한다. 급식길에서는 글씨를 가리지 않도록 영상 위에는 작은 모서리만 기본 표시한다. ‘카메라 설정 → 글씨·포장 윤곽 표시’를 켜면 누른 부근의 실제 명암 경계가 움직임에 따라 나타난다. 이 효과는 포장 단위의 분할 마스크나 AI 품목 확정 표시로 사용하지 않는다. 실제 분석은 촬영 후, 등록 완료는 직원이 저장하고 서버가 응답한 뒤에 표시한다. [WAiNQ](https://wainq.bang.kim/) · [공개 클라이언트 번들](https://wainq.bang.kim/assets/index-BxpBU3qy.js)
 
-네이버의 스코픽은 이미지 정보와 주변 텍스트를 결합한다. Google Lens도 시각 검색을 상품 카탈로그와 연결한다. Google ML Kit Object Detection은 프레임 안의 물체 위치와 추적 ID, 선택적인 분류를 제공한다. 초점 제어는 카메라 API가 담당한다. 급식길에서는 대상 힌트와 사내 후보를 연결하고, 정확한 제품명이 보이지 않을 때 추가 면을 촬영할 수 있게 했다. Scandit의 여러 필드를 모으는 흐름, Google의 문자 인식 입력 화질 가이드도 참고했다. [네이버 스코픽 기술 소개](https://navercorp.com/media/pressReleasesDetail?seq=29565) · [Google Lens](https://blog.google/products-and-platforms/products/shopping/visual-search-lens-shopping/) · [ML Kit 물체 탐지](https://developers.google.com/ml-kit/vision/object-detection/android) · [ML Kit 문자 인식](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) · [Scandit Label Capture](https://docs.scandit.com/sdks/android/label-capture/advanced/)
+네이버의 스코픽은 이미지 정보와 주변 텍스트를 결합한다. 네이버는 과자 사진에서 일치하는 상품 데이터를 찾으면 제조사와 브랜드 등을 상품 카드에 표시하는 사례도 공개했다. [네이버 상품·문자 인식 기술 소개](https://navercorp.com/media/pressReleasesDetail?seq=29823) Google Lens도 시각 검색을 상품 카탈로그와 연결한다. Google ML Kit Object Detection은 프레임 안의 물체 위치와 추적 ID, 선택적인 분류를 제공한다. 초점 제어는 카메라 API가 담당한다. 급식길에서는 대상 힌트와 사내 후보를 연결하고, 정확한 제품명이 보이지 않을 때 추가 면을 촬영할 수 있게 했다. Scandit의 여러 필드를 모으는 흐름, Google의 문자 인식 입력 화질 가이드도 참고했다. [네이버 스코픽 기술 소개](https://navercorp.com/media/pressReleasesDetail?seq=29565) · [Google Lens](https://blog.google/products-and-platforms/products/shopping/visual-search-lens-shopping/) · [ML Kit 물체 탐지](https://developers.google.com/ml-kit/vision/object-detection/android) · [ML Kit 문자 인식](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) · [Scandit Label Capture](https://docs.scandit.com/sdks/android/label-capture/advanced/)
 
 ## 재현과 현장 인수
 
