@@ -10,6 +10,9 @@
     <string name="torch_button">손전등</string>
     <string name="lens_selector">렌즈 선택</string>
     <string name="lens_info">렌즈 정보</string>
+    <string name="return_hint">촬영하면 이 사진 한 장을 요청한 앱에 전달해요.</string>
+    <string name="choose_photo">급식길로 촬영</string>
+    <string name="return_photo">촬영 후 돌아가기</string>
     <string name="save_photo">사진 저장</string>
     <string name="reopen_camera">카메라 다시 열기</string>
     <string name="app_name">급식길 카메라 비교</string>

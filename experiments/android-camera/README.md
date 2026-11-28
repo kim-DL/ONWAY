@@ -10,7 +10,15 @@
 4. ‘렌즈 정보 → 정보 복사’로 선택한 배율, 지원 범위와 카메라가 보고한 초점 상태를 복사할 수 있다. 표시된 글자가 읽힐 때까지 걸리는 시간과 다시 비춘 횟수를 함께 비교한다. 개별 렌즈를 골랐을 때는 해당 렌즈의 촬영 결과에서 초점 상태를 가져온다. [물리 카메라의 촬영 결과](https://developer.android.com/reference/android/hardware/camera2/TotalCaptureResult#getPhysicalCameraTotalResults())
 5. 사진을 남기려면 ‘사진 저장’을 누른다. Android 촬영기가 버튼을 누른 시점에 JPEG를 찍어 앨범의 ‘급식길’에 저장한다. 급식길의 기존 ‘AI 스캔 등록 → 앨범’에서 이 사진을 선택해 제품 초안을 만들 수 있다.
 
-Android 카메라 권한은 앱을 처음 열 때 요청한다. 거절한 경우 재요청하거나 앱 권한 설정을 열 수 있다. 자동 초점이 닿지 않는 렌즈에서도 누른 위치의 글씨를 읽을 수 있다. 앱을 다른 화면으로 보내면 CameraX가 해당 화면의 카메라 사용을 중단한다. 비교 앱에는 인터넷 권한이 없고 모델과 계산이 모두 기기에 있다. OpenAI 판독과 재고 저장은 기존 급식길의 인증 흐름에서 수행한다. [Google CameraX·ML Kit 분석](https://developer.android.com/media/camera/camerax/mlkitanalyzer) · [Google 한글 문자 인식](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)
+Android 카메라 권한은 앱을 처음 열 때 요청한다. 거절한 경우 재요청하거나 앱 권한 설정을 열 수 있다. 자동 초점 위치 제어를 제공하지 않는 렌즈에서도 직원이 눌러서 읽을 영역을 지정할 수 있다. 앱을 다른 화면으로 보내면 CameraX가 해당 화면의 카메라 사용을 중단한다. 비교 앱에는 인터넷 권한이 없고 모델과 계산이 모두 기기에 있다. OpenAI 판독과 재고 저장은 기존 급식길의 인증 흐름에서 수행한다. [Google CameraX·ML Kit 분석](https://developer.android.com/media/camera/camerax/mlkitanalyzer) · [Google 한글 문자 인식](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)
+
+## 열린 등록 초안에 촬영 결과 보내기
+
+급식길 Android 웹 화면에서 ‘카메라 설정 → 촬영 앱·파일 선택’을 누른다. 시스템 선택기에서 ‘급식길로 촬영’이 보이면 해당 항목을 고른다. ‘촬영 후 돌아가기’를 누르면 요청한 앱에 그 사진 한 장의 JPEG 읽기 권한을 전달한다. 촬영을 취소하면 빈 결과로 돌아간다. 촬영기를 보여 주는 위치와 지원 여부는 브라우저와 Android 파일 선택기에 따라 다르다. 단독으로 앱을 열면 ‘사진 저장’으로 기존처럼 앨범에 보관할 수 있다. [Android 파일 가져오기](https://developer.android.com/guide/components/intents-common#Storage)
+
+촬영 결과는 앱 전용 캐시 디렉터리에 기록한다. 외부에는 해당 파일의 읽기 권한만 부여한다. 다음 전달용 사진을 준비할 때 이 디렉터리에서 하루 이상 된 촬영 파일을 정리한다. Android 11 이상에서 ‘기본 카메라로 촬영’은 시스템 카메라를 여는 경로다. [Android 11 카메라 호출 변경](https://developer.android.com/about/versions/11/behavior-changes-11#media-capture) · [AndroidX FileProvider](https://developer.android.com/reference/androidx/core/content/FileProvider)
+
+Windows의 Android 14 Robolectric 검사 13개에서 사진 선택 요청의 MIME, 카메라를 열기 전 취소, 캐시 정리, 전달 실패 후 재시도와 권한 안내를 확인했다. ARM64 앱의 서명·16 KiB 정렬과 최종 매니페스트를 검사했다. Android Lint 오류는 0개다. Android 기기용 `DraftPhotoTest`는 테스트 포장 JPEG의 임시 URI를 두 번 열어 바이트를 비교하고 공유 범위 밖의 경로가 거절되는지 검사한다. 해당 테스트 APK까지 빌드했다. 연결된 Android 기기가 없어 실제 URI 수신·렌즈 동작은 이번 로컬 검증에서 실행하지 못했다.
 
 ## 로컬 검증과 재현
 

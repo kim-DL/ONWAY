@@ -54,7 +54,7 @@ export default function ScanRegion({ mode, photos, onClose, onRead, onBarcode }:
       </select></label>}
       <p>{barcode ? "바코드 하나와 양옆 흰 여백을 선택해 주세요." : "사진을 누르거나 끌어 항목 이름과 값을 함께 선택해 주세요."}</p>
       <RegionControl box={box} onChange={setBox} disabled={preparing} className={styles.image} label="판독 영역 위치, 방향키로 이동">
-        <Thumbnail file={photo.file} label="표시를 선택할 원본 사진" />
+        <Thumbnail {...photo} label="표시를 선택할 원본 사진" />
       </RegionControl>
       <div className={styles.sizes}><GlassButton compact disabled={preparing} onClick={() => size(.75)}>범위 좁히기</GlassButton>
         <GlassButton compact disabled={preparing} onClick={() => size(1.35)}>범위 넓히기</GlassButton></div>

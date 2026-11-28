@@ -4,8 +4,9 @@ import styles from "./camera.module.css";
 
 const LensDetails = lazy(() => import("./lens-details"));
 
-export default function CameraOptions({ camera, resolution, edges, onEdges, onSwitch, busy }: {
+export default function CameraOptions({ camera, resolution, edges, onEdges, onSwitch, busy, chooseSource }: {
   camera: Extract<CameraStatus, { kind: "ready" }>; resolution: string; edges: boolean; busy: boolean;
+  chooseSource?: (() => void) | undefined;
   onEdges: (value: boolean) => void; onSwitch: (id?: string, quality?: CameraQuality) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -23,5 +24,6 @@ export default function CameraOptions({ camera, resolution, edges, onEdges, onSw
       <select disabled={busy} value={camera.quality} onChange={event => onSwitch(selected, event.target.value === "fhd" ? "fhd" : "detail")}>
         <option value="detail">고해상도 우선 (4K 요청)</option><option value="fhd">끊길 때 (FHD 요청)</option>
       </select></label>
+    {chooseSource && <button type="button" className={styles.nativeHelp} disabled={busy} onClick={chooseSource}>촬영 앱·파일 선택</button>}
   </details>;
 }

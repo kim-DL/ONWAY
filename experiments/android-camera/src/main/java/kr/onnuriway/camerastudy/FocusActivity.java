@@ -60,6 +60,8 @@ import com.google.mlkit.vision.text.Text;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions;
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -93,6 +95,7 @@ public final class FocusActivity extends ComponentActivity {
     private int generation;
     private String facts = "렌즈 응답 대기";
     private boolean saving;
+    private boolean returningPhoto;
     private boolean ready;
 
     @Override protected void onCreate(Bundle state) {
@@ -141,6 +144,12 @@ public final class FocusActivity extends ComponentActivity {
                     ClipData.newPlainText("급식길 렌즈 정보", diagnostics.getText()));
             notice("렌즈 정보를 복사했어요.");
         });
+        returningPhoto = Intent.ACTION_GET_CONTENT.equals(getIntent().getAction());
+        if (returningPhoto) {
+            if (!DraftPhotoProvider.acceptsJpeg(getIntent())) { finish(); return; }
+            save.setText(R.string.return_photo);
+            findViewById(R.id.return_hint).setVisibility(View.VISIBLE);
+        }
         save.setOnClickListener(v -> savePhoto());
         preview.setOnTouchListener((v, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
@@ -399,16 +408,40 @@ public final class FocusActivity extends ComponentActivity {
         if (capture == null || saving) return;
         saving = true;
         save.setEnabled(false);
+        File draft;
+        try { draft = returningPhoto ? DraftPhotoProvider.newPhoto(this) : null; }
+        catch (IOException error) { finishSave("사진을 준비하지 못했어요. 저장 공간을 확인해 주세요."); return; }
+        var output = draft == null ? albumOutput() : new ImageCapture.OutputFileOptions.Builder(draft).build();
+        capture.takePicture(output, getMainExecutor(), new ImageCapture.OnImageSavedCallback() {
+            @Override public void onImageSaved(ImageCapture.OutputFileResults result) {
+                if (draft != null) returnPhoto(draft);
+                else finishSave("앨범의 ‘급식길’에 저장했어요.");
+            }
+            @Override public void onError(ImageCaptureException error) {
+                if (draft != null) draft.delete();
+                finishSave("저장하지 못했어요. 다시 촬영해 주세요.");
+            }
+        });
+    }
+
+    void returnPhoto(File draft) {
+        if (isFinishing() || isDestroyed()) { draft.delete(); return; }
+        try {
+            setResult(RESULT_OK, DraftPhotoProvider.result(this, draft));
+            finish();
+        } catch (IllegalArgumentException | SecurityException error) {
+            draft.delete();
+            finishSave("사진을 전달하지 못했어요. 다시 촬영해 주세요.");
+        }
+    }
+
+    private ImageCapture.OutputFileOptions albumOutput() {
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME, "급식길-" + System.currentTimeMillis() + ".jpg");
         values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
         values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/급식길");
-        var output = new ImageCapture.OutputFileOptions.Builder(getContentResolver(),
+        return new ImageCapture.OutputFileOptions.Builder(getContentResolver(),
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values).build();
-        capture.takePicture(output, getMainExecutor(), new ImageCapture.OnImageSavedCallback() {
-            @Override public void onImageSaved(ImageCapture.OutputFileResults result) { finishSave("앨범의 ‘급식길’에 저장했어요."); }
-            @Override public void onError(ImageCaptureException error) { finishSave("저장하지 못했어요. 다시 촬영해 주세요."); }
-        });
     }
 
     private void finishSave(String message) {

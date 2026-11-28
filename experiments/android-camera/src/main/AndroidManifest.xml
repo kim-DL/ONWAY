@@ -12,5 +12,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity-alias android:name=".ChoosePackagePhoto" android:targetActivity=".FocusActivity"
+            android:label="@string/choose_photo" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.GET_CONTENT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.OPENABLE" />
+                <data android:mimeType="image/jpeg" />
+            </intent-filter>
+        </activity-alias>
+        <provider android:name=".DraftPhotoProvider" android:authorities="${applicationId}.draftphotos"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/draft_photo_paths" />
+        </provider>
     </application>
 </manifest>

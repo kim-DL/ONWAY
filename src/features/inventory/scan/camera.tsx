@@ -16,6 +16,7 @@ import styles from "./camera.module.css";
 let preferLivePreview = true;
 const LiveRead = lazy(() => import("./live-read"));
 const CameraOptions = lazy(() => import("./camera-options"));
+const CameraPermissionHelp = lazy(() => import("./camera-permission-help"));
 const FrozenPreview = lazy(() => import("./frozen-preview"));
 const CameraLensControls = lazy(() => import("./camera-lens"));
 
@@ -175,12 +176,23 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
     focusTarget.current = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
     setArea(box);
   }
-  function openNative() {
+  function openGallery(allFiles = false) {
+    const input = album.current;
+    if (!input) return;
+    if (allFiles) input.removeAttribute("accept");
+    else input.accept = "image/*";
+    input.click();
+  }
+  function openExternal(chooseApp: boolean) {
     preferLivePreview = false;
     stream.pause.current();
     setShowLive(false);
-    nativeCamera.current?.click();
+    if (chooseApp) openGallery(true);
+    else nativeCamera.current?.click();
   }
+  const openNative = () => openExternal(false);
+  const canChooseSource = !localOnly && typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+  const chooseSource = () => openExternal(true);
   function openLive() {
     preferLivePreview = true;
     setShowLive(true);
@@ -278,7 +290,7 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
         {live && onLiveRead && !occupied && !manual && <Suspense fallback={null}><LiveRead video={video} target={focusTarget} submit={onLiveRead}
           localOnly={localOnly} area={area} toggleArea={toggleArea} adjusting={draggingArea} nextFaceHint={nextFaceHint} confirmation={confirmation} engage={setLivePhase} captured={() => { if (!muted) feedback.captured(); }} review={close} /></Suspense>}
         <div className={styles.controls}>
-          <button type="button" className={styles.sideAction} disabled={busy} onClick={() => album.current?.click()}><Icon name="images" size={22} /><span>앨범</span></button>
+          <button type="button" className={styles.sideAction} disabled={busy} onClick={() => openGallery()}><Icon name="images" size={22} /><span>앨범</span></button>
           <ScanShutter live={live} disabled={busy} onHold={progress => { if (!muted) feedback.pulse(progress, true); }}
             onCapture={() => { unlockSound(); if (live) void takePhoto(); else openNative(); }} />
           {live ? <button type="button" className={styles.sideAction} aria-label="기본 카메라로 촬영" disabled={guidePaused || draggingArea} onClick={openNative}>
@@ -287,20 +299,14 @@ export function InventoryScanCamera({ onCapture, onLiveRead, localOnly = false, 
         {stream.status.kind === "ready" && <>
           <p className={styles.hint}>{livePhase === "idle" && hint && hint.replace(/[.!?]$/u, "") + ". "}글씨가 흐리면 20~30cm 떨어져 비춰 보세요. 기본 카메라에서도 찍을 수 있어요.</p>
           <Suspense fallback={null}><CameraOptions camera={stream.status} resolution={resolution} edges={showEdges}
-            onEdges={setShowEdges} busy={busy} onSwitch={(id, quality) => stream.start.current(id, quality)} /></Suspense>
+            onEdges={setShowEdges} busy={busy} chooseSource={canChooseSource ? chooseSource : undefined} onSwitch={(id, quality) => stream.start.current(id, quality)} /></Suspense>
         </>}
         {live && numberButton}
+        {!live && canChooseSource && <button type="button" className={styles.nativeHelp} disabled={busy} onClick={chooseSource}>촬영 앱·파일 선택</button>}
         {!busy && !showLive && <button type="button" className={styles.nativeHelp} onClick={openLive}>급식길 카메라 열기</button>}
         <input ref={album} type="file" accept="image/*" hidden onChange={(event) => { void selectPhoto(event); }} />
         <input ref={nativeCamera} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void selectPhoto(event); }} />
-        {showLive && stream.status.kind === "permission" ? <details className={styles.permissionHelp}>
-          <summary>카메라 권한 설정 방법</summary>
-          <ul>
-            <li><strong>안드로이드 Chrome</strong> 설정 → 사이트 설정 → 카메라에서 급식길을 선택하고 허용하세요.</li>
-            <li><strong>아이폰 Safari</strong> 급식길을 연 뒤 페이지 메뉴의 웹사이트 설정에서 카메라를 허용하세요.</li>
-          </ul>
-          <p>휴대전화에서 카메라 접근을 꺼 두었다면 기기 설정도 확인해주세요. 돌아와서 ‘카메라 다시 열기’를 누르면 돼요.</p>
-        </details> : null}
+        {showLive && stream.status.kind === "permission" && <Suspense fallback={null}><CameraPermissionHelp /></Suspense>}
         {error ? <p className={styles.error} role="alert">{error}</p> : null}
         <div id={codeId} hidden={!manual} className={styles.manual}>
           <label htmlFor={codeId + "-input"}>바코드 아래 숫자</label>

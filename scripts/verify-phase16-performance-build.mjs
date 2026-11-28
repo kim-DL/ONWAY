@@ -203,7 +203,7 @@ const pinChangeJavascriptGzipBytes = [...pinChangeAssets].filter((asset) => asse
 const inventoryWorkspaceEntries = dynamicEntries.filter((entry) => entry.boundary.endsWith("/inventory-workspace"));
 const inventoryPhotoEntries = dynamicEntries.filter((entry) => entry.boundary.endsWith("/inventory-photo-viewer"));
 // One physical pan/zoom implementation is requested by the inventory viewer,
-// saved delivery evidence and local outbox inspection. Keep all old envelopes;
+// saved delivery evidence, local outbox inspection and draft package photos. Keep all old envelopes;
 // count the shared files once, including the outbox's shared preview stylesheet.
 const inventoryPanZoomEntries = dynamicEntries.filter((entry) => entry.boundary.endsWith("/photo-pan-zoom"));
 const inventoryPanZoomAssets = new Set(inventoryPanZoomEntries.flatMap((entry) => entry.files));
@@ -420,7 +420,7 @@ for (const asset of inventoryAssetNames) {
   assertBudget(dynamicEntries.filter((entry) => entry.files.includes(asset)).every((entry) => inventoryEntries.includes(entry)),
     `inventory asset ${asset} must not leak into unrelated work modes`);
 }
-assertBudget(inventoryPanZoomEntries.length === 3 && inventoryPanZoomStylesheets.length === 1, "shared pan/zoom must retain its three photo-only callers and one isolated stylesheet");
+assertBudget(inventoryPanZoomEntries.length === 4 && inventoryPanZoomStylesheets.length === 1, "shared pan/zoom must retain its four photo-only callers and one isolated stylesheet");
 for (const entry of inventoryPanZoomEntries) assertBudget(entry.files.length === inventoryPanZoomAssets.size && entry.files.every((asset) => inventoryPanZoomAssets.has(asset)), "all photo viewers must share the same physical pan/zoom assets");
 for (const asset of inventoryPanZoomAssets) {
   assertBudget(!initialAssets.has(asset) && !initialStylesheets.has(asset) && !inventoryAssetNames.has(asset), `pan/zoom asset ${asset} must wait until the photo dialog opens`);

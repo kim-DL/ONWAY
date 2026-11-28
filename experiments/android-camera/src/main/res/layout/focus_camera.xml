@@ -33,6 +33,9 @@
                 <Button android:id="@+id/info" style="@style/CameraButton" android:text="@string/lens_info" />
                 <Button android:id="@+id/save" style="@style/CameraButton" android:layout_weight="1.3" android:text="@string/save_photo" />
             </LinearLayout>
+            <TextView android:id="@+id/return_hint" android:text="@string/return_hint" android:visibility="gone"
+                android:textColor="#C4D9D5" android:textSize="14sp"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
             <LinearLayout android:id="@+id/diagnostic_panel" android:orientation="horizontal"
                 android:visibility="gone" android:gravity="center_vertical"
                 android:layout_width="match_parent" android:layout_height="wrap_content">
