@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import type { PhotoRegion } from "./camera-frame";
 import styles from "./camera-lens.module.css";
 
+const LiveTarget = lazy(() => import("./live-target"));
 const FocusGuide = lazy(() => import("./focus-guide"));
 type Point = { x: number; y: number };
 type LensSettings = { focusMode?: string; pointsOfInterest?: Point[]; torch?: boolean; zoom?: number };
@@ -76,7 +78,7 @@ export function focusPoint(video: HTMLVideoElement, x: number, y: number): Point
   return point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1 ? point : null;
 }
 
-export default function CameraLensControls({ track, video, focusTarget: focusTargetRef, disabled, showEdges, onNative }: { onNative: (() => void) | undefined; showEdges: boolean; track: MediaStreamTrack; video: RefObject<HTMLVideoElement | null>; focusTarget: RefObject<Point>; disabled: boolean }) {
+export default function CameraLensControls({ track, video, focusTarget: focusTargetRef, disabled, showEdges, area, onArea, onAreaDrag, areaLocked, onNative }: { area: PhotoRegion | null; onArea: (box: PhotoRegion) => void; onAreaDrag: (active: boolean) => void; areaLocked: boolean; onNative: (() => void) | undefined; showEdges: boolean; track: MediaStreamTrack; video: RefObject<HTMLVideoElement | null>; focusTarget: RefObject<Point>; disabled: boolean }) {
   const [control] = useState(() => cameraLens(track));
   const [lens, setLens] = useState(control);
   const { torchOn: torch, zoom } = lens;
@@ -119,23 +121,31 @@ export default function CameraLensControls({ track, video, focusTarget: focusTar
     catch { setMessage(failure); }
     finally { setWaiting(false); }
   }
-  function focus(event: MouseEvent<HTMLButtonElement>) {
-    if (!video.current) return;
-    const point = event.detail ? focusPoint(video.current, event.clientX, event.clientY) : { x: 0.5, y: 0.5 };
-    if (!point) return;
+  function focusAt(point: Point) {
     lastTouch.current = performance.now();
     focusTargetRef.current = point;
     setPoint(point);
     const request = lens.focusRequest(point);
     if (request) void change(request, "조금 물러나거나 다른 촬영 렌즈를 선택해 주세요.");
   }
+  function focus(event: MouseEvent<HTMLButtonElement>) {
+    if (!video.current) return;
+    const point = event.detail ? focusPoint(video.current, event.clientX, event.clientY) : { x: .5, y: .5 };
+    if (point) focusAt(point);
+  }
+  function scope(box: PhotoRegion) {
+    onArea(box);
+    const target = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    if (target.x !== focusTargetRef.current.x || target.y !== focusTargetRef.current.y) focusAt(target);
+  }
   return <>
-    {!disabled && <Suspense fallback={null}><FocusGuide video={video} target={focusTargetRef} showEdges={showEdges} lens={lens} lastTouchRef={lastTouch} /></Suspense>}
-    {(lens.canPoint || lens.pointMode === "single-shot") && <button type="button" className={styles.focusPad} aria-label={lens.canPoint ? "누른 곳에 초점 맞추기" : "자동 초점 다시 맞추기"}
-      disabled={disabled || waiting} onClick={focus}><span className={styles.focusHint}>{lens.canPoint ? "글씨를 눌러 초점" : "눌러서 자동 초점"}</span>
+    {!disabled && <Suspense fallback={null}><FocusGuide video={video} target={focusTargetRef} showEdges={showEdges} area={area} lens={lens} lastTouchRef={lastTouch} /></Suspense>}
+    {area ? <Suspense fallback={null}><LiveTarget box={area} locked={areaLocked || disabled} onChange={scope} onDrag={onAreaDrag} /></Suspense>
+      : <button type="button" className={styles.focusPad} aria-label={lens.canPoint ? "누른 곳에 초점 맞추기" : lens.pointMode === "single-shot" ? "자동 초점 다시 맞추기" : "선명도를 확인할 글씨 위치 선택"}
+      disabled={disabled || waiting} onClick={focus}><span className={styles.focusHint}>{lens.canPoint ? "글씨를 눌러 초점" : lens.pointMode === "single-shot" ? "눌러서 자동 초점" : "읽을 글씨를 눌러 선택"}</span>
       {point && !disabled && <span className={styles.imageBounds} aria-hidden="true"><i className={styles.focusRing} style={{ left: point.x * 100 + "%", top: point.y * 100 + "%" }} /></span>}
     </button>}
-    {!disabled && onNative && (lens.levels.length < 2 || !lens.canPoint && lens.pointMode !== "single-shot") && <button type="button" className={styles.nativeLens} onClick={onNative}>기본 카메라에서 줌·초점</button>}
+    {!disabled && !area && onNative && (lens.levels.length < 2 || !lens.canPoint && lens.pointMode !== "single-shot") && <button type="button" className={styles.nativeLens} onClick={onNative}>기본 카메라에서 줌·초점</button>}
     <div className={styles.lensTools}>
       {lens.hasTorch && <button type="button" aria-label="손전등" aria-pressed={torch} disabled={disabled || waiting}
         onClick={() => void change({ torch: !torch }, "손전등을 켜거나 끌 수 없어요.")}>손전등 {torch ? "끄기" : "켜기"}</button>}

@@ -81,6 +81,17 @@ console.log(JSON.stringify({ stage: "korean-front-and-label", size: paired.lengt
   staffSelectsPackaging: paired.filter(row => row.bundleChoice).length, paired }));
 
 if (!previous) {
+  const selected = JSON.parse(readFileSync(new URL("./fixtures/inventory-selected-package-readings.json", import.meta.url), "utf8"));
+  const byId = new Map(selected.readings.map(row => [row.id, row]));
+  for (const scene of selected.scenes) {
+    const full = byId.get(scene.scene + "-full");
+    const chosen = scene.crops.map(({ id }) => {
+      const item = byId.get(id);
+      return { name: item.name, content: item.net, inner: item.insidePack };
+    });
+    console.log(JSON.stringify({ stage: "selected-pack", scene: scene.scene, full: full.name ?? full.kind, chosen }));
+  }
+  console.log(JSON.stringify({ stage: "selected-pack-live", ...selected.liveShelf }));
   const { views } = JSON.parse(readFileSync(new URL("./fixtures/inventory-reference-photo-scores.json", import.meta.url), "utf8"));
   const scores = {};
   for (const method of ["small", "large", "sift"]) {

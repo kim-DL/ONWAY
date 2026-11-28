@@ -1,16 +1,24 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { edgeDetail, focusRegion, type CameraPoint } from "./capture-focus";
+import { edgeDetail, focusRegion, sampleFocusPatch, type CameraPoint } from "./capture-focus";
+import type { PhotoRegion } from "./camera-frame";
 import type { cameraLens } from "./camera-lens";
 import styles from "./focus-guide.module.css";
 
 /** Sobel edges near the selected area are drawn on a separate, transparent canvas. */
-export function paintFocusEdges(rgba: Uint8ClampedArray, width: number, height: number, target: CameraPoint, out: Uint8ClampedArray) {
+export function paintFocusEdges(rgba: Uint8ClampedArray, width: number, height: number, target: CameraPoint, out: Uint8ClampedArray, area?: PhotoRegion | null, perimeterOnly = false) {
   out.fill(0);
   const gray = new Uint8Array(width * height);
   for (let i = 0; i < gray.length; i++) gray[i] = (rgba[4 * i]! + 2 * rgba[4 * i + 1]! + rgba[4 * i + 2]!) / 4;
   for (let y = 2; y < height - 2; y++) for (let x = 2; x < width - 2; x++) {
-    const distance = ((x / width - target.x) / .43) ** 2 + ((y / height - target.y) / .42) ** 2;
-    if (distance > 1) continue;
+    const nx = x / width, ny = y / height;
+    let distance = ((nx - target.x) / .43) ** 2 + ((ny - target.y) / .42) ** 2;
+    if (area) {
+      const ax = (nx - area.left) / area.width, ay = (ny - area.top) / area.height;
+      const margin = Math.min(ax, 1 - ax, ay, 1 - ay);
+      if (margin < 0) continue;
+      distance = perimeterOnly ? margin * 5 : .25;
+    }
+    if (distance >= 1) continue;
     const i = y * width + x;
     const gx = gray[i + 1 - width]! + 2 * gray[i + 1]! + gray[i + 1 + width]!
       - gray[i - 1 - width]! - 2 * gray[i - 1]! - gray[i - 1 + width]!;
@@ -37,8 +45,8 @@ function sceneIsSteady(previous: Uint8ClampedArray | undefined, current: Uint8Cl
   return count > 0 && difference / count < 8;
 }
 
-export default function FocusGuide({ video, target, showEdges, lens, lastTouchRef }: {
-  video: RefObject<HTMLVideoElement | null>; target: RefObject<CameraPoint>; showEdges: boolean;
+export default function FocusGuide({ video, target, showEdges, area, lens, lastTouchRef }: {
+  video: RefObject<HTMLVideoElement | null>; target: RefObject<CameraPoint>; showEdges: boolean; area: PhotoRegion | null;
   lens: ReturnType<typeof cameraLens>; lastTouchRef: RefObject<number>;
 }) {
   const overlay = useRef<HTMLCanvasElement>(null);
@@ -68,10 +76,11 @@ export default function FocusGuide({ video, target, showEdges, lens, lastTouchRe
         scene.drawImage(media, 0, 0, width, height);
         const image = scene.getImageData(0, 0, width, height);
         const point = target.current;
-        const region = focusRegion(media.videoWidth, media.videoHeight, point, Math.min(.42, 300 / media.videoWidth));
-        patch.drawImage(media, ...region, 0, 0, 128, 96);
-        const reading = edgeDetail(patch.getImageData(0, 0, 128, 96).data, 128, 96);
-        const steady = previousPoint === point && sceneIsSteady(previous, image.data);
+        const region = focusRegion(media.videoWidth, media.videoHeight, point, Math.min(.42, 300 / media.videoWidth), area);
+        const detail = sampleFocusPatch(patch, media, region);
+        const reading = edgeDetail(detail.data, detail.width, detail.height);
+        const motionPixels = area ? detail.data : image.data;
+        const steady = previousPoint === point && sceneIsSteady(previous, motionPixels);
         stableSoft = steady && reading.contrast > 3 && reading.detail < .25 ? stableSoft + 1 : 0;
         setSoft(stableSoft >= 3);
         const now = performance.now(), lastTouch = lastTouchRef.current;
@@ -86,16 +95,16 @@ export default function FocusGuide({ video, target, showEdges, lens, lastTouchRe
             }, 1600);
           }
         }
-        previous = image.data;
+        previous = motionPixels;
         previousPoint = point;
-        if (showEdges) {
+        if (showEdges || area) {
           const out = graphics.createImageData(width, height);
-          paintFocusEdges(image.data, width, height, point, out.data);
+          paintFocusEdges(image.data, width, height, point, out.data, area, !showEdges);
           graphics.putImageData(out, 0, 0);
         }
       } catch { /* Dimensions may change while a lens switches. */ }
     }, 300);
     return () => { clearInterval(timer); clearTimeout(restore); graphics.clearRect(0, 0, graphics.canvas.width, graphics.canvas.height); };
-  }, [video, target, lens, lastTouchRef, showEdges]);
-  return <><canvas ref={overlay} aria-hidden="true" className={styles.edges} />{soft && <span className={styles.advice} role="status">글씨가 흐려 보여요. 조금 물러나서 글씨를 눌러보세요.</span>}</>;
+  }, [video, target, lens, lastTouchRef, showEdges, area]);
+  return <><canvas ref={overlay} aria-hidden="true" className={styles.edges} />{soft && <span className={styles.advice} role="status">{lens.canPoint ? "글씨가 흐려 보여요. 조금 물러나서 글씨를 눌러보세요." : "글씨가 흐려 보여요. 조금 물러나거나 기본 카메라로 찍어 주세요."}</span>}</>;
 }

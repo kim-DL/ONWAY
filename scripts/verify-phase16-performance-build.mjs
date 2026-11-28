@@ -216,10 +216,11 @@ const regionEntry = dynamicEntries.find(entry => entry.boundary.endsWith("/regio
 const decoderEntry = dynamicEntries.find(entry => entry.boundary.endsWith("/camera-zxing"));
 const lensEntry = dynamicEntries.find(entry => entry.boundary.endsWith("/camera-lens"));
 const scanTools = [
-  { name: "capture-focus", js: 1024, css: 0, gzipCss: 0 },
-  { name: "focus-guide", js: 2400, css: 400, gzipCss: 300 },
-  // Additional faces and same-product confirmation: 2,720 B JS gzip, 483 B CSS (286 B gzip).
-  { name: "live-read", js: 2816, css: 512, gzipCss: 304 },
+  { name: "capture-focus", js: 1152, css: 0, gzipCss: 0 },
+  { name: "focus-guide", js: 2560, css: 400, gzipCss: 300 },
+  // Only a live camera can request a product range. Its controls and graphics wait for the selection.
+  { name: "live-target", js: 1440, css: 960, gzipCss: 512 },
+  { name: "live-read", js: 3072, css: 624, gzipCss: 352 },
   { name: "suggestions", js: 1216, css: 0, gzipCss: 0 },
   { name: "camera-options", js: 1152, css: 0, gzipCss: 0 },
   { name: "frozen-preview", js: 1400, css: 520, gzipCss: 320 },
@@ -384,17 +385,18 @@ for (const tool of scanTools) {
 assertBudget(lensEntry && lensStylesheets.length > 0 && lensEntry.files.every(file =>
   !initialAssets.has(file) && !initialStylesheets.has(file) && !inventoryWorkspaceAssetNames.has(file) && !scanAssets.has(file)
   && dynamicEntries.filter(entry => entry.files.includes(file)).every(entry => entry === lensEntry)), "live lens controls must stay exclusive to the camera track");
-// A track may support single-shot AF without point metering. Its live-only controls measured 2,566 bytes gzip.
-const liveLensBudget = 2.5 * 1024 + 64;
+const liveLensBudget = 2.75 * 1024;
 assertBudget(lensJavascriptGzipBytes <= liveLensBudget && lensStylesheetRawBytes <= 2 * 1024 && lensStylesheetGzipBytes <= 768,
   `live lens controls exceed their budget: JS ${lensJavascriptGzipBytes}B gzip, CSS ${lensStylesheetRawBytes}B raw / ${lensStylesheetGzipBytes}B gzip`);
 assertBudget(regionEntry && regionEntry.files.every(file => !scanAssets.has(file) && !initialAssets.has(file) && !initialStylesheets.has(file)
   && dynamicEntries.filter(entry => entry.files.includes(file)).every(entry => entry === regionEntry)), "field region picker must remain deferred");
 assertBudget(regionStylesheets.length > 0 && regionStylesheets.reduce((sum, file) => sum + file.rawBytes, 0) <= 1024
   && regionStylesheets.reduce((sum, file) => sum + file.gzipBytes, 0) <= 512, "region picker CSS exceeds its separate budget");
-assertBudget(regionJavascriptGzipBytes <= 2.125 * 1024, `region picker ${regionJavascriptGzipBytes}B gzip exceeds its budget`);
-// Three-face review measures 22,167 B gzip. The packaging choices load only after a reading.
-assertBudget(scanJavascriptGzipBytes <= 21.75 * 1024 && decoderJavascriptGzipBytes <= 16 * 1024, `scan ${scanJavascriptGzipBytes}B / decoder ${decoderJavascriptGzipBytes}B gzip exceeded the deferred scan budget`);
+const reviewRegionBudget = 2.375 * 1024;
+assertBudget(regionJavascriptGzipBytes <= reviewRegionBudget, `region picker ${regionJavascriptGzipBytes}B gzip exceeds its budget`);
+// Target selection and the barcode decoder both stay out of the inventory list and initial app.
+const scanBudget = 22 * 1024;
+assertBudget(scanJavascriptGzipBytes <= scanBudget && decoderJavascriptGzipBytes <= 16 * 1024, `scan ${scanJavascriptGzipBytes}B / decoder ${decoderJavascriptGzipBytes}B gzip exceeded the deferred scan budget`);
 assertBudget(scanStylesheets.reduce((n, file) => n + file.rawBytes, 0) <= 9.75 * 1024
   && scanStylesheets.reduce((n, file) => n + file.gzipBytes, 0) <= 2.875 * 1024, `scan CSS ${scanStylesheets.reduce((n, f) => n + f.rawBytes, 0)}B raw / ${scanStylesheets.reduce((n, f) => n + f.gzipBytes, 0)}B gzip exceeded its budget`);
 for (const asset of inventoryManufacturerFieldAssetNames) {
@@ -658,11 +660,11 @@ const report = {
     inventoryStylesheetRawBytes: 30.5 * 1024,
     inventoryStylesheetGzipBytes: 7 * 1024,
     inventoryJavascriptGzipBytes: 25.75 * 1024,
-    scanJavascriptGzipBytes: 21 * 1024,
+    scanJavascriptGzipBytes: scanBudget,
     lensJavascriptGzipBytes: liveLensBudget,
     lensStylesheetRawBytes: 2 * 1024,
     lensStylesheetGzipBytes: 768,
-    regionJavascriptGzipBytes: 2.125 * 1024,
+    regionJavascriptGzipBytes: reviewRegionBudget,
     decoderJavascriptGzipBytes: 16 * 1024,
     inventoryViewerJavascriptGzipBytes: 2.25 * 1024,
   },

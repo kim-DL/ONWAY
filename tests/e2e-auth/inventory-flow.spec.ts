@@ -1153,6 +1153,128 @@ test("AI scan registration reads the exact frozen portrait frame and preserves t
   await expect(review.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
 });
 
+test("AI scan registration reads only the selected live pack when the camera exposes no focus or zoom controls", async ({ page }) => {
+  await login(page, PHASE3_TEST_PINS.delivery);
+  await page.evaluate(symbols => {
+    Object.defineProperty(window, "BarcodeDetector", { configurable: true, value: undefined });
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: async () => {
+      const canvas = document.createElement("canvas"); canvas.width = 960; canvas.height = 720;
+      const ctx = canvas.getContext("2d")!;
+      function paint() {
+        const portrait = document.body.dataset.packPortrait === "yes";
+        const width = portrait ? 720 : 960, height = portrait ? 960 : 720;
+        if (canvas.width !== width) { canvas.width = width; canvas.height = height; }
+        ctx.setTransform(width / 960, 0, 0, height / 720, 0, 0);
+        for (const [side, symbol] of symbols.entries()) {
+          const x = side * 480;
+          ctx.fillStyle = side === 0 ? "#d54b48" : document.body.dataset.neighbourMoved ? "#246abf" : "#3362c0";
+          ctx.fillRect(x, 0, 480, 720);
+          ctx.fillStyle = "#fff"; ctx.fillRect(x + 45, 387, 390, 122);
+          ctx.fillStyle = "#111"; ctx.font = "bold 32px sans-serif";
+          for (let y = 190; y < 380; y += 46) ctx.fillText(side ? "오른쪽 파란 포장 222" : "왼쪽 빨간 포장 111", x + 70, y);
+          for (const [i, bit] of [...symbol].entries()) if (bit === "1") ctx.fillRect(x + 82 + i * 3, 398, 3, 96);
+        }
+      }
+      paint();
+      const media = canvas.captureStream(16), track = media.getVideoTracks()[0]!;
+      Object.defineProperty(track, "getCapabilities", { configurable: true, value: () => ({}) });
+      const timer = setInterval(() => { if (track.readyState === "ended") clearInterval(timer); else paint(); }, 60);
+      return media;
+    } });
+  }, ["10100011010100111010111101111010001001011001101010100001010000101000010111010010000101100110101","10100010110100111011001100100110111101001110101010110011011011001000010101110010011101000100101"]);
+  const headers = { "access-control-allow-origin": INVENTORY_E2E_ORIGIN };
+  const crops: { width: number; height: number; red: number; blue: number }[] = [];
+  const codes: string[] = [];
+  await page.route("**/lookupInventoryBarcode", route => {
+    if (route.request().method() !== "POST") return route.continue();
+    codes.push(route.request().postDataJSON().data.code);
+    return route.fulfill({ json: { result: { status: "missing" } }, headers });
+  });
+  await page.route("**/searchInventoryFoodProducts", route => route.request().method() === "POST"
+    ? route.fulfill({ json: { result: { status: "empty", items: [], more: false } }, headers }) : route.continue());
+  await page.route("**/analyzeInventoryProductLabel", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    const jpeg = Buffer.from(route.request().postDataJSON().data.fileBase64, "base64");
+    const { data, info } = await sharp(jpeg).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    let red = 0, blue = 0;
+    for (let i = 0; i < data.length; i += 3) {
+      if (data[i]! - data[i + 2]! > 75) red++;
+      if (data[i + 2]! - data[i]! > 75) blue++;
+    }
+    crops.push({ width: info.width, height: info.height, red, blue });
+    const name = red > blue ? "왼쪽 포장" : "오른쪽 포장";
+    return route.fulfill({ headers, json: { result: { kind: "single", name: { value: name, quote: name },
+      manufacturer: null, netContent: null, origin: null, innerContents: null, casePack: null, expiry: null } } });
+  });
+  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  const camera = page.getByRole("dialog", { name: "제품 스캔", exact: true });
+  await expect(camera.getByRole("button", { name: "선명도를 확인할 글씨 위치 선택" })).toBeVisible();
+  await expect(camera.getByRole("group", { name: "카메라 배율" })).toHaveCount(0);
+  const read = camera.getByRole("button", { name: "비추며 AI 인식" });
+  const next = camera.getByRole("button", { name: "다른 면 읽기" });
+  const choose = camera.getByRole("button", { name: "한 제품 선택" });
+  const region = camera.getByRole("button", { name: /^읽을 제품 범위,/ });
+  const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
+  async function selectPack(offset: number) {
+    await region.scrollIntoViewIfNeeded();
+    const box = (await region.boundingBox())!;
+    await page.mouse.move(box.x + box.width * (offset + .045), box.y + box.height * .24);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(box.x + box.width * (offset + .455), box.y + box.height * .82, { steps: 6 });
+      await expect(choose).toBeDisabled();
+    } finally { await page.mouse.up(); }
+    await expect(choose).toBeEnabled();
+  }
+  await choose.click();
+  await selectPack(0);
+  const freeze = camera.getByRole("button", { name: "지금 화면 멈춰 보기" });
+  const frozen = page.getByRole("dialog", { name: "멈춘 화면 확인" });
+  const video = camera.locator("video");
+  await page.evaluate(() => { document.body.dataset.packPortrait = "yes"; });
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBe(720);
+  await expect(choose).toHaveAttribute("aria-pressed", "true");
+  await freeze.click();
+  const portrait = await frozen.getByRole("img").locator("canvas").evaluate((c: HTMLCanvasElement) => [c.width, c.height]);
+  expect(portrait[0]).toBeGreaterThan(283); expect(portrait[0]).toBeLessThan(307);
+  expect(portrait[1]).toBeGreaterThan(543); expect(portrait[1]).toBeLessThan(571);
+  await frozen.getByRole("button", { name: "다시 비추기" }).click();
+  await page.evaluate(() => { delete document.body.dataset.packPortrait; });
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBe(960);
+  await freeze.click();
+  const nativeSize = await frozen.getByRole("img").locator("canvas").evaluate((node: HTMLCanvasElement) => [node.width, node.height]);
+  expect(nativeSize[0]).toBeGreaterThan(380); expect(nativeSize[0]).toBeLessThan(406);
+  expect(nativeSize[1]).toBeGreaterThan(404); expect(nativeSize[1]).toBeLessThan(433);
+  await frozen.getByRole("button", { name: "다시 비추기" }).click();
+  await read.click();
+  await expect(camera.getByRole("status").filter({ hasText: "왼쪽 포장" })).toBeVisible();
+  expect(crops).toHaveLength(1);
+  expect(crops[0]).toMatchObject({ width: nativeSize[0], height: nativeSize[1], blue: 0 });
+  expect(crops[0]!.red).toBeGreaterThan(60000);
+  expect(codes).toEqual(["4006381333931"]);
+  await next.click();
+  await page.evaluate(() => { document.body.dataset.neighbourMoved = "yes"; });
+  await expect(camera.getByText(/방금 읽은 화면이에요/)).toBeVisible();
+  expect(crops).toHaveLength(1);
+  await camera.getByRole("button", { name: "자동 포착 취소" }).click();
+  await selectPack(.5);
+  await next.click();
+  await expect(camera.getByRole("button", { name: "이 면의 값 제외" })).toBeVisible();
+  expect(crops).toHaveLength(2);
+  expect(crops[1]!.red).toBe(0); expect(crops[1]!.blue).toBeGreaterThan(60000);
+  await camera.getByRole("button", { name: "이 면의 값 제외" }).click();
+  expect(codes).toEqual(["4006381333931"]);
+  await camera.getByRole("button", { name: "등록 초안 확인" }).click();
+  await expect(review.getByLabel(/품목명.*필수/)).toHaveValue("왼쪽 포장");
+  await expect(review.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
+  await review.getByRole("button", { name: "다른 면 촬영" }).click();
+  await choose.click(); await selectPack(.5);
+  await camera.getByRole("button", { name: "사진 촬영", exact: true }).click();
+  await expect(review.getByRole("button", { name: "새 후보 제외" })).toBeVisible();
+  expect(crops).toHaveLength(3); expect(crops[2]!.red).toBe(0); expect(crops[2]!.blue).toBeGreaterThan(60000);
+  expect(codes).toEqual(["4006381333931"]);
+});
+
 test("AI scan registration collects three package faces on one live camera and lets staff choose an inner pack", async ({ page }) => {
   await login(page, PHASE3_TEST_PINS.delivery);
   await page.evaluate(() => {

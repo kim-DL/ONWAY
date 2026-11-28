@@ -1,3 +1,5 @@
+import type { PhotoRegion } from "./camera-frame";
+
 export type CameraPoint = { x: number; y: number };
 
 function luma(data: Uint8ClampedArray, i: number) {
@@ -40,11 +42,21 @@ export function sameFaceSample(a: Uint8ClampedArray, b: Uint8ClampedArray) {
   return delta / (a.length / 4) <= 6 && changed <= a.length / 4 * .08;
 }
 
-export function focusRegion(width: number, height: number, point: CameraPoint, fraction: number) {
-  const w = Math.min(width * fraction, height * 4 / 3), h = w * 3 / 4;
-  const x = Math.max(0, Math.min(width - w, width * point.x - w / 2));
-  const y = Math.max(0, Math.min(height - h, height * point.y - h / 2));
+export function focusRegion(width: number, height: number, point: CameraPoint, fraction: number, area?: PhotoRegion | null) {
+  const left = (area?.left ?? 0) * width, top = (area?.top ?? 0) * height;
+  const availableWidth = (area?.width ?? 1) * width, availableHeight = (area?.height ?? 1) * height;
+  const w = Math.min(width * fraction, availableWidth, availableHeight * 4 / 3), h = w * 3 / 4;
+  const x = Math.max(left, Math.min(left + availableWidth - w, width * point.x - w / 2));
+  const y = Math.max(top, Math.min(top + availableHeight - h, height * point.y - h / 2));
   return [x, y, w, h] as const;
+}
+
+/** Evaluate detail on real pixels. Enlarging a small package softens its otherwise readable edges. */
+export function sampleFocusPatch(context: CanvasRenderingContext2D, source: CanvasImageSource, region: ReturnType<typeof focusRegion>) {
+  const width = Math.max(1, Math.min(context.canvas.width, Math.floor(region[2])));
+  const height = Math.max(1, Math.min(context.canvas.height, Math.floor(region[3])));
+  context.drawImage(source, ...region, 0, 0, width, height);
+  return context.getImageData(0, 0, width, height);
 }
 
 function readPatch(source: HTMLCanvasElement, ctx: CanvasRenderingContext2D, point: CameraPoint, fraction: number) {

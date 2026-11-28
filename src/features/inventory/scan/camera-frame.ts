@@ -9,7 +9,7 @@ export interface AimSample {
   state: AimState;
 }
 
-/** Only the small, central viewfinder sample is compared. No frames leave the device here. */
+/** Only the small viewfinder sample is compared. No frames leave the device here. */
 export function sampleAim(rgba: Uint8ClampedArray, width: number, previous?: AimSample): AimSample {
   const pixels = new Uint8ClampedArray(rgba.length / 4);
   let light = 0;
@@ -54,11 +54,16 @@ export function fitFrame(width: number, height: number, maxEdge: number) {
 
 export type PhotoRegion = { left: number; top: number; width: number; height: number };
 
-export function drawFrame(source: CanvasImageSource, width: number, height: number, maxEdge = 2400, region?: PhotoRegion) {
+export function frameArea(width: number, height: number, region?: PhotoRegion | null): [number, number, number, number] {
   const x = region ? Math.max(0, Math.min(width - 1, Math.floor(region.left * width))) : 0;
   const y = region ? Math.max(0, Math.min(height - 1, Math.floor(region.top * height))) : 0;
   const cropWidth = region ? Math.max(1, Math.min(width - x, Math.round(region.width * width))) : width;
   const cropHeight = region ? Math.max(1, Math.min(height - y, Math.round(region.height * height))) : height;
+  return [x, y, cropWidth, cropHeight];
+}
+
+export function drawFrame(source: CanvasImageSource, width: number, height: number, maxEdge = 2400, region?: PhotoRegion | null) {
+  const [x, y, cropWidth, cropHeight] = frameArea(width, height, region);
   const canvas = document.createElement("canvas");
   const fitted = fitFrame(cropWidth, cropHeight, maxEdge);
   canvas.width = fitted.width;
@@ -69,6 +74,10 @@ export function drawFrame(source: CanvasImageSource, width: number, height: numb
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(source, x, y, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
   return canvas;
+}
+
+export function captureVideoFrame(video: HTMLVideoElement, area?: PhotoRegion | null) {
+  return drawFrame(video, video.videoWidth, video.videoHeight, Math.max(video.videoWidth, video.videoHeight), area);
 }
 
 function abortError() { return new DOMException("촬영을 닫았어요.", "AbortError"); }
@@ -108,7 +117,7 @@ export async function frameFromFile(source: Blob, signal: AbortSignal, region?: 
 /** Prefer a camera still for small print. Freeze the shutter frame in case the still is unavailable or late. */
 export async function captureLabelFrame(video: HTMLVideoElement, track: MediaStreamTrack, signal: AbortSignal, point = { x: .5, y: .5 }, onShutter?: (frame: HTMLCanvasElement) => void) {
   const videoEdge = Math.max(video.videoWidth, video.videoHeight);
-  const fallback: { frame: HTMLCanvasElement; original?: Blob } = { frame: drawFrame(video, video.videoWidth, video.videoHeight, videoEdge) };
+  const fallback: { frame: HTMLCanvasElement; original?: Blob } = { frame: captureVideoFrame(video) };
   if (signal.aborted) return fallback;
   onShutter?.(fallback.frame);
   if (typeof ImageCapture !== "function") return fallback;
