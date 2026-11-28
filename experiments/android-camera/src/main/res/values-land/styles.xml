@@ -1,0 +1,15 @@
+<resources>
+    <style name="CameraScreen">
+        <item name="android:orientation">horizontal</item>
+    </style>
+    <style name="CameraViewport">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1.25</item>
+    </style>
+    <style name="CameraControls">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+    </style>
+</resources>

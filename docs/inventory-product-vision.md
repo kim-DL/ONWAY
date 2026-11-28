@@ -27,6 +27,8 @@ OpenAI Realtime API도 대화에 장면 이미지를 추가해 후속 질문을 
 
 ‘기본 카메라’로 옮기면 스마트폰 촬영기가 완료한 사진 파일을 급식길이 돌려받아 읽는다. S26에서 웹 카메라로 작은 글씨를 선명하게 비추기 어렵다면 다음 비교 대상은 Android 전용 카메라 화면이다. Android의 CameraX는 같은 화면에서 미리보기를 제공하면서 분석용 프레임을 전달하고, 앱은 직원이 누른 지점에 초점과 노출을 요청할 수 있다. Google의 공개 예제는 켜진 카메라에서 한글을 기기 안에서 읽고, 바코드 모드에서는 판독기가 제안한 확대 배율을 카메라에 요청한다. 여러 후면 렌즈 중 어떤 영상을 앱에 제공하는지는 제조사 구현에 따라 달라서, S26 근접 촬영의 선명도는 해당 기기에서 확인해야 한다. [Android 멀티카메라 안내](https://developer.android.com/media/camera/camera2/multi-camera) · [Google의 CameraX·ML Kit 예제 코드](https://github.com/googlesamples/mlkit/blob/8cb8b8792b28568c59a8bf70cb7af94522ffa1f6/android/vision-quickstart/app/src/main/java/com/google/mlkit/vision/demo/java/CameraXLivePreviewActivity.java#L347-L379) · [웹의 기기 카메라 호출](https://www.w3.org/TR/html-media-capture/#introduction) · [Android 카메라 영상 분석](https://developer.android.com/media/camera/camerax/analyze) · [초점과 노출 위치 지정](https://developer.android.com/media/camera/camerax/configuration)
 
+S26에서 같은 컵을 다시 비교할 수 있도록 Android 전용 로컬 시험 앱을 만들었다. CameraX의 후면 미리보기·터치 초점·기기 배율을 사용해 한글과 바코드를 현장에서 읽고, 읽은 글줄에 모서리를 표시한다. ‘렌즈 정보’를 복사하면 선택한 배율과 실제 카메라 응답을 남길 수 있다. 비교 앱의 카메라 사진은 직원이 ‘사진 저장’을 눌렀을 때 기기 앨범에 저장되고, 기존 급식길 AI 등록에서 선택할 수 있다. S26에서 해당 렌즈로 어느 거리까지 작은 글씨를 선명하게 읽는지는 실물 비교가 남아 있다. [비교 앱과 재현 방법](../experiments/android-camera/README.md)
+
 한글 시험 포장 두 종류를 1300×980 가상 카메라에 비추고 실제 OpenAI 6.2 Sol로 판독했다. 각 시험에서 단색 화면을 비추는 동안 전송은 0건이었고, 글씨가 선명해진 뒤 한 장을 보냈다. 카메라가 계속 켜진 상태에서 두 번 모두 ‘별뜰 감자만두 · 750 g’이 표시됐다.
 
 | 포장에 인쇄한 표시 | 실제 판독 결과 | 실측 시간 |
