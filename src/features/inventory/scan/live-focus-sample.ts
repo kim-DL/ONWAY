@@ -7,7 +7,16 @@ export function sampleLiveLabel(context: CanvasRenderingContext2D, video: HTMLVi
   const region = focusRegion(video.videoWidth, video.videoHeight, point, Math.min(.6, 320 / video.videoWidth), area);
   const patch = sampleFocusPatch(context, video, region);
   const { contrast, detail } = edgeDetail(patch.data, patch.width, patch.height);
-  const quality = contrast <= 3 ? "flat" : detail < .35 ? "soft" : "clear";
+  let quality: "flat" | "soft" | "clear" = contrast <= 3 ? "flat" : detail < .35 ? "soft" : "clear";
+  if (quality !== "flat" && region[2] > context.canvas.width) {
+    // A thumbnail can lose fine strokes or hide their blur. Only strong native evidence changes its verdict.
+    const nativeRegion = focusRegion(video.videoWidth, video.videoHeight, point, context.canvas.width / video.videoWidth, area);
+    const native = sampleFocusPatch(context, video, nativeRegion);
+    const edges = edgeDetail(native.data, native.width, native.height);
+    if (edges.contrast > 7 && edges.detail >= .5) quality = "clear";
+    else if (edges.contrast > 3 && edges.detail < .175) quality = "soft";
+  }
+  // Keep the same field of view for motion and repeat-face detection at both scales.
   return { region, patch, quality };
 }
 

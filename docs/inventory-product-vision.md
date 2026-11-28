@@ -81,6 +81,27 @@ Android에서는 ‘카메라 설정 → 촬영 앱·파일 선택’에서 웹 
 
 수정본은 단위 검사 2,237개(조건부 26개 제외), 인증 에뮬레이터의 등록 시나리오 9개와 Firestore 검사 16개, 로컬 Hosting 빌드와 번들 크기 검사를 통과했다. Windows용 WebKit은 가상 카메라 영상을 제공하지 않아 기본 카메라 파일 선택과 EAN-13 판독을 확인했다. 기존 24시간 테스트 링크의 파일 4개를 로컬과 대조했다. 기기 정보 복사·배율 변경·바코드 판독·원본 사진 다운로드에서 사진 업로드는 0건이었다.
 
+### 가는 글씨를 원본 픽셀로 확인하기
+
+신라면컵 표시 면 중앙은 글자 획이 가늘고 붉은 바탕 위에 인쇄돼 있다. 기존 검사기는 조준한 320×240픽셀을 128×96으로 줄여 손떨림과 선명도를 함께 평가했다. 같은 컵을 가만히 비췄을 때 중앙의 선명도 값은 축소하면 0.293, 원본 픽셀에서는 0.663이었다. 기존 포착 기준은 0.35였다. 반대로 굵은 표 테두리는 내용이 흐려져도 축소된 영상에서 선명하게 보일 수 있었다. [농심 신라면컵](https://www.hi-nongshim.net/product/detail.html?product_no=2711)
+
+이제 축소 과정이 있고 조준 영역에 명암 차이가 있으면, 카메라가 전달한 원본에서 같은 지점의 128×96픽셀을 한 번 더 읽는다. 원본에서 강하고 가는 획이 확인되면 포착할 수 있고, 원본에서 퍼진 경계가 뚜렷하면 기다린다. 손떨림과 방금 읽은 면의 중복 여부는 넓은 영역으로 판단한다. 이 검사는 기기 안에서 실행된다. Google도 문자 인식에 필요한 조건으로 글자당 픽셀 수와 초점을 든다. [Google ML Kit 문자 인식 입력 가이드](https://developers.google.com/ml-kit/vision/text-recognition/v2/android#input-image-guidelines)
+
+농심 공개 포장 이미지 12장과 공개 매장 사진 36장을 고정하고, 사진마다 네 곳을 조준했다. 이전 버전 `b54f87c`와 수정본에 같은 Chromium 영상 프레임을 전달했다. 표는 각 조건에서 실제 스캔 코드의 움직임·선명도 조건을 두 번 연속 통과한 위치 수다. 매장 사진은 같은 12종의 서로 다른 사진 세 장씩이다. 기준을 정한 뒤 별도로 시험한 마지막 16장은 표 오른쪽에 표시했다. [사진 출처와 고정값](../scripts/fixtures/inventory-print-focus.json) · [공개 매장 사진](https://github.com/marcusklasson/GroceryStoreDataset/tree/fc80ba90f803d79d0383df52c5a4ac5de99ff6fc)
+
+| 같은 사진에 적용한 조건 | 전체 192곳 전 → 후 | 별도 검증 64곳 전 → 후 |
+| --- | --- | --- |
+| 원본 | 142 → 143 | 51 → 51 |
+| 약한 가우시안 흐림 (σ=1) | 85 → 85 | 31 → 31 |
+| 중간 가우시안 흐림 (σ=2) | 41 → 41 | 16 → 16 |
+| 강한 가우시안 흐림 (σ=4) | 20 → 0 | 9 → 0 |
+| 밝기를 원본의 9%로 줄임 | 0 → 0 | 0 → 0 |
+| 가로 방향 번짐 | 40 → 40 | 15 → 15 |
+
+실제 스캔 화면에 신라면컵 영상을 재생하자 앞면에서 5.09초, 표시 면 중앙에서 4.50초 만에 품명과 65 g이 표시됐다. 실제 OpenAI 응답 시간은 각각 3.68초, 3.52초였다. 두 파일의 해시는 이전 버전에서 앞면을 자동 포착하고 표시 면 아래쪽을 눌러 얻은 두 사진과 각각 일치했다. 오징어짬뽕 표시를 강하게 흐린 별도 촬영 대조에서는 기존 화면이 흐린 사진 한 장을 포착했고, 수정본은 기다렸다가 원래 선명한 장면으로 돌아왔을 때만 800×916 사진 한 장을 포착했다. 두 시험 모두 같은 카메라 트랙을 계속 사용했다. [농심 오징어짬뽕](https://www.hi-nongshim.net/product/detail.html?product_no=2668)
+
+`node scripts/benchmark-inventory-print-focus.mjs`로 세 묶음을 다시 비교할 수 있다. 이 실험은 카메라가 공급한 영상에서 언제 포착하는지를 측정했다. 중간 흐림이나 가로 번짐이 있어도 통과하는 위치가 남았다. 각 위치의 문자·바코드 판독률과 갤럭시 S26의 실제 근접 초점은 별도로 측정해야 한다. 같은 수정본은 단위 검사 2,251개(조건부 27개 제외), 인증 에뮬레이터의 AI 등록 흐름 12개와 Firestore 검사 17개, 로컬 PWA·성능·Hosting 빌드 검사를 통과했다.
+
 ## 제공 사진으로 확인한 결과
 
 참고 사진 중앙의 포장 표시 영역만 잘라 실제 OpenAI Responses API에 제출했다. 원본 사진은 저장소에 포함하지 않았다.
@@ -183,7 +204,7 @@ Android에서는 ‘카메라 설정 → 촬영 앱·파일 선택’에서 웹 
 
 별도 시험에서 실제 서버 판독 함수에 한국어 표시 두 장을 넣었다. 앞면의 가상 제품은 사과주스 500 ml·미국·2030.11.01, 다음 면은 오렌지주스 180 ml·브라질·2031.02.15였다. 필드 판독은 두 번째 제품의 값만 반환했고, 비교 함수는 서로 다른 제품이라고 판정했다. 빈 사진은 값을 반환하지 않았고, 날짜만 인쇄한 사진은 날짜 후보를 반환하고 소비기한을 비워 두었다. 농심 작은 컵 정면과 표시 사진에서는 4.01초에 같은 제품과 ‘신라면컵 65 g’이 확인됐다. [농심 신라면컵 표시](https://www.hi-nongshim.net/product/detail.html?product_no=2711)
 
-카메라를 켜고 읽는 과정도 따로 측정했다. 농심 작은 컵 정면과 포장 표시 사진을 800×1190 가상 카메라로 재생했다. 앱은 앞면에서 6.42초 만에 ‘辛라면 컵 65 g’을 표시했고, 패키지를 돌린 다음 글씨가 있는 표시 면 아래쪽을 누르자 4.54초 만에 ‘신라면컵 65 g’을 표시했다. 이 중 실제 서버 판독 함수의 응답 시간은 4.95초, 3.70초였다. 두 번 모두 같은 영상 트랙이 켜져 있었다. 정지한 앞면을 다시 비췄을 때와 두 번째 면의 어두운 붉은 글씨 중앙을 1.8초간 비췄을 때 추가 전송은 0건이었다. 실물 렌즈의 초점 거리와 창고 조명은 이 재생 시험에 포함하지 않았다.
+`b54f87c` 시점에 카메라를 켜고 읽는 과정도 따로 측정했다. 농심 작은 컵 정면과 포장 표시 사진을 800×1190 가상 카메라로 재생했다. 앱은 앞면에서 6.42초 만에 ‘辛라면 컵 65 g’을 표시했고, 패키지를 돌린 다음 글씨가 있는 표시 면 아래쪽을 누르자 4.54초 만에 ‘신라면컵 65 g’을 표시했다. 이 중 실제 서버 판독 함수의 응답 시간은 4.95초, 3.70초였다. 두 번 모두 같은 영상 트랙이 켜져 있었다. 정지한 앞면을 다시 비췄을 때와 두 번째 면의 어두운 붉은 글씨 중앙을 1.8초간 비췄을 때 추가 전송은 0건이었다. 실물 렌즈의 초점 거리와 창고 조명은 이 재생 시험에 포함하지 않았다.
 
 사진 대조 없이 기록된 필드만으로 재생한 12품목 교차 조합에서는 다른 제품 396쌍 모두 보류했지만, 같은 품목의 36쌍 중 자동으로 이어진 수가 2쌍에 그쳤다. 실제 사진 대조를 사용할 수 없을 때 직원 확인이 늘어나는 이유다. 오프라인 재현 명령은 `node --experimental-strip-types scripts/benchmark-inventory-product-vision.mjs`다.
 
@@ -253,7 +274,9 @@ Firestore 에뮬레이터 검사 16개에서 날짜 근거가 있는 요청의 �
 
 WAiNQ의 공개 클라이언트에서는 영상 탐지 상자, 선택 지점 기반 마스크, 마스크 안에 합성하는 그래픽을 확인했다. 조준·홀드 음과 포착 피드백은 사용자의 조작에 반응한다. 급식길에서는 글씨를 가리지 않도록 영상 위에는 작은 모서리만 기본 표시한다. ‘카메라 설정 → 글씨·포장 윤곽 표시’를 켜면 누른 부근의 실제 명암 경계가 움직임에 따라 나타난다. 이 효과는 포장 단위의 분할 마스크나 AI 품목 확정 표시로 사용하지 않는다. 실제 분석은 촬영 후, 등록 완료는 직원이 저장하고 서버가 응답한 뒤에 표시한다. [WAiNQ](https://wainq.bang.kim/) · [공개 클라이언트 번들](https://wainq.bang.kim/assets/index-BxpBU3qy.js)
 
-네이버의 스코픽은 이미지 정보와 주변 텍스트를 결합한다. 네이버는 과자 사진에서 일치하는 상품 데이터를 찾으면 제조사와 브랜드 등을 상품 카드에 표시하는 사례도 공개했다. [네이버 상품·문자 인식 기술 소개](https://navercorp.com/media/pressReleasesDetail?seq=29823) Google Lens도 시각 검색을 상품 카탈로그와 연결한다. Google ML Kit Object Detection은 프레임 안의 물체 위치와 추적 ID, 선택적인 분류를 제공한다. 초점 제어는 카메라 API가 담당한다. 급식길에서는 대상 힌트와 사내 후보를 연결하고, 정확한 제품명이 보이지 않을 때 추가 면을 촬영할 수 있게 했다. Scandit의 여러 필드를 모으는 흐름, Google의 문자 인식 입력 화질 가이드도 참고했다. [네이버 스코픽 기술 소개](https://navercorp.com/media/pressReleasesDetail?seq=29565) · [Google Lens](https://blog.google/products-and-platforms/products/shopping/visual-search-lens-shopping/) · [ML Kit 물체 탐지](https://developers.google.com/ml-kit/vision/object-detection/android) · [ML Kit 문자 인식](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) · [Scandit Label Capture](https://docs.scandit.com/sdks/android/label-capture/advanced/)
+네이버는 촬영한 대상에서 상품을 찾아 상품 이미지와 비교하는 쇼핑렌즈, 이미지와 텍스트를 함께 검색하는 옴니서치를 공개했다. 과자 사진과 일치하는 상품을 찾으면 제조사·브랜드 등을 상품 카드에 표시한다. [네이버 쇼핑렌즈 개발 설명](https://navercorp.com/media/pressReleasesDetail?seq=29643) · [네이버 상품 인식 사례](https://navercorp.com/media/pressReleasesDetail?seq=29823) · [네이버 멀티모달 검색 기술](https://navercorp.com/media/pressReleasesDetail?seq=30763)
+
+Google Lens도 시각 검색을 상품 카탈로그와 연결한다. Google ML Kit Object Detection은 프레임 안의 물체 위치와 추적 ID, 선택적인 분류를 제공한다. 초점 제어는 카메라 API가 담당한다. 급식길에서는 대상 힌트와 사내 후보를 연결하고, 정확한 제품명이 보이지 않을 때 추가 면을 촬영할 수 있게 했다. Scandit의 여러 필드를 모으는 흐름, Google의 문자 인식 입력 화질 가이드도 참고했다. [Google Lens](https://blog.google/products-and-platforms/products/shopping/visual-search-lens-shopping/) · [ML Kit 물체 탐지](https://developers.google.com/ml-kit/vision/object-detection/android) · [ML Kit 문자 인식](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) · [Scandit Label Capture](https://docs.scandit.com/sdks/android/label-capture/advanced/)
 
 ## 재현과 현장 인수
 

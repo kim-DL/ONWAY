@@ -1,14 +1,14 @@
 import { expect, it, vi } from "vitest";
 import { edgeDetail, focusRegion, sameFaceSample, sampleFocusPatch } from "./capture-focus";
 import { frameArea } from "./camera-frame";
-import { newVideoFrame } from "./live-focus-sample";
+import { newVideoFrame, sampleLiveLabel } from "./live-focus-sample";
 import { centerRegion, dragRegion, resizeRegion } from "./region-geometry";
 import { paintFocusEdges } from "./focus-guide";
 
-function bars(width: number, height: number, sharp: boolean) {
+function bars(width: number, height: number, sharp: boolean, halfPeriod = 12) {
   const data = new Uint8ClampedArray(width * height * 4);
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    const wave = Math.sin(x * Math.PI / 12);
+    const wave = Math.sin(x * Math.PI / halfPeriod);
     const level = sharp ? wave > 0 ? 200 : 30 : 115 + wave * 85;
     const i = (y * width + x) * 4;
     data[i] = data[i + 1] = data[i + 2] = level; data[i + 3] = 255;
@@ -71,6 +71,41 @@ it("draws the selected package's visible perimeter detail and keeps its text and
     expect(x < 74 || x > 102 || y < 27 || y > 69).toBe(true);
   }
   expect(highlighted).toBeGreaterThan(0);
+});
+
+it("checks the original strokes at the tapped point without changing the area used for motion", () => {
+  const width = 128, height = 96;
+  const wide = { data: bars(width, height, false), width, height };
+  const native = { data: new Uint8ClampedArray(wide.data.length), width, height };
+  for (let i = 0; i < native.data.length; i += 4) {
+    const value = Math.floor((i / 4 % width) / 3) % 2 ? 192 : 28;
+    native.data.set([value, value, value, 255], i);
+  }
+  const ctx = { canvas: { width, height }, drawImage: vi.fn(), getImageData: vi.fn().mockReturnValueOnce(wide).mockReturnValue(native) };
+  const video = { videoWidth: 800, videoHeight: 1200 } as HTMLVideoElement;
+  const point = { x: .95, y: .1 };
+  const area = { left: .70, top: .15, width: .25, height: .35 };
+  const sample = () => sampleLiveLabel(ctx as unknown as CanvasRenderingContext2D, video, point, area);
+  const reading = sample();
+  expect(reading.quality).toBe("clear");
+  expect(reading.patch).toBe(wide);
+  const [left, top, w, h] = reading.region;
+  const [, x, y, nw, nh] = ctx.drawImage.mock.lastCall!;
+  expect([nw, nh]).toEqual([width, height]);
+  expect(x).toBeGreaterThanOrEqual(left);
+  expect(y).toBeGreaterThanOrEqual(top);
+  expect(x + nw).toBeLessThanOrEqual(left + w);
+  expect(y + nh).toBeLessThanOrEqual(top + h);
+
+  ctx.getImageData.mockReturnValue(wide);
+  expect(sample().quality).toBe("soft");
+  // The label can also look sharp only after downsampling. A blank centre supplies no such evidence.
+  const softened = { data: bars(width, height, false, 32), width, height };
+  ctx.getImageData.mockReturnValueOnce(native).mockReturnValue(softened);
+  expect(sample().quality).toBe("soft");
+  const blank = { data: new Uint8ClampedArray(native.data.length), width, height };
+  ctx.getImageData.mockReturnValueOnce(native).mockReturnValue(blank);
+  expect(sample().quality).toBe("clear");
 });
 
 it("distinguishes fine type from softened edges at the same sampling scale", () => {
