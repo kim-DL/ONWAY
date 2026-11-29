@@ -70,6 +70,8 @@ try {
   writeFileSync(join(functionsRoot, "lib", "inventory-e2e-index.js"), [
     'export { employeeLogin, employeeLogout } from "./auth/callables.js";',
     'export { activateAdminSession, getAdminWorkspace } from "./admin/callables.js";',
+    // Staff first enter the customer workspace before switching to inventory.
+    'export { listCustomers } from "./customer/callables.js";',
     'export { acknowledgeInventoryInbox } from "./inventory/notice-delivery.js";',
     'export { analyzeInventoryProductLabel, lookupInventoryBarcode, bindInventoryProductBarcode, searchInventoryFoodProducts, recordInventoryRegistrationOutcome } from "./inventory/scan-callables.js";',
     'export { assignInventoryNoticeRecipient, setInventoryNoticePreference } from "./inventory/callables.js";',
