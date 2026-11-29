@@ -88,6 +88,40 @@ describe("inventory scan evidence", () => {
     expect(read("2028.02.16", { expiry: { value: "2028-02-16", quote: "제조일 2028.02.16" } })).not.toHaveProperty("expiryMark");
     expect(read("2028.02.16", { expiry: { value: "2028-02-16", quote: "소비기한 2028.02.16" } })).not.toHaveProperty("expiryMark");
   });
+  it("accepts a Korean until stamp with a short year and trailing production marks", () => {
+    const date = "2027-05-03";
+    for (const line of ["27.05.03 까지 Z0 F2", "27.05.03 까지 20 F2", "27.05.03 까지", "2027.05.03 까지 F1"]) {
+      const { expiryMark } = readLabelResponse(raw({ kind: "single", expiryMark: line }));
+      expect(expiryMark, line).toEqual({ kind: "stamp", value: date, quote: line.split("까지")[0] + "까지" });
+      const explicit = readLabelResponse(raw({ kind: "single", expiry: { value: date, quote: line } }));
+      expect(explicit.expiry?.value, line).toBe(date);
+    }
+    for (const line of ["제조일 27.05.03 까지 F2", "27.05.03 까지 27.06.03", "27.05.03 까지 LOT 270503",
+      "27.05.03 까지 MFG", "27.02.30 까지 F2", "27.05.03 Z0 F2", "03/05/07까지", "27.05.03 까지 20270504"]) {
+      expect(readLabelResponse(raw({ kind: "single", expiryMark: line })), line).not.toHaveProperty("expiryMark");
+      expect(readLabelResponse(raw({ kind: "single", expiry: { value: date, quote: line } })).expiry, line).toBeNull();
+    }
+    expect(readLabelResponse(raw({ kind: "single", expiry: { value: "2027-05-08", quote: "27.05.03 까지 F2" } })).expiry).toBeNull();
+  });
+  it("keeps the printed ingredient and its countries together in the existing origin field", () => {
+    const ingredientOrigins = ["밀:미국산,호주산", "팜유(말레이시아산)", "쌀:국산", "고춧가루(국산)", "쌀:국산"];
+    const read = (extra = {}) => readLabelResponse(raw({ kind: "single", ingredientOrigins, ...extra }));
+    expect(read().origin).toEqual({
+      value: "원재료: 밀(미국산, 호주산) · 팜유(말레이시아산) · 쌀(국산) · 고춧가루(국산)",
+      quote: ingredientOrigins.slice(0, 4).join(" / "),
+    });
+    const product = { value: "대한민국", quote: "제조국: 대한민국" };
+    expect(read({ origin: product }).origin).toEqual(product);
+    expect(read({ origin: { value: "국산", quote: "쌀:국산" } }).origin?.value).toContain("쌀(국산)");
+    expect(read({ origin: { value: "쌀:국산", quote: "원산지: 쌀:국산" }, ingredientOrigins: ["소맥분(밀:미국산,호주산)"] }).origin?.value).toBe("원재료: 밀(미국산, 호주산)");
+    expect(read({ kind: "multiple" }).origin).toBeNull();
+    for (const quote of ["원재료명:국산", "미국산,호주산", "제조원(국산)", "제조원: 서울특별시", "산도조절제(구연산)", "쌀(국산, 70%)"]) {
+      expect(read({ ingredientOrigins: [quote] }).origin, quote).toBeNull();
+    }
+    const long = read({ ingredientOrigins: Array.from({ length: 35 }, (_, i) => "시험원료" + i + "(프랑스산)") });
+    expect(labelReadingSchema.safeParse(long).success).toBe(true);
+    expect(long.origin?.value).toMatch(/\(프랑스산\) 등$/u);
+  });
   it("serves only optional reading fields understood by each app version", () => {
     const reading = readLabelResponse(raw({ kind: "single", expiryMark: "2028.02.16", visual: { name: "라면", clues: "라면 그림" } }));
     const printed = labelReadingSchema.omit({ visual: true, expiryMark: true });
