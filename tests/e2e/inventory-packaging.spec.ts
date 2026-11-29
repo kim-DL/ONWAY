@@ -59,12 +59,20 @@ test("historical product can edit packaging but retains locked stock unit", asyn
 
 test("issue calculates boxes, permits a one-time pack size and rejects excess stock", async ({ page }) => {
   await open(page, "출고");
-  await expect(page.getByLabel("박스당 수량")).toHaveValue("10");
-  await page.getByLabel("박스 수", { exact: true }).fill("5");
+  const boxes = page.getByLabel("박스 수", { exact: true });
+  const loose = page.getByRole("spinbutton", { name: "낱개", exact: true });
+  const packSize = page.getByLabel("박스당 수량");
+  await expect(packSize).toHaveValue("10");
+  await boxes.fill("5");
   await expect(page.getByRole("button", { name: "출고 기록", exact: true })).toBeDisabled();
-  await page.getByLabel("박스 수", { exact: true }).fill("3");
-  await page.getByLabel("박스당 수량").fill("12");
-  await page.getByRole("spinbutton", { name: "낱개", exact: true }).fill("2");
+  await boxes.fill("3");
+  await boxes.press("Tab");
+  await expect(loose).toBeFocused();
+  await loose.fill("2");
+  await expect(page.locator("output")).toContainText("총 32 봉");
+  await loose.press("Tab");
+  await expect(packSize).toBeFocused();
+  await packSize.fill("12");
   await expect(page.locator("output")).toContainText("총 38 봉");
   await page.getByRole("button", { name: "출고 기록", exact: true }).click();
   await expect.poll(() => saved(page)).toMatchObject({ quantity: 38, packageQuantity: { boxes: 3, unitsPerBox: 12, loose: 2 } });
@@ -102,7 +110,8 @@ test("invalid calculations cannot submit and mobile widths remain usable", async
     await page.setViewportSize({ width, height: 844 });
     await expect(page.locator("output")).toContainText("총 32 봉");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    for (const title of ["박스 수", "박스당 수량", "낱개"]) {
+    const frames = [];
+    for (const title of ["박스 수", "낱개", "박스당 수량"]) {
       const field = page.getByLabel(title, { exact: true });
       const bounds = await field.boundingBox();
       expect(bounds!.height).toBeGreaterThanOrEqual(44);
@@ -111,7 +120,7 @@ test("invalid calculations cannot submit and mobile widths remain usable", async
         const frame = input.parentElement!.getBoundingClientRect();
         const suffix = input.nextElementSibling!.getBoundingClientRect();
         const value = input.getBoundingClientRect();
-        return { align: getComputedStyle(input).textAlign, width: frame.width,
+        return { align: getComputedStyle(input).textAlign, width: frame.width, left: frame.left, right: frame.right,
           inside: suffix.left >= value.right && suffix.right <= frame.right,
           centered: Math.abs((suffix.top + suffix.bottom) / 2 - (frame.top + frame.bottom) / 2) < 1 };
       });
@@ -119,7 +128,11 @@ test("invalid calculations cannot submit and mobile widths remain usable", async
       expect(layout.width).toBeGreaterThan(65);
       expect(layout.inside).toBe(true);
       expect(layout.centered).toBe(true);
+      frames.push(layout);
     }
+    const countGap = frames[1]!.left - frames[0]!.right;
+    expect(countGap).toBeGreaterThan(0);
+    expect(frames[2]!.left - frames[1]!.right).toBeGreaterThan(countGap);
     mkdirSync("output/inventory-box-quantity", { recursive: true });
     await page.screenshot({ path: `output/inventory-box-quantity/calculator-${width}-${testInfo.project.name}.png` });
   }

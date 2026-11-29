@@ -59,8 +59,8 @@ export function QuantityFields({ product, value, onChange, disabled, minimum = 0
     </label> : <>
       <div className={formStyles.packageGrid}>
         {([{ key: "boxes", title: "박스 수", suffix: "박스", max: INVENTORY_MAX_QUANTITY },
-          { key: "unitsPerBox", title: "박스당 수량", suffix: `${unit}/박스`, max: 1_000_000 },
-          { key: "loose", title: "낱개", suffix: unit, max: INVENTORY_MAX_QUANTITY }] as const).map(({ key, title, suffix, max }) =>
+          { key: "loose", title: "낱개", suffix: unit, max: INVENTORY_MAX_QUANTITY },
+          { key: "unitsPerBox", title: "박스당 수량", suffix: `${unit}/박스`, max: 1_000_000 }] as const).map(({ key, title, suffix, max }) =>
           <label key={key} className={styles.field}>{title}<div className={formStyles.packageInput}>
             <input aria-label={title} type="number" inputMode="numeric" min={key === "unitsPerBox" ? 1 : 0} max={max} step={1}
               required={key === "unitsPerBox"} placeholder={key === "unitsPerBox" ? "미등록" : "0"} value={parts[key]}
