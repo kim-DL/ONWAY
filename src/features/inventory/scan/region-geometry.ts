@@ -1,4 +1,4 @@
-import type { PhotoRegion } from "./camera-frame";
+import type { PhotoRegion } from "./photo-frame";
 type Point = { x: number; y: number };
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
 

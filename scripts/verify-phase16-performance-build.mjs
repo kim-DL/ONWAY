@@ -213,36 +213,22 @@ const inventoryPanZoomStylesheetRawBytes = inventoryPanZoomStylesheets.reduce((s
 const inventoryPanZoomStylesheetGzipBytes = inventoryPanZoomStylesheets.reduce((sum, asset) => sum + asset.gzipBytes, 0);
 const scanEntry = dynamicEntries.find(entry => entry.boundary.endsWith("/scan/registration"));
 const regionEntry = dynamicEntries.find(entry => entry.boundary.endsWith("/region") && entry.boundary.includes("scan"));
+const expiryPhotoEntry = dynamicEntries.find(entry => entry.boundary.endsWith("/scan/read-expiry-photo"));
 const decoderEntry = dynamicEntries.find(entry => entry.boundary.endsWith("/camera-zxing"));
-const lensEntry = dynamicEntries.find(entry => entry.boundary.endsWith("/camera-lens"));
+const retiredCameraTools = ["capture-focus","live-focus-sample","focus-guide","live-target","package-tracking","live-read","camera-options","lens-details","frozen-preview","camera-lens"];
 const scanTools = [
-  { name: "capture-focus", js: 1152, css: 0, gzipCss: 0 },
-  { name: "live-focus-sample", js: 1536, css: 0, gzipCss: 0 },
-  { name: "focus-guide", js: 2560, css: 400, gzipCss: 300 },
-  // Only a live camera can request a product range. Its controls and graphics wait for the selection.
-  { name: "live-target", js: 1440, css: 960, gzipCss: 512 },
-  { name: "package-tracking", js: 1280, css: 0, gzipCss: 0 },
-  { name: "live-read", js: 3072, css: 624, gzipCss: 352 },
   { name: "suggestions", js: 1216, css: 0, gzipCss: 0 },
-  { name: "camera-options", js: 1152, css: 0, gzipCss: 0 },
-  { name: "lens-details", js: 1280, css: 0, gzipCss: 0 },
-  { name: "frozen-preview", js: 1400, css: 520, gzipCss: 320 },
   { name: "catalog-review", js: 1400, css: 0, gzipCss: 0 },
   { name: "internal-matches", js: 2240, css: 0, gzipCss: 0 },
 ].map(tool => ({ ...tool, entry: dynamicEntries.find(entry => entry.boundary.includes("scan") && entry.boundary.endsWith("/" + tool.name)) }));
 const scanToolAssets = new Set(scanTools.flatMap(tool => tool.entry?.files ?? []));
 const regionAssets = new Set(regionEntry?.files);
 const regionStylesheets = stylesheets.filter(asset => regionAssets.has(asset.asset));
-const lensAssets = new Set(lensEntry?.files);
-const lensStylesheets = stylesheets.filter(asset => lensAssets.has(asset.asset));
 const scanAssets = new Set(scanEntry?.files);
 const scanStylesheets = stylesheets.filter(asset => scanAssets.has(asset.asset));
 const jsGzip = files => (files ?? []).filter(file => file.endsWith(".js")).reduce((sum, file) => sum + sizeAsset(file).gzipBytes, 0);
 const scanJavascriptGzipBytes = jsGzip(scanEntry?.files);
 const regionJavascriptGzipBytes = jsGzip(regionEntry?.files);
-const lensJavascriptGzipBytes = jsGzip(lensEntry?.files);
-const lensStylesheetRawBytes = lensStylesheets.reduce((sum, asset) => sum + asset.rawBytes, 0);
-const lensStylesheetGzipBytes = lensStylesheets.reduce((sum, asset) => sum + asset.gzipBytes, 0);
 const decoderJavascriptGzipBytes = jsGzip(decoderEntry?.files);
 const inventoryManufacturerEntries = dynamicEntries.filter((entry) => entry.boundary.endsWith("/inventory-manufacturer-picker"));
 const inventoryManufacturerFieldEntries = dynamicEntries.filter((entry) => entry.boundary.endsWith("/inventory-manufacturer-field"));
@@ -288,7 +274,7 @@ const loginStylesheets = stylesheets.filter((asset) => loginEntry?.files.include
 const loginStylesheetAssets = new Set(loginStylesheets.map((asset) => asset.asset));
 const loginCssRawBytes = loginStylesheets.reduce((sum, asset) => sum + asset.rawBytes, 0);
 const loginCssGzipBytes = loginStylesheets.reduce((sum, asset) => sum + asset.gzipBytes, 0);
-const legacyStylesheets = stylesheets.filter((asset) => !noticeAssets.has(asset.asset) && !galleryAssets.includes(asset.asset) && !loginStylesheetAssets.has(asset.asset) && !customerAssetNames.has(asset.asset) && !deliveryPhotoAssetNames.has(asset.asset) && !deliveryPhotoFieldAssetNames.has(asset.asset) && !deliveryPhotoHistoryStylesheetAssets.has(asset.asset) && !deliveryPhotoHistoryDatesStylesheetAssets.has(asset.asset) && !adminInterfaceAssets.has(asset.asset) && !pinChangeAssets.has(asset.asset) && !photoMorphAssets.has(asset.asset) && !scanAssets.has(asset.asset) && !scanToolAssets.has(asset.asset) && !lensAssets.has(asset.asset) && !regionAssets.has(asset.asset) && !inventoryAssetNames.has(asset.asset) && !inventoryManufacturerAssetNames.has(asset.asset) && !inventoryPanZoomAssets.has(asset.asset));
+const legacyStylesheets = stylesheets.filter((asset) => !noticeAssets.has(asset.asset) && !galleryAssets.includes(asset.asset) && !loginStylesheetAssets.has(asset.asset) && !customerAssetNames.has(asset.asset) && !deliveryPhotoAssetNames.has(asset.asset) && !deliveryPhotoFieldAssetNames.has(asset.asset) && !deliveryPhotoHistoryStylesheetAssets.has(asset.asset) && !deliveryPhotoHistoryDatesStylesheetAssets.has(asset.asset) && !adminInterfaceAssets.has(asset.asset) && !pinChangeAssets.has(asset.asset) && !photoMorphAssets.has(asset.asset) && !scanAssets.has(asset.asset) && !scanToolAssets.has(asset.asset) && !regionAssets.has(asset.asset) && !inventoryAssetNames.has(asset.asset) && !inventoryManufacturerAssetNames.has(asset.asset) && !inventoryPanZoomAssets.has(asset.asset));
 const legacyStylesheetRawBytes = legacyStylesheets.reduce((sum, asset) => sum + asset.rawBytes, 0);
 const legacyStylesheetGzipBytes = legacyStylesheets.reduce((sum, asset) => sum + asset.gzipBytes, 0);
 const customerStylesheetRawBytes = customerStylesheets.reduce((sum, asset) => sum + asset.rawBytes, 0);
@@ -374,6 +360,8 @@ for (const asset of [...scanAssets, ...decoderEntry.files]) {
     "the scan UI and decoder must load after the inventory workspace");
 }
 assertBudget(decoderEntry.files.every(file => !scanAssets.has(file)), "barcode fallback must load only after capture");
+assertBudget(expiryPhotoEntry && expiryPhotoEntry.files.every(file => !initialAssets.has(file) && !inventoryWorkspaceAssetNames.has(file) && !decoderEntry.files.includes(file)),
+  "expiry photo reading must stay outside the initial app, inventory list and barcode decoder");
 for (const tool of scanTools) {
   assertBudget(tool.entry && tool.entry.files.every(file => !initialAssets.has(file) && !initialStylesheets.has(file)
     && !scanAssets.has(file) && !inventoryWorkspaceAssetNames.has(file)
@@ -383,14 +371,8 @@ for (const tool of scanTools) {
   assertBudget(jsGzip(tool.entry.files) <= tool.js && css.reduce((n, f) => n + f.rawBytes, 0) <= tool.css
     && css.reduce((n, f) => n + f.gzipBytes, 0) <= tool.gzipCss, `scan tool ${tool.name} exceeds its separate budget`);
 }
-// Gesture audio, the hold shutter and visual candidates load only on opening the scanner.
-// Lens controls load only for a live track. A permission failure or an album photo does not need them.
-assertBudget(lensEntry && lensStylesheets.length > 0 && lensEntry.files.every(file =>
-  !initialAssets.has(file) && !initialStylesheets.has(file) && !inventoryWorkspaceAssetNames.has(file) && !scanAssets.has(file)
-  && dynamicEntries.filter(entry => entry.files.includes(file)).every(entry => entry === lensEntry)), "live lens controls must stay exclusive to the camera track");
-const liveLensBudget = 2.75 * 1024;
-assertBudget(lensJavascriptGzipBytes <= liveLensBudget && lensStylesheetRawBytes <= 2 * 1024 && lensStylesheetGzipBytes <= 768,
-  `live lens controls exceed their budget: JS ${lensJavascriptGzipBytes}B gzip, CSS ${lensStylesheetRawBytes}B raw / ${lensStylesheetGzipBytes}B gzip`);
+assertBudget(retiredCameraTools.every(name => !dynamicEntries.some(entry => entry.boundary.endsWith("/" + name))),
+  "retired live camera controls must stay out of the app");
 assertBudget(regionEntry && regionEntry.files.every(file => !scanAssets.has(file) && !initialAssets.has(file) && !initialStylesheets.has(file)
   && dynamicEntries.filter(entry => entry.files.includes(file)).every(entry => entry === regionEntry)), "field region picker must remain deferred");
 assertBudget(regionStylesheets.length > 0 && regionStylesheets.reduce((sum, file) => sum + file.rawBytes, 0) <= 1024
@@ -446,7 +428,7 @@ for (const asset of photoMorphStylesheets) {
   assertBudget(owners.length === 4 && photoViewerEntries.every((entry) => owners.includes(entry)),
     "photo transition CSS must load only with the four approved photo viewers");
 }
-const stylesheetPartitions = [...loginStylesheets, ...legacyStylesheets, ...customerStylesheets, ...deliveryPhotoStylesheets, ...deliveryPhotoFieldStylesheets, ...galleryStylesheets, ...noticeStylesheets, ...deliveryPhotoHistoryStylesheets, ...deliveryPhotoHistoryDatesStylesheets, ...adminInterfaceStylesheets, ...pinChangeStylesheets, ...photoMorphStylesheets, ...inventoryStylesheets, ...inventoryManufacturerStylesheets, ...inventoryPanZoomStylesheets, ...scanStylesheets, ...lensStylesheets, ...regionStylesheets, ...stylesheets.filter(asset => scanToolAssets.has(asset.asset))];
+const stylesheetPartitions = [...loginStylesheets, ...legacyStylesheets, ...customerStylesheets, ...deliveryPhotoStylesheets, ...deliveryPhotoFieldStylesheets, ...galleryStylesheets, ...noticeStylesheets, ...deliveryPhotoHistoryStylesheets, ...deliveryPhotoHistoryDatesStylesheets, ...adminInterfaceStylesheets, ...pinChangeStylesheets, ...photoMorphStylesheets, ...inventoryStylesheets, ...inventoryManufacturerStylesheets, ...inventoryPanZoomStylesheets, ...scanStylesheets, ...regionStylesheets, ...stylesheets.filter(asset => scanToolAssets.has(asset.asset))];
 assertBudget(stylesheetPartitions.length === stylesheets.length && new Set(stylesheetPartitions.map((asset) => asset.asset)).size === stylesheets.length,
   "every stylesheet must be accounted for exactly once across feature and shared budgets");
 assertBudget(adminInterfaceStylesheets.length === 1, "admin interface must retain its isolated CSS module");
@@ -664,9 +646,6 @@ const report = {
     inventoryStylesheetGzipBytes: 7 * 1024,
     inventoryJavascriptGzipBytes: 25.75 * 1024,
     scanJavascriptGzipBytes: scanBudget,
-    lensJavascriptGzipBytes: liveLensBudget,
-    lensStylesheetRawBytes: 2 * 1024,
-    lensStylesheetGzipBytes: 768,
     regionJavascriptGzipBytes: reviewRegionBudget,
     decoderJavascriptGzipBytes: 16 * 1024,
     inventoryViewerJavascriptGzipBytes: 2.25 * 1024,
@@ -721,9 +700,6 @@ const report = {
     inventoryStylesheetGzipBytes,
     inventoryJavascriptGzipBytes,
     scanJavascriptGzipBytes,
-    lensJavascriptGzipBytes,
-    lensStylesheetRawBytes,
-    lensStylesheetGzipBytes,
     regionJavascriptGzipBytes,
     decoderJavascriptGzipBytes,
     inventoryWorkspaceJavascriptGzipBytes,

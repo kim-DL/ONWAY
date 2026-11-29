@@ -1,7 +1,7 @@
 import { labelReadingSchema, scanReferenceMaxBytes } from "@/domain/inventory-scan";
 import { inventoryPhotoBase64 } from "../inventory-photo-picker";
 import { callInventory } from "../inventory-repository";
-import { encodeScanFrame, frameFromFile } from "./camera-frame";
+import { encodeScanFrame, frameFromFile } from "./photo-frame";
 
 const prepared = new WeakMap<File, Promise<string | undefined>>();
 

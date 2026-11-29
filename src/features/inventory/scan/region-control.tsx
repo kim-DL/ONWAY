@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import type { PhotoRegion } from "./camera-frame";
+import type { PhotoRegion } from "./photo-frame";
 import { centerRegion, dragRegion, resizeRegion } from "./region-geometry";
 
 function pointerPoint(event: PointerEvent<HTMLButtonElement>) {

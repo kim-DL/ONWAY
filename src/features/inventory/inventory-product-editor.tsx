@@ -33,6 +33,7 @@ export function InventoryProductEditorImpl({ product, location, canCreateManufac
   const [photoBusy, setPhotoBusy] = useState(false);
   const [scanLinks, setScanLinks] = useState<ScanBarcodeLink[]>([]);
   const [scanBlocked, setScanBlocked] = useState(false);
+  const [readingExpiry, setReadingExpiry] = useState(false);
   const [printedMaker, setPrintedMaker] = useState("");
   const [makerQuery, setMakerQuery] = useState<string | null>(null);
   const [edits] = useState(() => {
@@ -104,7 +105,7 @@ export function InventoryProductEditorImpl({ product, location, canCreateManufac
   function selectPreset(key: "origin" | "specification" | "unitLabel", value: string | null) { setFocusCustom(value === null ? key : null); set(key, value ?? ""); }
   const customInput = (label: string, key: "origin" | "specification" | "unitLabel", maxLength = 200, required = false) => <label className={styles.field}>{label}<input autoFocus={focusCustom === key} required={required} maxLength={maxLength} value={draft[key]} onChange={(event) => set(key, event.target.value)} disabled={busy || key === "unitLabel" && !!product?.hasHistory} /></label>;
   async function submit(event: FormEvent) {
-    event.preventDefault(); if (busy || scanBlocked) return;
+    event.preventDefault(); if (busy || scanBlocked || readingExpiry) return;
     setValidationError("");
     if (!product && (!Number.isSafeInteger(initialQuantity) || initialQuantity < 1 || initialQuantity > INVENTORY_MAX_QUANTITY)) { setValidationError("초기 수량을 1 이상의 정수로 입력해주세요."); return; }
     if (!product && !validLotDraft(initialLot)) { setValidationError(initialLot.expiryState === "dated" ? "첫 유통기한에 실제 날짜를 YYYY-MM-DD로 입력해주세요." : "유통기한 정보를 확인해주세요."); return; }
@@ -127,7 +128,7 @@ export function InventoryProductEditorImpl({ product, location, canCreateManufac
   return <BottomSheet open title={product ? "품목 정보 수정" : scanPanel ? "AI 스캔 등록" : "새 품목 등록"} onClose={close} dismissible={!busy}>
     {ready ? <>
     <form id={id} onSubmit={submit} className={`${styles.sheet} ${formStyles.productForm}`} aria-busy={busy}>
-      {scanPanel ? scanPanel({ draft, lot: initialLot, file, busy, links: scanLinks, setLinks: setScanLinks, apply: applyScan,
+      {scanPanel ? scanPanel({ draft, lot: initialLot, file, busy: busy || readingExpiry, links: scanLinks, setLinks: setScanLinks, apply: applyScan,
         setPhoto: setFile, blockSave: setScanBlocked }) : <InventoryPhotoPicker product={product} file={file} removed={removed} disabled={action.busy} onBusyChange={setPhotoBusy} onChange={(next, remove) => { setFile(next); setRemoved(remove); }} />}
       <div className={formStyles.productSection}>
       <label className={styles.field}>품목명 <span className={styles.required}>필수</span><input required maxLength={200} value={draft.name} onChange={(event) => set("name", event.target.value)} disabled={busy} autoComplete="off" /></label>
@@ -146,12 +147,12 @@ export function InventoryProductEditorImpl({ product, location, canCreateManufac
           onChange={(event) => { set("boxPackSize", event.target.value === "" ? null : event.target.valueAsNumber); if (initialPackages) { setInitialQuantity(Number.NaN); setInitialPackages(undefined); } }} /><span>{draft.unitLabel || "기준 단위"}</span></div>
         <small id={`${id}-pack-help`} className={formStyles.packageHelp}>한 박스에 들어 있는 {draft.unitLabel || "기준 단위"} 수를 입력하세요. 모르면 비워두고 나중에 등록할 수 있어요.</small>
       </label>
-      {!product ? <><LotFields draft={initialLot} onChange={lot => { if (lot.expiryState !== initialLot.expiryState || lot.expiryDate !== initialLot.expiryDate) edits.mark("expiry"); setInitialLot(lot); }} disabled={busy} dateLabel="첫 유통기한 날짜" compact /><hr className={formStyles.divider} /><QuantityFields product={draft} key={scanPanel ? [draft.unitLabel, draft.boxPackSize].join("-") : draft.boxPackSize ?? "unknown"} value={initialQuantity} onChange={(total, packages) => { setInitialQuantity(total); setInitialPackages(packages); }} disabled={busy} minimum={1} label="초기 수량 (필수)" /></> : null}
+      {!product ? <><LotFields onReadingChange={setReadingExpiry} draft={initialLot} onChange={lot => { if (lot.expiryState !== initialLot.expiryState || lot.expiryDate !== initialLot.expiryDate) edits.mark("expiry"); setInitialLot(lot); }} disabled={busy} dateLabel="첫 유통기한 날짜" compact /><hr className={formStyles.divider} /><QuantityFields product={draft} key={scanPanel ? [draft.unitLabel, draft.boxPackSize].join("-") : draft.boxPackSize ?? "unknown"} value={initialQuantity} onChange={(total, packages) => { setInitialQuantity(total); setInitialPackages(packages); }} disabled={busy} minimum={1} label="초기 수량 (필수)" /></> : null}
       <details><summary className={styles.label}>참고 메모 (선택)</summary><label className={styles.field}>메모<textarea maxLength={2000} rows={2} value={draft.note} onChange={(event) => set("note", event.target.value)} disabled={busy} /></label></details>
       </div>
       {validationError ? <p role="alert" className={styles.error}>{validationError}</p> : null}
       {action.error ? <p role="alert" className={styles.error}>{action.error}</p> : null}
-    </form><FormFooter id={id} busy={busy} disabled={scanBlocked} onClose={close} label={product ? "변경 저장" : "품목 등록"} />
+    </form><FormFooter id={id} busy={busy} disabled={scanBlocked || readingExpiry} onClose={close} label={product ? "변경 저장" : "품목 등록"} />
     {specificationPicker ? <BottomSheet open title="규격 선택" onClose={() => setSpecificationPicker(false)}><PresetChoices label="규격" presets={SPECIFICATION_PRESETS} selected={isCustom("specification", SPECIFICATION_PRESETS) ? null : draft.specification} disabled={busy} onSelect={(value) => { selectPreset("specification", value); setSpecificationPicker(false); }} /></BottomSheet> : null}
     </> : <p role="status" className={`${styles.sheet} ${styles.muted}`}>품목 입력 화면 여는 중</p>}
   </BottomSheet>;

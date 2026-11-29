@@ -1,7 +1,8 @@
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { formatInventoryDateInput, InventoryDateField, inventoryCalendarDays, isInventoryInputDate, shiftInventoryDate, shiftInventoryMonth } from "./inventory-date-field";
+import { formatInventoryDateInput, InventoryDateField, isInventoryInputDate } from "./inventory-date-field";
+import { inventoryCalendarDays, shiftInventoryDate, shiftInventoryMonth } from "./inventory-date-calendar";
 
 describe("inventory direct date and calendar", () => {
   it.each(["2024-02-29", "2000-02-29", "2026-04-30", "0001-01-01", "9999-12-31"])("accepts an exact valid date %s", (value) => expect(isInventoryInputDate(value)).toBe(true));

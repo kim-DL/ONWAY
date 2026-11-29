@@ -27,7 +27,6 @@ import {
 } from "./inventory-workspace-snapshot";
 import { INVENTORY_OFFLINE_DRAFT_MESSAGE, useInventoryConnection } from "./use-inventory-connection";
 import { InventoryProductEditor, InventorySettingsForm, OpeningInventoryForm } from "./inventory-forms";
-import { primeScanSound } from "./scan/audio-gesture";
 import { InventoryGlassLens } from "./inventory-glass-lens";
 import { InventoryNoticeStockSync } from "@/features/inventory-notices/inventory-notices";
 import { scheduleInventoryProductEditorPreload } from "./inventory-editor-loader";
@@ -366,7 +365,7 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
     </div>
     {context?.canWrite ? <div className={styles.stickyActions} role="group" aria-label="새 품목 등록 방식">
       <GlassButton disabled={!online} onClick={() => setEditorOpen(true)}>{online && <InventoryGlassLens />}<Icon name="plus" size={16} />직접 입력</GlassButton>
-      <GlassButton variant="primary" disabled={!online} onClick={() => { primeScanSound(); setEditorOpen("scan"); }}><Icon name="camera" size={17} />AI 스캔 등록</GlassButton>
+      <GlassButton variant="primary" disabled={!online} onClick={() => setEditorOpen("scan")}><Icon name="camera" size={17} />AI 스캔 등록</GlassButton>
     </div> : null}
     {context && selectedId && selectedProduct ? <InventoryDetail openingSequence={selected?.sequence ?? 0} productId={selectedId} initialProduct={selectedProduct} {...(selected?.detail ? { initialDetail: selected.detail } : {})} initialLocation={selected?.location ?? inventoryOpeningLocation(selectedProduct, location)} context={context} calendarReady={calendarReady} countMode={countMode} onClose={() => { setSelected(null); restoreInventoryProductFocus(selectedId); }} onSaved={saved} onCountSaved={countSaved} /> : null}
     {context?.canWrite && editorOpen && (editorOpen === "scan" ? <Suspense fallback={<OpeningInventoryForm title="AI 스캔 등록" onClose={closeEditor} />}>

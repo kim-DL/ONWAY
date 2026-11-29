@@ -1,5 +1,5 @@
 import { uniqueRetailCodes, type DetectedCode } from "./camera-code";
-import { drawFrame } from "./camera-frame";
+import { drawFrame } from "./photo-frame";
 
 const formats = ["ean_13", "ean_8", "upc_a", "upc_e", "itf"];
 interface Detector {
