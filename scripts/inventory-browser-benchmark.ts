@@ -98,7 +98,10 @@ for (const count of controlledSw ? [1000] : [100, 1000]) {
     await search.fill("");
     const warmStart=network.length;t=Date.now();await mode(page,"customer");await mode(page,"inventory");await expect(search).toBeVisible();record("warm_reentry",t);await page.waitForTimeout(300);const warmEnd=network.length;
     for(let n=0;n<(campaign==="entry"?0:campaign==="full"&&iteration<5?2:1);n++){
-      t=Date.now();await page.getByRole("button",{name:"새 품목 등록",exact:true}).click();const editor=page.getByRole("dialog",{name:"새 품목 등록",exact:true});await expect(editor.getByLabel(/품목명/)).toBeEditable();record(`inventory_new_item_to_input_${n}`,t);
+      t=Date.now();
+      const registration = page.getByRole("button", { name: "제품등록", exact: true });
+      if (await registration.count()) await registration.click();
+      await page.getByRole("button", { name: /^(직접 입력|새 품목 등록)$/ }).click();const editor=page.getByRole("dialog",{name:"새 품목 등록",exact:true});await expect(editor.getByLabel(/품목명/)).toBeEditable();record(`inventory_new_item_to_input_${n}`,t);
       if(campaign!=="full"||iteration>=5){await page.goBack();await expect(search).toBeVisible();continue;}
       await editor.getByLabel(/품목명/).fill(`등록 속도 ${count}-${iteration}-${n}`);
       await editor.getByRole("spinbutton",{name:"초기 수량 (필수) (낱개)",exact:true}).fill("1");

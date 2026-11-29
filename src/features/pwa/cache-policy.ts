@@ -15,6 +15,8 @@ const PUBLIC_ASSET_PATHS = new Set([
   "/icons/onnuriway-company-apple-touch-icon-v4.png",
   "/brand/onnuri-food-logo.png",
   "/brand/onnuri-food-logo-auth.webp",
+  "/brand/onway-motion-v1.1.mp4",
+  "/brand/onway-motion-v1.1.webp",
   "/ui/mode-glass-three-v2.webp",
   "/ui/mode-glass-four-v2.webp",
   "/ui/customer-ceramic-search-v1.webp",

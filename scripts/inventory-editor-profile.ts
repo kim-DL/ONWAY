@@ -61,6 +61,8 @@ try{ for(const variant of (process.env.INVENTORY_EDITOR_VARIANTS||"baseline").sp
  if(variant==="appearance-none")await page.addStyleTag({content:'.bottom-sheet input,.bottom-sheet select,.bottom-sheet textarea{appearance:none!important}'});
  if(variant==="font-arial")await page.addStyleTag({content:'.bottom-sheet,.bottom-sheet *{font-family:Arial,sans-serif!important}'});
  if(variant==="content-visibility")await page.addStyleTag({content:'[class*="productSection"]>:not(:first-child){content-visibility:auto!important;contain-intrinsic-size:auto 60px!important}'});
+ const registration = page.getByRole("button", { name: "제품등록", exact: true });
+ if (await registration.count()) await registration.click();
  await page.waitForTimeout(2000);
  await page.evaluate(()=>{
    const state={timeOrigin:performance.timeOrigin,frames:[] as {at:number,headerVisible:boolean,inputVisible:boolean}[],events:[] as {at:number,kind:string,state?:string}[],timings:[] as {start:number,duration:number,processing:number,inputDelay:number}[]};

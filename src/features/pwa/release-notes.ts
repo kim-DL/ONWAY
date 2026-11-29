@@ -8,9 +8,10 @@ export interface AppReleaseNotes {
 // arrive before a device reopens the app.
 export const releaseNotesRequest = "ONNURIWAY_RELEASE_NOTES";
 export const appRelease: AppReleaseNotes = {
-  id: "2026-11-29.3",
+  id: "2026-11-29.4",
   date: "2026-11-29",
   changes: [
-    { title: "스캔한 사진을 제품 사진으로 저장", text: "AI 스캔으로 새 품목을 등록하면 첫 제품 사진이 함께 저장돼요. 촬영 사진을 펼쳐 다른 사진으로 바꾸거나 선택을 해제할 수 있어요." },
+    { title: "새 로고 모션으로 시작해요", text: "급식길을 열면 온누리종합식품 로고가 완성된 뒤 첫 화면으로 이어져요." },
+    { title: "제품등록 버튼 하나로", text: "재고 화면 오른쪽 아래의 제품등록을 누르면 직접 입력과 AI 스캔 등록을 선택할 수 있어요." },
   ],
 };

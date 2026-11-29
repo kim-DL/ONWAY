@@ -27,7 +27,7 @@ import {
 } from "./inventory-workspace-snapshot";
 import { INVENTORY_OFFLINE_DRAFT_MESSAGE, useInventoryConnection } from "./use-inventory-connection";
 import { InventoryProductEditor, InventorySettingsForm, OpeningInventoryForm } from "./inventory-forms";
-import { InventoryGlassLens } from "./inventory-glass-lens";
+import { InventoryRegistrationActions } from "./inventory-registration-actions";
 import { InventoryNoticeStockSync } from "@/features/inventory-notices/inventory-notices";
 import { scheduleInventoryProductEditorPreload } from "./inventory-editor-loader";
 import { revalidationFreshnessText, type RevalidationFreshness } from "@/lib/revalidation-coordinator";
@@ -363,10 +363,7 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
     {error ? <div role="alert" className={styles.message}>{error}<GlassButton onClick={refresh}>다시 확인</GlassButton></div> : null}
     {loading ? <LoadingStatus className={styles.message} label="재고 불러오는 중" detail="등록된 품목과 현재 재고를 확인하고 있습니다." startedAt={loadingStartedAt} /> : <>{productList}{!filtered.length && !error ? <p className={styles.message}>{query || urgentOnly ? "조건에 맞는 품목이 없어요." : `${locationLabel}에 등록된 품목이 없어요.`}</p> : null}{filtered.length > limit ? <GlassButton className={styles.loadMore} onClick={() => setLimit((value) => value + 60)}>품목 더 보기</GlassButton> : null}</>}
     </div>
-    {context?.canWrite ? <div className={styles.stickyActions} role="group" aria-label="새 품목 등록 방식">
-      <GlassButton disabled={!online} onClick={() => setEditorOpen(true)}>{online && <InventoryGlassLens />}<Icon name="plus" size={16} />직접 입력</GlassButton>
-      <GlassButton variant="primary" disabled={!online} onClick={() => setEditorOpen("scan")}><Icon name="camera" size={17} />AI 스캔 등록</GlassButton>
-    </div> : null}
+    {context?.canWrite && <InventoryRegistrationActions key={String(online)} online={online} onChoose={setEditorOpen} />}
     {context && selectedId && selectedProduct ? <InventoryDetail openingSequence={selected?.sequence ?? 0} productId={selectedId} initialProduct={selectedProduct} {...(selected?.detail ? { initialDetail: selected.detail } : {})} initialLocation={selected?.location ?? inventoryOpeningLocation(selectedProduct, location)} context={context} calendarReady={calendarReady} countMode={countMode} onClose={() => { setSelected(null); restoreInventoryProductFocus(selectedId); }} onSaved={saved} onCountSaved={countSaved} /> : null}
     {context?.canWrite && editorOpen && (editorOpen === "scan" ? <Suspense fallback={<OpeningInventoryForm title="AI 스캔 등록" onClose={closeEditor} />}>
       <InventoryScanRegistration products={products} location={scanLocation} canAdmin={context.canAdmin}

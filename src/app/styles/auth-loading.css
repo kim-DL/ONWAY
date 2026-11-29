@@ -67,14 +67,19 @@
   inset: 0;
   z-index: 100;
   overflow: auto;
-  background: #f8fafc;
+  background: #f6fafd;
 }
+.initial-launch .auth-shell--launch { background: inherit; }
+.initial-launch .auth-launch-brand { gap: .3rem; }
+.initial-launch .launch-motion { display: block; width: min(100%, 21rem); height: auto; aspect-ratio: 2.75; object-fit: cover; }
+.initial-launch video:not([data-playing]) { opacity: 0; }
+.initial-launch .auth-launch-brand h1 { font: 700 clamp(1.5rem, 1.2rem + 1vw, 1.9rem)/1.35 var(--font-sans); letter-spacing: -.035em; color: #253e49; background: none; animation: none; }
+.initial-launch[data-ready] .auth-launch-content > * { display: none; }
 .initial-launch[data-leaving="true"] { opacity: 0; pointer-events: none; transition: opacity 200ms ease-out; }
 .initial-launch .auth-launch-content [data-visible] [data-loading-segment] { visibility: visible; }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .initial-launch [data-loading-track] [data-loading-segment] { animation-play-state: running; }
 }
-.initial-launch .auth-launch-brand h1 { animation-duration: 1.45s; }
 /* Keep the highlight inside the glyphs. A short second pass covers a slower
    launch; after that only the progress indicator needs to move. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
