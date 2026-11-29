@@ -7,6 +7,7 @@ import { appRelease, releaseNotesRequest } from "../../src/features/pwa/release-
 
 let appHtml: string;
 let currentWorker: string;
+const filmPath = "/brand/onway-motion-v1.1.mp4";
 const legacyWorker = `self.addEventListener("activate",e=>e.waitUntil(self.clients.claim()));
 self.addEventListener("message",e=>{if(e.data?.type==="SKIP_WAITING")e.waitUntil(self.skipWaiting())});`;
 const legacyHtml = `<!doctype html><html lang="ko"><meta charset="utf-8"><button hidden>업데이트</button><script>
@@ -26,6 +27,7 @@ const test = base.extend<{ site: Site }>({
       res.setHeader("Cache-Control", "no-store");
       if (path === "/api/connectivity") { res.writeHead(204); res.end(); return; }
       if (path === "/sw.js") { res.setHeader("Content-Type", "application/javascript"); res.end(worker); return; }
+      if (path === filmPath) { res.setHeader("Content-Type", "video/mp4"); res.end("0123456789"); return; }
       if (path === "/") { res.setHeader("Content-Type", "text/html; charset=utf-8"); res.end(html); return; }
       res.writeHead(404); res.end();
     });
@@ -56,6 +58,19 @@ test("an offline inventory notification can open the installed shell on its firs
   await expect(page).toHaveURL(deepLink);
   await expect(page.getByRole("textbox", { name: "현장 메모" })).toBeVisible();
   await expect(page.getByTestId("pwa-offline-status")).toBeVisible();
+});
+
+test("the installed worker serves exact byte ranges from the offline launch film", async ({ page, context, site }) => {
+  await page.goto(site.url);
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  expect(await page.evaluate(async path => (await fetch(path)).text(), filmPath)).toBe("0123456789");
+  await page.waitForFunction(async path => Boolean(await caches.match(path)), filmPath);
+  await context.setOffline(true);
+  const partial = await page.evaluate(async path => {
+    const response = await fetch(path, { headers: { Range: "bytes=3-6" } });
+    return [response.status, response.headers.get("content-range"), await response.text()];
+  }, filmPath);
+  expect(partial).toEqual([206, "bytes 3-6/10", "3456"]);
 });
 
 async function update(page: Page) {

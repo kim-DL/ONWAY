@@ -78,6 +78,23 @@ for (const appReadyFirst of [true, false]) {
   });
 }
 
+test("a decoder that rejects blob video plays the same film from its public URL", async ({ page }) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      if (this.src.startsWith("blob:")) return Promise.reject(new DOMException("Unsupported video URL", "NotSupportedError"));
+      return play.call(this);
+    };
+  });
+  await fixture(page, "entry", false);
+  const cover = page.locator(".initial-launch");
+  await expect(cover.locator("video")).toHaveAttribute("src", "/brand/onway-motion-v1.1.mp4", { timeout: 3000 });
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
+  await expect(cover.locator("video")).toHaveAttribute("data-playing", "true");
+  await expect(page.getByLabel("업무 검색")).toBeHidden();
+  await expect(page.getByLabel("업무 검색")).toBeVisible({ timeout: 8000 });
+});
+
 for (const fallback of ["reduced motion", "blocked playback", "stalled playback"] as const) {
   test(`initial launch can proceed with a still for ${fallback}`, async ({ page }) => {
     let downloads = 0;
