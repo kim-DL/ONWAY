@@ -30,7 +30,7 @@ test("read-only staff can reach settings without gaining write controls", async 
   await expect(page.getByRole("button", { name: "앱 설정", exact: true })).toBeVisible();
   await expect(page.getByRole("switch", { name: "재고조사 모드" })).toHaveCount(0);
   await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "직접 입력", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "제품등록", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "앱 설정", exact: true }).click();
   await expect(page.getByRole("button", { name: "재고로 돌아가기" })).toBeVisible();
   await page.goBack();
@@ -137,7 +137,7 @@ test("inventory has no empty nav space and other modes retain navigation", async
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1)).toBe(true);
     await expect(page.locator(".workspace-content")).toHaveCSS("margin-left", "0px");
-    const button = page.getByRole("button", { name: "직접 입력", exact: true });
+    const button = page.getByRole("button", { name: "제품등록", exact: true });
     await expect(button).toBeVisible();
     const box = (await button.boundingBox())!;
     expect(844 - box.y - box.height).toBeLessThan(35);
@@ -150,17 +150,50 @@ test("inventory has no empty nav space and other modes retain navigation", async
 test("the inventory action opens the editor by keyboard when WebGL is unavailable", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(window, "WebGL2RenderingContext", { value: undefined }));
   await open(page);
-  const button = page.getByRole("button", { name: "직접 입력", exact: true });
+  const button = page.getByRole("button", { name: "제품등록", exact: true });
   await button.focus();
   await expect(button).toBeFocused();
   await expect(button.locator("canvas")).toHaveCount(0);
   await page.keyboard.press("Enter");
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "직접 입력", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog", { name: "새 품목 등록" })).toBeVisible();
+});
+
+test("product registration actions unfold above the trigger and dismiss without changing the list", async ({ page }, info) => {
+  await open(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const trigger = page.getByRole("button", { name: "제품등록", exact: true });
+  const manual = page.getByRole("button", { name: "직접 입력", exact: true });
+  const scan = page.getByRole("button", { name: "AI 스캔 등록", exact: true });
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(manual).toHaveCount(0);
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(manual).toHaveCSS("transition-property", /translate/);
+    await manual.click({ trial: true });
+    const [upper, lower, anchor] = await Promise.all([manual.boundingBox(), scan.boundingBox(), trigger.boundingBox()]);
+    expect(upper!.y + upper!.height).toBeLessThanOrEqual(lower!.y);
+    expect(lower!.y + lower!.height).toBeLessThanOrEqual(anchor!.y);
+    expect(upper!.x).toBeGreaterThanOrEqual(0);
+    expect(lower!.height).toBeGreaterThanOrEqual(48);
+    expect(lower!.x + lower!.width).toBeCloseTo(anchor!.x + anchor!.width, 0);
+    if (width === 390) await page.screenshot({ path: info.outputPath("registration-actions.png") });
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(scan).toHaveCount(0);
+  }
+  await trigger.click();
+  await page.getByRole("searchbox", { name: "품목 검색" }).click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
 });
 
 test("the floating action centers its label on one compact surface in both transparency modes", async ({ page }) => {
   await open(page);
-  const button = page.getByRole("button", { name: "직접 입력", exact: true });
+  const button = page.getByRole("button", { name: "제품등록", exact: true });
   const media = await page.context().newCDPSession(page);
   for (const value of ["no-preference", "reduce"]) {
     await media.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value }] });

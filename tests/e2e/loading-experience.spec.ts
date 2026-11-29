@@ -24,12 +24,15 @@ test.beforeAll(async () => {
   css = readApplicationStylesheet() + result.outputFiles.find(file => file.path.endsWith(".css"))!.text;
 });
 
-async function fixture(page: Page, view = "launch", clock = true) {
-  await page.emulateMedia({ reducedMotion: "no-preference" });
+async function fixture(page: Page, view = "launch", clock = true, reducedMotion: "reduce" | "no-preference" = "no-preference") {
+  await page.emulateMedia({ reducedMotion });
   if (clock) await page.clock.install({ time: new Date("2026-10-29T00:00:00Z") });
   await page.route("https://loading.fixture/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/brand/onnuri-food-logo-auth.webp") return route.fulfill({ contentType: "image/webp", body: readFileSync(new URL(`../../public${path}`, import.meta.url)) });
+    if (path === "/brand/onway-motion-v1.1.mp4" || path === "/brand/onway-motion-v1.1.webp") {
+      return route.fulfill({ contentType: path.endsWith(".mp4") ? "video/mp4" : "image/webp", body: readFileSync(new URL(`../../public${path}`, import.meta.url)) });
+    }
     if (path !== "/") return route.abort();
     await route.fulfill({ contentType: "text/html", body: `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>급식길 로딩 검증</title><style>${css}</style><style>.fixture-controls{display:flex;gap:12px}.fixture-controls button{min-height:44px;padding:8px}body{margin:0}</style></head><body><div id="root"></div></body></html>` });
   });
@@ -38,26 +41,61 @@ async function fixture(page: Page, view = "launch", clock = true) {
   await expect(page.locator("main")).toBeVisible();
 }
 
-for (const slow of [false, true]) {
-  test(`initial launch holds only the remaining reading time, slow=${slow}`, async ({ page }) => {
-    await fixture(page, "entry");
+for (const appReadyFirst of [true, false]) {
+  test(`initial launch waits for the film and destination, app ready first=${appReadyFirst}`, async ({ page }, info) => {
+    await page.addInitScript(() => document.addEventListener("ended", event => {
+      if (event.target instanceof HTMLVideoElement) document.documentElement.dataset.filmEnded = String(event.target.currentTime);
+    }, true));
+    await fixture(page, "entry", false);
     const cover = page.locator(".initial-launch");
-    await expect(page.getByRole("status")).toHaveText("로그인 확인 중");
-    await page.clock.runFor(slow ? 1800 : 100);
-    await page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
-    await expect(page.locator("input")).toHaveCount(1);
-    if (!slow) {
-      await page.clock.runFor(400);
+    await cover.evaluate(node => {
+      const observer = new MutationObserver(() => {
+        if (node.getAttribute("data-leaving") !== "true") return;
+        const exposed = [...document.querySelectorAll("main")].filter(main => main.getClientRects().length && !main.closest('[inert], [aria-hidden="true"]'));
+        document.documentElement.dataset.handoffLandmarks = String(exposed.length);
+        observer.disconnect();
+      });
+      observer.observe(node, { attributes: true, attributeFilter: ["data-leaving"] });
+    });
+    const ready = () => page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
+    await expect(cover.locator("video")).toHaveAttribute("data-playing", "true");
+    if (appReadyFirst) {
+      await ready();
+      await page.waitForFunction(() => (document.querySelector("video")?.currentTime ?? 0) >= 1.15);
+      await expect(page.getByLabel("업무 검색")).toBeHidden();
       await expect(cover).toHaveAttribute("data-leaving", "false");
-      await expect(page.locator("input")).toBeHidden();
-      await page.clock.runFor(575);
     } else {
-      await page.clock.runFor(16);
+      await expect(page.locator("html")).toHaveAttribute("data-film-ended", "3.8", { timeout: 8000 });
+      await expect(cover).toHaveAttribute("data-leaving", "false");
+      await expect(cover.locator("video")).toHaveJSProperty("ended", true);
+      await page.screenshot({ path: info.outputPath("completed-logo.png") });
+      await ready();
     }
-    await expect(cover).toHaveAttribute("data-leaving", "true");
-    await page.clock.runFor(210);
-    await expect(cover).toHaveCount(0);
+    await expect(cover).toHaveCount(0, { timeout: 8000 });
+    await expect(page.locator("html")).toHaveAttribute("data-handoff-landmarks", "1");
+    await expect(page.locator("html")).toHaveAttribute("data-film-ended", "3.8");
     await expect(page.getByLabel("업무 검색")).toBeEditable();
+  });
+}
+
+for (const fallback of ["reduced motion", "blocked playback", "stalled playback"] as const) {
+  test(`initial launch can proceed with a still for ${fallback}`, async ({ page }) => {
+    let downloads = 0;
+    page.on("request", request => { if (request.url().endsWith(".mp4")) downloads++; });
+    if (fallback !== "reduced motion") await page.addInitScript(mode => {
+      HTMLMediaElement.prototype.play = () => mode === "blocked playback"
+        ? Promise.reject(new DOMException("Blocked", "NotAllowedError")) : Promise.resolve();
+    }, fallback);
+    await fixture(page, "entry", fallback === "stalled playback", fallback === "reduced motion" ? "reduce" : "no-preference");
+    if (fallback === "stalled playback") {
+      await expect(page.locator("video")).toHaveAttribute("src", /^blob:/);
+      await page.clock.runFor(12_100);
+    }
+    await expect(page.locator(".launch-motion")).toHaveAttribute("src", "/brand/onway-motion-v1.1.webp");
+    expect(downloads).toBe(fallback === "reduced motion" ? 0 : 1);
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
+    if (fallback === "stalled playback") await page.clock.runFor(250);
+    await expect(page.getByLabel("업무 검색")).toBeVisible();
   });
 }
 

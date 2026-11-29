@@ -1,4 +1,4 @@
-.auth-eyebrow { margin: 0 0 1.25rem; color: var(--orange); font-size: .69rem; font-weight: 820; letter-spacing: .15em; }
+.auth-eyebrow { margin: 0 0 1.25rem; color: var(--danger); font-size: .69rem; font-weight: 820; letter-spacing: .15em; }
 .pin-field input { position: absolute; inset: 0; width: 100%; opacity: .01; border: 0; color: transparent; background: transparent; caret-color: transparent; }
 .pin-form button,
 .session-card button {

@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 
 import { AppIconMark } from "@/components/ui/app-icon-mark";
 import { LoadingStatus } from "@/components/ui/loading-status";
+import { LaunchLogoMotion } from "./launch-logo-motion";
 
 const LaunchTimingContext = createContext<{
   startedAt?: number;
@@ -77,37 +78,22 @@ export function InitialLaunch({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const notifyReady = useCallback(() => setReady(true), []);
   const [finished, setFinished] = useState(false);
-  const [leaving, setLeaving] = useState(false);
-  const firstPaint = useRef<number | null>(null);
+  const [motionDone, setMotionDone] = useState(false);
+  const completeMotion = useCallback(() => setMotionDone(true), []);
+  const destinationReady = ready && !pending;
+  const leaving = destinationReady && motionDone;
 
   useEffect(() => {
-    firstPaint.current ??= performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? performance.now();
-    if (!ready || finished || pending) return;
-    const remaining = Math.max(0, 1050 - (performance.now() - firstPaint.current));
-    let exitTimer: ReturnType<typeof setTimeout>;
-    const holdTimer = setTimeout(() => {
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        setFinished(true);
-        return;
-      }
-      setLeaving(true);
-      exitTimer = setTimeout(() => setFinished(true), 200);
-    }, remaining);
-    return () => {
-      clearTimeout(holdTimer);
-      clearTimeout(exitTimer);
-    };
-  }, [ready, finished, pending]);
+    if (!leaving || finished) return;
+    const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200;
+    const exitTimer = window.setTimeout(() => setFinished(true), duration);
+    return () => clearTimeout(exitTimer);
+  }, [leaving, finished]);
 
-  const report = useCallback((screen: LaunchScreenProps | null) => {
-    setPending(screen);
-    setLeaving(false);
-  }, []);
-
-  return <InitialLaunchContext.Provider value={finished ? null : report}>
+  return <InitialLaunchContext.Provider value={finished ? null : setPending}>
     <div style={{ display: finished || leaving ? "contents" : "none" }}><LaunchReadyContext.Provider value={notifyReady}>{children}</LaunchReadyContext.Provider></div>
-    {!finished && <div className="initial-launch" data-leaving={leaving}>
-      <LaunchSurface {...(pending ?? { stage: "boot" })} />
+    {!finished && <div className="initial-launch" inert={leaving} aria-hidden={leaving || undefined} data-leaving={leaving} data-ready={destinationReady || undefined}>
+      <LaunchSurface {...(pending ?? { stage: "boot" })} onMotionComplete={completeMotion} />
     </div>}
   </InitialLaunchContext.Provider>;
 }
@@ -122,14 +108,15 @@ export function AuthLoadingScreen({ stage, message, waitingForConnection }: Laun
   return report ? null : <LaunchSurface stage={stage} message={message} waitingForConnection={waitingForConnection} />;
 }
 
-function LaunchSurface({ stage, message, waitingForConnection = false }: LaunchScreenProps) {
+function LaunchSurface({ stage, message, waitingForConnection = false, onMotionComplete }: LaunchScreenProps & { onMotionComplete?: () => void }) {
   const { startedAt } = useLaunchTiming();
   return (
     <main className="auth-shell auth-shell--launch" data-auth-stage={waitingForConnection ? "connection" : stage}>
       <div className="auth-launch-group">
         <div className="auth-launch-brand">
-          {/* eslint-disable-next-line @next/next/no-img-element -- The shared offline logo is already sized and compressed. */}
-          <img src="/brand/onnuri-food-logo-auth.webp" width={576} height={214} alt="" />
+          {onMotionComplete ? <LaunchLogoMotion onComplete={onMotionComplete} /> :
+            // eslint-disable-next-line @next/next/no-img-element -- The shared offline logo is already sized and compressed.
+            <img src="/brand/onnuri-food-logo-auth.webp" width={576} height={214} alt="" />}
           <h1>온누리<wbr />종합식품</h1>
         </div>
         <div className="auth-launch-content">

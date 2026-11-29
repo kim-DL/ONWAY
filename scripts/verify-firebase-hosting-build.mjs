@@ -17,11 +17,13 @@ const expectedIcons = new Map([
   ["/icon.png", [64, 64]],
 ]);
 const launchLogo = "/brand/onnuri-food-logo-auth.webp";
+const launchStill = "/brand/onway-motion-v1.1.webp";
+const launchFilm = "/brand/onway-motion-v1.1.mp4";
 const glassAssets = ["/ui/mode-glass-three-v2.webp", "/ui/mode-glass-four-v2.webp"];
 const ceramicAssets = ["search", "directory", "camera", "register"].map((name) => `/ui/customer-ceramic-${name}-v1.webp`);
 const panelAssets = [...glassAssets, ...ceramicAssets, "/ui/sales-ceramic-route-v1.webp", "/ui/school-ceramic-building-v1.webp"];
 const actionIcons = ["/ui/delivery-invoice-stack.svg", "/ui/delivery-smart-route.svg"];
-const publicFiles = new Set(["/", "/manifest.webmanifest", "/favicon.ico", launchLogo, ...panelAssets, ...actionIcons, ...expectedIcons.keys()]);
+const publicFiles = new Set(["/", "/manifest.webmanifest", "/favicon.ico", launchLogo, launchStill, ...panelAssets, ...actionIcons, ...expectedIcons.keys()]);
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -149,7 +151,7 @@ async function verifyLocal() {
     check(pathname.startsWith("/_next/static/") || publicFiles.has(pathname), `Unexpected precached response: ${pathname}.`);
     check((await stat(outputFile(pathname))).isFile(), `Precached asset is missing from out: ${pathname}.`);
   }
-  for (const pathname of ["/", "/manifest.webmanifest", launchLogo, ...panelAssets, ...actionIcons, ...manifest.icons.map((icon) => icon.src)])
+  for (const pathname of ["/", "/manifest.webmanifest", launchLogo, launchStill, ...panelAssets, ...actionIcons, ...manifest.icons.map((icon) => icon.src)])
     check(precached.includes(pathname), `PWA installation asset is not precached: ${pathname}.`);
   for (const entry of precacheEntries(worker).filter((entry) => entry.url !== "/" && entry.url !== "/manifest.webmanifest" && !entry.url.startsWith("/_next/"))) {
     check(entry.revision === sha256(await readFile(outputFile(entry.url))), `Static public asset revision must follow its bytes: ${entry.url}.`);
@@ -166,6 +168,7 @@ async function verifyLocal() {
   const logo = await readFile(outputFile(launchLogo));
   check(logo.length <= 32 * 1024 && logo.subarray(0, 4).toString() === "RIFF" && logo.subarray(8, 12).toString() === "WEBP", "Launch logo must be a lightweight WebP.");
   check(sha256(logo) === sha256(await readFile(join(root, "public", launchLogo))), "Exported launch logo differs from the reviewed asset.");
+  check(sha256(await readFile(outputFile(launchFilm))) === "31b7608e563094eadab88238d78ff9a92753c16f07884e59b36bac722aeb5e19", "Export must contain the approved v1.1 film.");
   for (const pathname of panelAssets) {
     const bytes = await readFile(outputFile(pathname));
     check(bytes.length <= 80 * 1024 && bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP", `${pathname} must be a lightweight WebP.`);
@@ -213,6 +216,9 @@ async function verifyRemote(base, local) {
   const logo = await request(launchLogo, "GET");
   assertMime(logo.headers, /^image\/webp\b/i, launchLogo);
   check(sha256(Buffer.from(await logo.arrayBuffer())) === sha256(await readFile(outputFile(launchLogo))), "Remote launch logo differs from this build.");
+  const film = await request(launchFilm, "GET");
+  assertMime(film.headers, /^video\/mp4\b/i, launchFilm);
+  check(sha256(Buffer.from(await film.arrayBuffer())) === sha256(await readFile(outputFile(launchFilm))), "Remote launch film differs from the reviewed MP4.");
   for (const pathname of panelAssets) {
     const material = await request(pathname, "GET");
     assertMime(material.headers, /^image\/webp\b/i, pathname);

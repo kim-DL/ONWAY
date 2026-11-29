@@ -116,7 +116,7 @@ async function capture(page: Page, info: TestInfo, name: string) {
 async function checkGlassPreference(page: Page) {
   if (page.context().browser()?.browserType().name() !== "chromium") return;
   const session = await page.context().newCDPSession(page);
-  const button = page.getByRole("button", { name: "직접 입력", exact: true });
+  const button = page.getByRole("button", { name: "제품등록", exact: true });
   const webgl = await page.evaluate(() => {
     const context = document.createElement("canvas").getContext("webgl2");
     context?.getExtension("WEBGL_lose_context")?.loseContext();
@@ -734,6 +734,7 @@ test("360px list options keep readable row toggles and a persistent count-mode s
   let inactive = sheet.getByRole("checkbox", { name: "비활성 품목 보기", exact: true });
   let urgent = sheet.getByRole("checkbox", { name: "임박 상품만 보기 100일 이내 · 기한 지난 품목 포함", exact: true });
   let countMode = sheet.getByRole("switch", { name: "재고조사 모드", exact: true });
+  await countMode.locator("..").click({ trial: true });
   const geometry = await sheet.evaluate((dialog) => {
     const inputs = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     const rows = inputs.map((input) => {
@@ -755,7 +756,7 @@ test("360px list options keep readable row toggles and a persistent count-mode s
   });
   expect(geometry.sheetFits).toBe(true);
   expect(geometry.pageFits).toBe(true);
-  expect(geometry.rows.slice(0, 2).every((row) => row.height >= 56 && row.inputLeft < row.labelLeft && row.fontSize >= 16)).toBe(true);
+  expect(geometry.rows.slice(0, 2).every((row) => row.height >= 56 && row.inputLeft < row.labelLeft && row.fontSize >= 16), JSON.stringify(geometry.rows)).toBe(true);
   expect(geometry.rows[2]!.height).toBeGreaterThanOrEqual(64);
   expect(geometry.segmentWidth).toBeGreaterThanOrEqual(150);
   expect(geometry.segmentTargets.every((height) => height >= 40)).toBe(true);
@@ -791,7 +792,7 @@ test("manufacturer picker preloads once and keeps cached choices usable during s
   let listRequests = 0;
   page.on("request", (request) => { if (new URL(request.url()).pathname.endsWith("/listInventoryManufacturers")) listRequests += 1; });
   const preloaded = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/listInventoryManufacturers"));
-  await page.getByRole("button", { name: "직접 입력", exact: true }).click();
+  await openRegistration(page, "직접 입력");
   const editor = page.getByRole("dialog", { name: "새 품목 등록", exact: true });
   expect((await preloaded).ok()).toBe(true);
   await editor.getByRole("button", { name: "제조사 선택하기", exact: true }).click();
@@ -857,7 +858,7 @@ test("admin manages manufacturers through the real callable without changing the
   expect(createdResponse.status).toBe(200); expect(duplicateResponse.status).toBe(200);
   const created = createdResponse.body.result as { manufacturerId: string; revision: number; normalizedName: string };
 
-  await page.getByRole("button", { name: "직접 입력", exact: true }).click();
+  await openRegistration(page, "직접 입력");
   const editor = page.getByRole("dialog", { name: "새 품목 등록", exact: true });
   await editor.getByRole("button", { name: "제조사 선택하기", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "제조사 선택", exact: true });
@@ -950,6 +951,11 @@ test("admin manages manufacturers through the real callable without changing the
   });
 });
 
+async function openRegistration(page: Page, method: "직접 입력" | "AI 스캔 등록") {
+  await page.getByRole("button", { name: "제품등록", exact: true }).click();
+  await page.getByRole("button", { name: method, exact: true }).click();
+}
+
 async function chooseScanPhoto(page: Page, sheet: Locator, name: string) {
   const picker = page.waitForEvent("filechooser");
   await sheet.getByRole("button", { name, exact: true }).click();
@@ -979,7 +985,7 @@ test("AI scan registration uses the administrator's location and lets staff chan
     expect((await call("getInventoryLocationAssignments", token, {})).status).toBe(403);
     const old = await call("getInventoryContext", token, {});
     expect(old.body.result).not.toHaveProperty("assignedLocations");
-    await employee.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+    await openRegistration(employee, "AI 스캔 등록");
     const location = employee.getByRole("combobox", { name: "기본 보관 장소", exact: true });
     await expect(location).toHaveValue("freezer2");
     await location.selectOption("refrigerated");
@@ -1009,7 +1015,7 @@ test("AI scan registration uses the device camera and keeps the original photo a
       netContent: { value: "150 g", quote: "내용량 150 g" }, innerContents: null, casePack: null } },
       headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
   });
-  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  await openRegistration(page, "AI 스캔 등록");
   const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
   const editedName = review.getByLabel(/품목명.*필수/);
   await editedName.fill("직원이 먼저 입력한 품목명");
@@ -1074,7 +1080,7 @@ test("AI scan registration holds a different visual candidate and frees its phot
     if (reference) expect((await sharp(Buffer.from(reference, "base64")).metadata()).width).toBe(800);
     return route.fulfill({ json: { result: photos[reads++]!.reading }, headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
   });
-  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  await openRegistration(page, "AI 스캔 등록");
   const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
   async function readFace(i: number) {
     const jpeg = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="white"/><text x="50" y="300" font-size="72">' + photos[i]!.label + "</text></svg>")).jpeg().toBuffer();
@@ -1134,7 +1140,7 @@ test("AI scan registration keeps the packaging choice and saves without a photo 
       : { ...blank, expiry: { value: "2030-05-01", quote: "EXP 2030.05.01" } };
     return route.fulfill({ json: { result }, headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
   });
-  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  await openRegistration(page, "AI 스캔 등록");
   const draft = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
   await draft.getByLabel("제품 앨범 사진").setInputFiles({ name: "product.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
   await expect(draft.getByLabel(/품목명.*필수/)).toHaveValue("현장 봉지면");
@@ -1178,7 +1184,7 @@ test("AI scan registration keeps the packaging choice and saves without a photo 
 test("AI scan registration places the expiry camera beside the calendar and protects manual dates", async ({ page }, info) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, PHASE3_TEST_PINS.delivery);
-  await page.getByRole("button", { name: "직접 입력", exact: true }).click();
+  await openRegistration(page, "직접 입력");
   const form = page.getByRole("dialog", { name: "새 품목 등록", exact: true });
   const date = form.getByLabel("첫 유통기한 날짜", { exact: true });
   const calendar = form.getByRole("button", { name: /첫 유통기한 날짜 달력 열기/ });
@@ -1274,7 +1280,7 @@ test("AI scan registration matches a printed size, follows staff corrections and
       casePack: null, innerContents: null, origin: null } } });
   });
   await login(page, PHASE3_TEST_PINS.delivery);
-  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  await openRegistration(page, "AI 스캔 등록");
   const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
   await review.getByLabel("제품 앨범 사진")
     .setInputFiles({ name: "printed-size.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
@@ -1352,7 +1358,7 @@ test("AI scan registration keeps edits, saves the first product photo and reuses
       casePack: calls === 1 ? { count: 8, unit: "봉", quote: "1박스 = 8봉" } : null, expiry: calls >= 2 ? { value: date, quote: "소비기한 " + date } : null };
     await route.fulfill({ json: { result }, headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
   });
-  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  await openRegistration(page, "AI 스캔 등록");
   const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
   const productPhoto = await sharp({ create: { width: 1280, height: 960, channels: 3, background: "#f2eddb" } }).jpeg().toBuffer();
   await (await chooseScanPhoto(page, review, "제품 사진 촬영")).setFiles({ name: "first.jpg", mimeType: "image/jpeg", buffer: productPhoto });
@@ -1492,7 +1498,7 @@ test("AI scan registration reviews the public candidate, manufacturer and a chos
     await route.fulfill({ json: { result: { status: "ok", more: false, items: [{ name, manufacturer: maker, category: "즉석조리식품", reportNo }] } },
       headers: { "access-control-allow-origin": INVENTORY_E2E_ORIGIN } });
   });
-  await page.getByRole("button", { name: "AI 스캔 등록", exact: true }).click();
+  await openRegistration(page, "AI 스캔 등록");
   const review = page.getByRole("dialog", { name: "AI 스캔 등록", exact: true });
   await review.getByLabel("제품 앨범 사진").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
   await review.getByRole("button", { name: "이 사진 판독하기", exact: true }).click();
@@ -1557,7 +1563,7 @@ test(`HEIC product capture converts before authenticated upload (${output})`, as
   page.on("request", (request) => {
     if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/uploadInventoryPhoto")) uploads.push(request.postDataJSON().data);
   });
-  await page.getByRole("button", { name: "직접 입력", exact: true }).click();
+  await openRegistration(page, "직접 입력");
   const editor = page.getByRole("dialog", { name: "새 품목 등록", exact: true });
   await editor.getByLabel(/품목명/).fill(name);
   await editor.getByRole("spinbutton", { name: "초기 수량 (필수) (봉)", exact: true }).fill("1");
@@ -1597,7 +1603,7 @@ test("PIN user registers a photographed product, receives/counts/issues stock, a
   await closeListOptions(listOptions);
   let manufacturerListRequests = 0;
   page.on("request", (request) => { if (new URL(request.url()).pathname.endsWith("/listInventoryManufacturers")) manufacturerListRequests += 1; });
-  await page.getByRole("button", { name: "직접 입력", exact: true }).click();
+  await openRegistration(page, "직접 입력");
   const editor = page.getByRole("dialog", { name: "새 품목 등록", exact: true });
   await editor.getByLabel(/품목명/).fill(productName);
   await editor.getByRole("button", { name: "제조사 선택하기", exact: true }).click();
@@ -1890,6 +1896,7 @@ test("PIN user registers a photographed product, receives/counts/issues stock, a
 test("viewer uses the same PIN UI but all stock/photo/admin writes are denied by real callables", async ({ page }, info) => {
   const token = await login(page, PHASE3_TEST_PINS.salesB);
   await expect(page.getByText(/개 품목 · 읽기 전용/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "제품등록", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "직접 입력", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "AI 스캔 등록", exact: true })).toHaveCount(0);
   const options = await openListOptions(page);
@@ -1942,7 +1949,7 @@ test("staff cannot change admin settings and revoked PIN sessions cannot read pr
 test("a staff member deactivates, reactivates and deletes stock with history while preserving an administrator audit trail", async ({ page }, info) => {
   const token = await login(page, PHASE3_TEST_PINS.delivery);
   const name = "직원 상태변경 검증 품목";
-  await page.getByRole("button", { name: "직접 입력", exact: true }).click();
+  await openRegistration(page, "직접 입력");
   const editor = page.getByRole("dialog", { name: "새 품목 등록", exact: true });
   await editor.getByLabel(/품목명/).fill(name);
   await editor.getByRole("spinbutton", { name: "초기 수량 (필수) (봉)", exact: true }).fill("20");
@@ -2002,7 +2009,7 @@ test("an offline registration draft stays in memory and saves only after an expl
   page.on("request", (request) => {
     if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/saveInventoryProduct")) saveRequests += 1;
   });
-  await page.getByRole("button", { name: "직접 입력", exact: true }).click();
+  await openRegistration(page, "직접 입력");
   const editor = page.getByRole("dialog", { name: "새 품목 등록", exact: true });
   await editor.getByLabel(/품목명/).fill(draftName);
   await editor.getByRole("spinbutton", { name: "초기 수량 (필수) (봉)", exact: true }).fill("1");
@@ -2079,6 +2086,7 @@ test("all locations sum one product and require each location's count, with prog
   const densityProducts = [
     { id: "inventory-row-density-e2e", name: "재고 조사 보조 품목", quantity: 8 },
     { id: "inventory-row-long-e2e", name: "초장문 한국어 품명 줄바꿈 검증 식재료 냉장 보관 제품", quantity: 98765 },
+    { id: "inventory-row-fourth-e2e", name: "네 번째 줄 표시 검증 품목", quantity: 3 },
   ];
   const now = new Date().toISOString();
   const fixture = inventoryProductSchema.parse({
@@ -2129,12 +2137,12 @@ test("all locations sum one product and require each location's count, with prog
     await expect(page.getByText("오늘은 재고조사일", { exact: true })).toBeVisible();
     const initialComplete = await progress.evaluate((element) => (element as HTMLProgressElement).value);
     const density = await page.evaluate(() => {
-      const navTop = document.querySelector("nav")!.getBoundingClientRect().top;
+      const listViewport = document.querySelector(".workspace-content")!.getBoundingClientRect();
       const rows = [...document.querySelectorAll('section[aria-label="재고 관리"] ul li article')].map((row) => row.getBoundingClientRect());
-      return { navTop, firstRowTop: rows[0]?.top, visibleRows: rows.filter((row) => row.top >= 0 && row.bottom <= navTop).length,
+      return { listBottom: listViewport.bottom, firstRowTop: rows[0]?.top, visibleRows: rows.filter((row) => row.top >= listViewport.top && row.bottom <= listViewport.bottom).length,
         rowHeights: rows.map((row) => Math.round(row.height)), horizontalOverflow: document.documentElement.scrollWidth > innerWidth };
     });
-    expect(density.visibleRows, "four inventory rows should fit above mobile navigation").toBeGreaterThanOrEqual(4);
+    expect(density.visibleRows, "four inventory rows should fit in the mobile list").toBeGreaterThanOrEqual(4);
     expect(density.horizontalOverflow).toBe(false);
     await info.attach("inventory-row-density-360", { body: JSON.stringify(density), contentType: "application/json" });
     await capture(page, info, "all-locations-before-count-360");
@@ -2148,23 +2156,28 @@ test("all locations sum one product and require each location's count, with prog
     await mkdir(zoomExtension, { recursive: true });
     await writeFile(`${zoomExtension}/manifest.json`, JSON.stringify({ manifest_version: 3, name: "Inventory zoom test", version: "1.0", permissions: ["tabs"], background: { service_worker: "worker.js" } }));
     await writeFile(`${zoomExtension}/worker.js`, "chrome.runtime.onInstalled.addListener(() => {});");
+    await writeFile(`${zoomExtension}/control.html`, "<!doctype html><title>Inventory zoom control</title>");
     const zoomContext = await chromium.launchPersistentContext(info.outputPath(`zoom-profile-${randomUUID()}`), {
       channel: "chromium", headless: true, baseURL: INVENTORY_E2E_ORIGIN, viewport: { width: 768, height: 900 },
       args: [`--disable-extensions-except=${zoomExtension}`, `--load-extension=${zoomExtension}`],
     });
     try {
+      const extension = zoomContext.serviceWorkers()[0] ?? await zoomContext.waitForEvent("serviceworker");
+      const controlUrl = new URL("control.html", extension.url()).href;
       await zoomContext.route("**/*", async (route) => {
         const url = new URL(route.request().url());
-        if (allowedOrigins.has(url.origin) || ["blob:", "data:"].includes(url.protocol)) await route.continue();
+        if (url.href === controlUrl || allowedOrigins.has(url.origin) || ["blob:", "data:"].includes(url.protocol)) await route.continue();
         else await route.abort("blockedbyclient");
       });
-      const zoomWorker = zoomContext.serviceWorkers()[0] ?? await zoomContext.waitForEvent("serviceworker");
+      // Use an open extension document while login runs. Manifest V3 workers can go idle.
+      const zoomControl = await zoomContext.newPage();
+      await zoomControl.goto(controlUrl);
       const zoomPage = await zoomContext.newPage();
       await login(zoomPage, PHASE3_TEST_PINS.salesA);
       await zoomPage.setViewportSize({ width: 768, height: 900 });
       const beforeZoom = await zoomPage.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }));
       expect(beforeZoom).toEqual({ width: 768, height: 900, dpr: 1 });
-      const actualZoom = await zoomWorker.evaluate(async (origin) => {
+      const actualZoom = await zoomControl.evaluate(async (origin) => {
         const { tabs } = (globalThis as unknown as { chrome: { tabs: {
           query: (query: object) => Promise<Array<{ id?: number; url?: string }>>;
           setZoom: (id: number, factor: number) => Promise<void>;
@@ -2480,7 +2493,7 @@ test(`confirmed counts continue to the next product without stale writes or extr
     await expect(first).toHaveCount(0);
     await expect(second).toBeVisible();
     await expect.poll(() => nextRequested).toBe(true);
-    await expect(second.getByText("최신 재고를 확인하고 있어요.", { exact: true })).toBeVisible();
+    await expect(second.getByRole("status").filter({ hasText: "최신 재고 확인 중" })).toBeVisible();
     for (const action of ["입고", "출고", "조정", "품목 정보 수정", "수량 일치 확인"])
       await expect(second.getByRole("button", { name: action, exact: true })).toBeDisabled();
     await expect.poll(() => page.evaluate(() => history.state?.onnuriwaySheet)).toBe(parentHistory);
@@ -2559,7 +2572,7 @@ test("a list snapshot paints immediately while authoritative detail gates stock 
     const detail = page.getByRole("dialog", { name, exact: true });
     await expect(detail).toBeVisible();
     await expect(detail.locator("strong").filter({ hasText: /^12봉$/ })).toBeVisible();
-    await expect(detail.getByText("최신 재고를 확인하고 있어요.", { exact: true })).toBeVisible();
+    await expect(detail.getByRole("status").filter({ hasText: "최신 재고 확인 중" })).toBeVisible();
     for (const action of ["입고", "출고", "조정", "품목 정보 수정", "수량 일치 확인"]) await expect(detail.getByRole("button", { name: action, exact: true })).toBeDisabled();
     await expect.poll(() => requested).toBe(true);
     const batch = db().batch();
@@ -2568,7 +2581,7 @@ test("a list snapshot paints immediately while authoritative detail gates stock 
     await batch.commit(); release();
     await expect(detail.getByRole("button", { name: "입고", exact: true })).toBeEnabled();
     await expect(detail.locator("strong").filter({ hasText: /^15봉$/ })).toBeVisible();
-    await expect(detail.getByText("최신 재고를 확인하고 있어요.", { exact: true })).toHaveCount(0);
+    await expect(detail.getByRole("status").filter({ hasText: "최신 재고 확인 중" })).toHaveCount(0);
   } finally { release(); await page.unroute("**/getInventoryProduct"); await lotRef.delete(); await ref.delete(); }
 });
 

@@ -582,8 +582,10 @@ assertBudget(salesWorkspaceGzipBytes <= 14 * 1024, `sales workspace gzip ${sales
 // total, inset units and keyboard focus frames. Final measured CSS is
 // 30,878B raw / 7,050B gzip. Allocate 2KiB raw / 512B gzip to this deferred
 // feature only; initial assets and every JS limit stay fixed.
-assertBudget(inventoryStylesheetRawBytes <= 30.5 * 1024, `inventory CSS raw ${inventoryStylesheetRawBytes}B exceeds 30.5KiB`);
-assertBudget(inventoryStylesheetGzipBytes <= 7 * 1024, `inventory CSS gzip ${inventoryStylesheetGzipBytes}B exceeds 7KiB`);
+// The expanding registration control adds 1,046 B raw and 215 B gzip to
+// deferred inventory CSS (32,231 / 7,263 B total).
+assertBudget(inventoryStylesheetRawBytes <= 31.5 * 1024, `inventory CSS raw ${inventoryStylesheetRawBytes}B exceeds 31.5KiB`);
+assertBudget(inventoryStylesheetGzipBytes <= 7.125 * 1024, `inventory CSS gzip ${inventoryStylesheetGzipBytes}B exceeds 7.125KiB`);
 // Retained-DOM groups, memoized list and reorder-safe focus restoration:
 // 25,861B gzip vs the previous 25,563B (+298B). Allocate 384B over 25KiB;
 // initial assets, CSS, other features and the
@@ -642,8 +644,8 @@ const report = {
     deliveryPhotoUploadJavascriptGzipBytes: 5 * 1024,
     deliveryPhotoPreparationJavascriptGzipBytes: 3 * 1024,
     salesWorkspaceGzipBytes: 14 * 1024,
-    inventoryStylesheetRawBytes: 30.5 * 1024,
-    inventoryStylesheetGzipBytes: 7 * 1024,
+    inventoryStylesheetRawBytes: 31.5 * 1024,
+    inventoryStylesheetGzipBytes: 7.125 * 1024,
     inventoryJavascriptGzipBytes: 25.75 * 1024,
     scanJavascriptGzipBytes: scanBudget,
     regionJavascriptGzipBytes: reviewRegionBudget,

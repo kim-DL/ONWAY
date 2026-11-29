@@ -1,8 +1,8 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ComponentPropsWithRef } from "react";
 
 import { cn } from "./cn";
 
-interface GlassButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface GlassButtonProps extends ComponentPropsWithRef<"button"> {
   variant?: "glass" | "primary" | "quiet" | "danger";
   compact?: boolean;
 }

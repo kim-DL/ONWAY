@@ -33,7 +33,7 @@ function DataRetryJourney() {
 
 function ReadyDestination() {
   useLaunchReady(true);
-  return <input aria-label="업무 검색" />;
+  return <main><input aria-label="업무 검색" /></main>;
 }
 
 function EntryJourney() {
