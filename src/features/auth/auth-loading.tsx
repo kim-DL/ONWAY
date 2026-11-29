@@ -114,9 +114,7 @@ function LaunchSurface({ stage, message, waitingForConnection = false, onMotionC
     <main className="auth-shell auth-shell--launch" data-auth-stage={waitingForConnection ? "connection" : stage}>
       <div className="auth-launch-group">
         <div className="auth-launch-brand">
-          {onMotionComplete ? <LaunchLogoMotion onComplete={onMotionComplete} /> :
-            // eslint-disable-next-line @next/next/no-img-element -- The shared offline logo is already sized and compressed.
-            <img src="/brand/onnuri-food-logo-auth.webp" width={576} height={214} alt="" />}
+          {onMotionComplete && <LaunchLogoMotion onComplete={onMotionComplete} />}
           <h1>온누리<wbr />종합식품</h1>
         </div>
         <div className="auth-launch-content">

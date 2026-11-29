@@ -9,21 +9,21 @@ const root = resolve(import.meta.dirname, "..");
 const output = join(root, "out");
 const probePath = "/api/connectivity";
 const expectedIcons = new Map([
-  ["/icons/onnuriway-company-icon-192-v4.png", [192, 192]],
-  ["/icons/onnuriway-company-icon-512-v4.png", [512, 512]],
-  ["/icons/onnuriway-company-icon-maskable-512-v4.png", [512, 512]],
-  ["/icons/onnuriway-company-apple-touch-icon-v4.png", [180, 180]],
+  ["/icons/onway-motion-v1.1-192.png", [192, 192]],
+  ["/icons/onway-motion-v1.1-512.png", [512, 512]],
+  ["/icons/onway-motion-v1.1-maskable-512.png", [512, 512]],
+  ["/icons/onway-motion-v1.1-apple-180.png", [180, 180]],
   ["/brand/onnuri-food-logo.png", [1200, 446]],
   ["/icon.png", [64, 64]],
 ]);
-const launchLogo = "/brand/onnuri-food-logo-auth.webp";
+const workspaceLogo = "/brand/onnuri-food-logo-auth.webp";
 const launchStill = "/brand/onway-motion-v1.1.webp";
 const launchFilm = "/brand/onway-motion-v1.1.mp4";
 const glassAssets = ["/ui/mode-glass-three-v2.webp", "/ui/mode-glass-four-v2.webp"];
 const ceramicAssets = ["search", "directory", "camera", "register"].map((name) => `/ui/customer-ceramic-${name}-v1.webp`);
 const panelAssets = [...glassAssets, ...ceramicAssets, "/ui/sales-ceramic-route-v1.webp", "/ui/school-ceramic-building-v1.webp"];
 const actionIcons = ["/ui/delivery-invoice-stack.svg", "/ui/delivery-smart-route.svg"];
-const publicFiles = new Set(["/", "/manifest.webmanifest", "/favicon.ico", launchLogo, launchStill, ...panelAssets, ...actionIcons, ...expectedIcons.keys()]);
+const publicFiles = new Set(["/", "/manifest.webmanifest", "/favicon.ico", workspaceLogo, launchStill, ...panelAssets, ...actionIcons, ...expectedIcons.keys(), "/icons/onnuriway-company-icon-192-v4.png"]);
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -109,6 +109,7 @@ async function listFiles(directory, prefix = "") {
 function verifyManifest(manifest) {
   for (const field of ["id", "scope", "start_url"]) check(manifest[field] === "/", `Manifest ${field} must preserve the installed PWA identity (/).`);
   check(manifest.display === "standalone" && manifest.name === "급식길", "Manifest app name or standalone mode changed.");
+  check(manifest.background_color === "#f6fafd" && manifest.theme_color === manifest.background_color, "The installed splash must use the film background.");
   check(manifest.icons?.some((icon) => icon.sizes === "192x192" && icon.purpose === "any"), "Manifest needs the 192px installation icon.");
   check(manifest.icons?.some((icon) => icon.sizes === "512x512" && icon.purpose === "maskable"), "Manifest needs the 512px maskable icon.");
   for (const icon of manifest.icons ?? []) check(expectedIcons.has(icon.src), "Manifest contains an unverified installation icon.");
@@ -136,6 +137,8 @@ async function verifyLocal() {
   verifyProductionClientBundle(clientSources.join("\n"));
   const html = await readFile(outputFile("/"), "utf8");
   check(/<!doctype html>/i.test(html) && /manifest\.webmanifest/u.test(html), "Exported index.html is missing the document or PWA manifest.");
+  const launchBrand = html.match(/<div class="auth-launch-brand">([\s\S]*?)<\/div>/u)?.[1] ?? "";
+  check(/<video\b/u.test(launchBrand) && !/<(?:img|image)\b|\bposter=/u.test(launchBrand), "First paint must open directly on the film without a preceding logo.");
   const missingPage = await readFile(outputFile("/404.html"), "utf8");
   check(/<!doctype html>/i.test(missingPage), "A static 404 document is required.");
   const probe = await readFile(outputFile(probePath), "utf8");
@@ -151,7 +154,7 @@ async function verifyLocal() {
     check(pathname.startsWith("/_next/static/") || publicFiles.has(pathname), `Unexpected precached response: ${pathname}.`);
     check((await stat(outputFile(pathname))).isFile(), `Precached asset is missing from out: ${pathname}.`);
   }
-  for (const pathname of ["/", "/manifest.webmanifest", launchLogo, launchStill, ...panelAssets, ...actionIcons, ...manifest.icons.map((icon) => icon.src)])
+  for (const pathname of ["/", "/manifest.webmanifest", workspaceLogo, launchStill, ...panelAssets, ...actionIcons, ...manifest.icons.map((icon) => icon.src)])
     check(precached.includes(pathname), `PWA installation asset is not precached: ${pathname}.`);
   for (const entry of precacheEntries(worker).filter((entry) => entry.url !== "/" && entry.url !== "/manifest.webmanifest" && !entry.url.startsWith("/_next/"))) {
     check(entry.revision === sha256(await readFile(outputFile(entry.url))), `Static public asset revision must follow its bytes: ${entry.url}.`);
@@ -165,9 +168,9 @@ async function verifyLocal() {
   }
   const favicon = await readFile(outputFile("/favicon.ico"));
   check(favicon.subarray(0, 6).toString("hex") === "000001000100", "Exported favicon.ico is invalid.");
-  const logo = await readFile(outputFile(launchLogo));
-  check(logo.length <= 32 * 1024 && logo.subarray(0, 4).toString() === "RIFF" && logo.subarray(8, 12).toString() === "WEBP", "Launch logo must be a lightweight WebP.");
-  check(sha256(logo) === sha256(await readFile(join(root, "public", launchLogo))), "Exported launch logo differs from the reviewed asset.");
+  const logo = await readFile(outputFile(workspaceLogo));
+  check(logo.length <= 32 * 1024 && logo.subarray(0, 4).toString() === "RIFF" && logo.subarray(8, 12).toString() === "WEBP", "Workspace logo must be a lightweight WebP.");
+  check(sha256(logo) === sha256(await readFile(join(root, "public", workspaceLogo))), "Exported workspace logo differs from the reviewed asset.");
   check(sha256(await readFile(outputFile(launchFilm))) === "31b7608e563094eadab88238d78ff9a92753c16f07884e59b36bac722aeb5e19", "Export must contain the approved v1.1 film.");
   for (const pathname of panelAssets) {
     const bytes = await readFile(outputFile(pathname));
@@ -213,9 +216,9 @@ async function verifyRemote(base, local) {
     if (method === "GET") check((await probe.text()).trim() === "online", "Connectivity returned HTML or another unexpected response.");
   }
   for (const pathname of expectedIcons.keys()) assertMime((await request(pathname)).headers, /^image\/png\b/i, pathname);
-  const logo = await request(launchLogo, "GET");
-  assertMime(logo.headers, /^image\/webp\b/i, launchLogo);
-  check(sha256(Buffer.from(await logo.arrayBuffer())) === sha256(await readFile(outputFile(launchLogo))), "Remote launch logo differs from this build.");
+  const logo = await request(workspaceLogo, "GET");
+  assertMime(logo.headers, /^image\/webp\b/i, workspaceLogo);
+  check(sha256(Buffer.from(await logo.arrayBuffer())) === sha256(await readFile(outputFile(workspaceLogo))), "Remote workspace logo differs from this build.");
   const film = await request(launchFilm, "GET");
   assertMime(film.headers, /^video\/mp4\b/i, launchFilm);
   check(sha256(Buffer.from(await film.arrayBuffer())) === sha256(await readFile(outputFile(launchFilm))), "Remote launch film differs from the reviewed MP4.");

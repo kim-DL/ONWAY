@@ -26,62 +26,24 @@ const brandMark = await sharp(sourceLogoPath)
 
 await writeFile(join(brandDirectory, "onnuri-food-logo.png"), brandMark);
 
-// The 144px launch mark also stays crisp at 200% text size on a 2x display.
-// Re-encode the same transparent artwork, without the install icon's background.
+// The company signature used in the workspace header stays transparent.
 await sharp(brandMark)
   .resize({ width: 576, withoutEnlargement: true })
   .webp({ quality: 90, alphaQuality: 100, effort: 6 })
   .toFile(join(brandDirectory, "onnuri-food-logo-auth.webp"));
 
-function iconBackground(size) {
-  return Buffer.from(`
-    <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-      <defs>
-        <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#f4faff"/>
-          <stop offset="0.54" stop-color="#e8f4ff"/>
-          <stop offset="1" stop-color="#edf9f2"/>
-        </linearGradient>
-        <radialGradient id="blue" cx="0" cy="0" r="1">
-          <stop offset="0" stop-color="#22b8f2" stop-opacity=".22"/>
-          <stop offset="1" stop-color="#22b8f2" stop-opacity="0"/>
-        </radialGradient>
-        <radialGradient id="green" cx="1" cy="1" r="1">
-          <stop offset="0" stop-color="#63d231" stop-opacity=".2"/>
-          <stop offset="1" stop-color="#63d231" stop-opacity="0"/>
-        </radialGradient>
-      </defs>
-      <rect width="${size}" height="${size}" fill="url(#surface)"/>
-      <circle cx="0" cy="0" r="${Math.round(size * 0.86)}" fill="url(#blue)"/>
-      <circle cx="${size}" cy="${size}" r="${Math.round(size * 0.9)}" fill="url(#green)"/>
-    </svg>
-  `);
-}
-
-// The wave is unusually wide: a padded square inside another padded square made
-// Android launchers shrink it twice. Fit the actual artwork, not its empty corners,
-// to the maskable 40%-radius safe circle. Keep a small antialiasing margin.
-const { data: logoPixels, info: logoInfo } = await sharp(brandMark).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-let logoRadius = 0;
-for (let y = 0; y < logoInfo.height; y += 1) {
-  for (let x = 0; x < logoInfo.width; x += 1) {
-    if (logoPixels[(y * logoInfo.width + x) * 4 + 3] === 0) continue;
-    logoRadius = Math.max(logoRadius, Math.hypot(x + .5 - logoInfo.width / 2, y + .5 - logoInfo.height / 2));
-  }
-}
-const maskableLogoScale = Math.min(.8, .395 * logoInfo.width / logoRadius);
+// Android selects the OS splash from the installation icons, before the page
+// can play video. Derive all of those icons from the same reviewed film frame.
+const background = "#f6fafd";
+const filmMark = await sharp(join(brandDirectory, "onway-motion-v1.1.webp"))
+  .trim({ background, threshold: 12 }).png().toBuffer();
 
 async function iconBuffer(size, logoScale) {
-  const logo = await sharp(brandMark)
+  const logo = await sharp(filmMark)
     .resize({ width: Math.round(size * logoScale), kernel: sharp.kernel.lanczos3 })
-    .png({ compressionLevel: 9, adaptiveFiltering: true })
-    .toBuffer();
-  const metadata = await sharp(logo).metadata();
-  const left = Math.round((size - (metadata.width ?? size)) / 2);
-  const top = Math.round((size - (metadata.height ?? size)) / 2);
-
-  return sharp(iconBackground(size))
-    .composite([{ input: logo, left, top }])
+    .png().toBuffer();
+  return sharp({ create: { width: size, height: size, channels: 3, background } })
+    .composite([{ input: logo, gravity: "center" }])
     .png({ compressionLevel: 9, adaptiveFiltering: true })
     .toBuffer();
 }
@@ -106,12 +68,13 @@ async function writeFavicon() {
 }
 
 await Promise.all([
-  writeIcon("onnuriway-company-icon-192-v4.png", 192, 0.96),
-  writeIcon("onnuriway-company-icon-512-v4.png", 512, 0.96),
-  writeIcon("onnuriway-company-icon-maskable-512-v4.png", 512, maskableLogoScale),
-  writeIcon("onnuriway-company-apple-touch-icon-v4.png", 180, 0.96),
+  writeIcon("onway-motion-v1.1-192.png", 192, 0.96),
+  writeIcon("onway-motion-v1.1-512.png", 512, 0.96),
+  // Allow a 40%-radius safe circle for Android launcher masks.
+  writeIcon("onway-motion-v1.1-maskable-512.png", 512, 0.76),
+  writeIcon("onway-motion-v1.1-apple-180.png", 180, 0.96),
   iconBuffer(64, 0.96).then((buffer) => writeFile(browserIconPath, buffer)),
   writeFavicon(),
 ]);
 
-console.log(`Generated company PWA icon v4 set (standard 96%, maskable ${(maskableLogoScale * 100).toFixed(1)}%).`);
+console.log("Generated PWA icons from the v1.1 launch film.");

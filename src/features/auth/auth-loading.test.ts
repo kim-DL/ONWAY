@@ -2,14 +2,21 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { AuthLoadingScreen, LaunchTimingProvider } from "./auth-loading";
+import { AuthLoadingScreen, InitialLaunch, LaunchTimingProvider } from "./auth-loading";
 
 describe("privacy-safe application entry", () => {
-  it.each(["boot", "session", "workspace"] as const)("shows the company name and local logo with one status during %s", (stage) => {
+  it("starts with a single film surface even while session checks are pending", () => {
+    const markup = renderToStaticMarkup(createElement(InitialLaunch, null,
+      createElement(AuthLoadingScreen, { stage: "session" })));
+    expect(markup.match(/<video\b/g)).toHaveLength(1);
+    expect(markup).not.toMatch(/<img\b|<image\b|\bposter=/);
+  });
+
+  it.each(["boot", "session", "workspace"] as const)("shows the company name and one status without a second logo during %s", (stage) => {
     const markup = renderToStaticMarkup(createElement(LaunchTimingProvider, null,
       createElement(AuthLoadingScreen, { stage })));
     expect(markup).toContain('class="auth-launch-brand"');
-    expect(markup).toContain('src="/brand/onnuri-food-logo-auth.webp"');
+    expect(markup).not.toMatch(/<img\b|<image\b|<video\b/);
     const heading = markup.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/)?.[1];
     expect(heading?.replace(/<wbr\s*\/?>/g, "")).toBe("온누리종합식품");
     expect(markup).not.toContain("급식길");

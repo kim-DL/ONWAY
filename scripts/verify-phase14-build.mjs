@@ -11,8 +11,8 @@ for (const required of [
   "public-assets-",
   "school-thumbnails-",
   "manifest.webmanifest",
-  "onnuriway-company-icon-192-v4.png",
-  "onnuriway-company-icon-maskable-512-v4.png",
+  "onway-motion-v1.1-192.png",
+  "onway-motion-v1.1-maskable-512.png",
   "onnuri-food-logo-auth.webp",
   "mode-glass-three-v2.webp",
   "mode-glass-four-v2.webp",
@@ -51,10 +51,10 @@ if (serviceWorker.includes("'url':'/api/connectivity'")) {
 }
 
 const expectedIcons = new Map([
-  ["public/icons/onnuriway-company-icon-192-v4.png", [192, 192]],
-  ["public/icons/onnuriway-company-icon-512-v4.png", [512, 512]],
-  ["public/icons/onnuriway-company-icon-maskable-512-v4.png", [512, 512]],
-  ["public/icons/onnuriway-company-apple-touch-icon-v4.png", [180, 180]],
+  ["public/icons/onway-motion-v1.1-192.png", [192, 192]],
+  ["public/icons/onway-motion-v1.1-512.png", [512, 512]],
+  ["public/icons/onway-motion-v1.1-maskable-512.png", [512, 512]],
+  ["public/icons/onway-motion-v1.1-apple-180.png", [180, 180]],
   ["public/brand/onnuri-food-logo.png", [1200, 446]],
   ["src/app/icon.png", [64, 64]],
 ]);
