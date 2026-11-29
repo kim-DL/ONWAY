@@ -3,7 +3,7 @@
 import { lazy, Suspense, useId, useRef, useState, type FormEvent } from "react";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { GlassButton } from "@/components/ui/glass-button";
-import { INVENTORY_LOCATIONS, INVENTORY_LOCATION_LABELS, INVENTORY_MAX_QUANTITY, type InventoryPackageQuantity, type InventoryLocation, type InventoryLotDraft, type InventoryProductSaveResult, type InventoryProductDraft, type SaveInventoryProductInput } from "@/domain/inventory";
+import { INVENTORY_LOCATIONS, INVENTORY_LOCATION_LABELS, INVENTORY_MAX_QUANTITY, type INVENTORY_PHOTO_CONTENT_TYPES, type InventoryPackageQuantity, type InventoryLocation, type InventoryLotDraft, type InventoryProductSaveResult, type InventoryProductDraft, type SaveInventoryProductInput } from "@/domain/inventory";
 import { InventoryPhotoPicker, inventoryPhotoBase64 } from "./inventory-photo-picker";
 import { inventoryRepository } from "./inventory-repository";
 import { useInventoryEditorReady } from "./use-inventory-editor-ready";
@@ -117,7 +117,7 @@ export function InventoryProductEditorImpl({ product, location, canCreateManufac
       if (staged && !staged.ready) {
         const fileBase64 = await inventoryPhotoBase64(staged.file);
         assertCurrent();
-        await inventoryRepository.uploadPhoto({ uploadId: staged.id, contentType: staged.file.type as "image/webp", fileBase64 });
+        await inventoryRepository.uploadPhoto({ uploadId: staged.id, contentType: staged.file.type as (typeof INVENTORY_PHOTO_CONTENT_TYPES)[number], fileBase64 });
         assertCurrent(); staged.ready = true;
       }
       assertCurrent();

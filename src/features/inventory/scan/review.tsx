@@ -3,7 +3,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GlassButton } from "@/components/ui/glass-button";
 import { Icon } from "@/components/ui/icon";
-import { prepareCustomerPhoto } from "@/features/customers/customer-photo-preparation";
 import type { InventoryProduct } from "@/domain/inventory";
 import { canonicalGtin, type BarcodeMatch, type FoodCandidate, type FoodQuery, type ScanBarcodeLink } from "@/domain/inventory-scan";
 import { inventoryErrorMessage, inventoryRepository } from "../inventory-repository";
@@ -43,7 +42,8 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
   const foodGeneration = useRef(0);
   const [preparing, setPreparing] = useState(false);
   const [photos, setPhotos] = useState<ScanPhoto[]>([]);
-  const [cover, setCover] = useState<string | null>(null);
+  const omitCover = useRef(false);
+  const cover = photos.find(shot => shot.file === editor.file);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [code, setCode] = useState<CodeState | null>(null);
@@ -154,6 +154,7 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
     const reference = !barcodeDifference && !repeatedBarcode ? anchor?.file : undefined;
     const shot = { id: crypto.randomUUID(), file, ...(barcode && { barcode }), ...(repeatedBarcode && { repeatedBarcode }), ...(reference && { reference }), ...(original && { original }), ordinal: metrics.photographed(),
       ...(barcodeDifference && { barcodeDifference }), ...(newCode && !firstBlankPhoto && { deferredCode: newCode }) };
+    if (photos.length === 0 && !omitCover.current) current.current.setPhoto(file);
     setPhotos(old => [...old, shot]); setBusy(true); setRetry(null);
     setStatus("촬영한 사진을 받았어요.");
     try {
@@ -175,15 +176,9 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
     setBusy(true); setRetry(null);
     try { await readPhoto(shot, token, retryFailed); } finally { if (alive(token)) setBusy(false); }
   }
-  async function chooseCover(shot: ScanPhoto) {
-    if (cover === shot.id) { setCover(null); editor.setPhoto(null); return; }
-    const token = ++generation.current;
-    setBusy(true);
-    try {
-      const file = await prepareCustomerPhoto(shot.file);
-      if (alive(token)) { current.current.setPhoto(file); setCover(shot.id); }
-    } catch { if (alive(token)) setStatus("대표 사진을 준비하지 못했어요. 다른 사진을 선택해주세요."); }
-    finally { if (alive(token)) setBusy(false); }
+  function chooseCover(shot: ScanPhoto) {
+    omitCover.current = cover?.id === shot.id;
+    editor.setPhoto(omitCover.current ? null : shot.file);
   }
   function removePhoto(shot: ScanPhoto) {
     setPhotos(old => old.filter(p => p.id !== shot.id));
@@ -196,7 +191,7 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
       delete refreshed.reference;
       setRetry(refreshed);
     }
-    if (cover === shot.id) { setCover(null); current.current.setPhoto(null); }
+    if (cover?.id === shot.id) current.current.setPhoto(photos.find(p => p.id !== shot.id)?.file ?? null);
     setStatus("사진을 제외했어요. 이미 입력된 값은 아래에서 수정할 수 있어요.");
   }
   async function openExisting(id: string) {
@@ -226,7 +221,7 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
     needsPhoto("origin") && "원산지"].filter(Boolean);
   return <section className={styles.panel} aria-label="스캔 검토">
     <div className={styles.heading}><Icon name="camera" size={20} /><strong>촬영한 제품 확인</strong></div>
-    <p role="status">{status || "휴대폰 카메라로 제품명이나 바코드가 보이는 면을 찍어주세요."}</p>
+    <p role="status">{status || "제품명이나 바코드가 보이는 면을 찍어주세요. 첫 사진이 제품 사진으로 선택돼요."}</p>
     {busy && <button type="button" className={styles.textButton} onClick={() => {
       ++generation.current; stopReading.current?.(); metrics.review(); setBusy(false); setStatus("아래에서 직접 입력을 이어가세요.");
     }}>기다리지 않고 직접 입력</button>}

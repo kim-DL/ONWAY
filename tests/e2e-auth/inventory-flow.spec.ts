@@ -8,7 +8,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import sharp from "sharp";
 import { PHASE3_TEST_PINS } from "../../scripts/fixtures/phase3-auth";
 import { assertInventoryE2EEnvironment, groupInventoryE2EPageSequences, INVENTORY_E2E_ORIGIN, INVENTORY_E2E_PROJECT } from "../../scripts/inventory-e2e-safety";
-import { INVENTORY_PRODUCT_PATH, INVENTORY_SETTINGS_PATH, inventoryListPageSchema, inventoryLocationMap, inventoryLotSchema, inventoryProductDetailSchema, inventoryProductSchema, inventorySettingsSchema, type InventoryProduct } from "../../src/domain/inventory";
+import { INVENTORY_PRODUCT_PATH, INVENTORY_SETTINGS_PATH, inventoryListPageSchema, inventoryLocationMap, inventoryLotSchema, inventoryPhotoDownloadSchema, inventoryProductDetailSchema, inventoryProductSchema, inventorySettingsSchema, type InventoryProduct } from "../../src/domain/inventory";
 import { inventoryProductDetailWithManufacturerSchema, normalizeInventoryManufacturerName } from "../../src/domain/inventory-manufacturer";
 
 const productName = "에뮬레이터 검증 만두";
@@ -956,6 +956,14 @@ async function chooseScanPhoto(page: Page, sheet: Locator, name: string) {
   return picker;
 }
 
+function trackProductPhotoUploads(page: Page) {
+  const uploads: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/uploadInventoryPhoto")) uploads.push(request.postDataJSON().data.fileBase64);
+  });
+  return uploads;
+}
+
 test("AI scan registration uses the administrator's location and lets staff change it", async ({ page, browser }) => {
   await loginAdmin(page);
   const staff = await browser.newContext({ baseURL: INVENTORY_E2E_ORIGIN });
@@ -1103,6 +1111,9 @@ test("AI scan registration holds a different visual candidate and frees its phot
   await expect(review.getByRole("button", { name: "2번 사진 확대" })).toHaveCount(0);
   await expect(review.getByRole("button", { name: "4번 사진 확대" })).toHaveCount(0);
   await expect(review.getByRole("button", { name: "5번 사진 확대" })).toBeVisible();
+  await review.getByRole("button", { name: "1번 사진 확대" }).click();
+  await page.getByRole("dialog", { name: "촬영 사진 1", exact: true }).getByRole("button", { name: "이 사진 제외" }).click();
+  await expect(review.getByText("촬영 사진 2장 · 3번을 제품 사진으로 저장")).toBeVisible();
   await expect(review.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
   expect(reads).toBe(5);
   expect(references[0]).toBeNull();
@@ -1111,8 +1122,9 @@ test("AI scan registration holds a different visual candidate and frees its phot
   expect(saves).toBe(0);
 });
 
-test("AI scan registration keeps the packaging choice when a separate date is photographed", async ({ page }) => {
+test("AI scan registration keeps the packaging choice and saves without a photo after opting out", async ({ page }) => {
   await login(page, PHASE3_TEST_PINS.delivery);
+  const uploads = trackProductPhotoUploads(page);
   let reads = 0;
   const print = (value: string) => ({ value, quote: value });
   const blank = { kind: "single", name: null, manufacturer: null, origin: null, casePack: null, expiry: null, innerContents: null, netContent: null };
@@ -1141,6 +1153,26 @@ test("AI scan registration keeps the packaging choice when a separate date is ph
   await expect(draft.getByLabel("규격 직접입력")).toHaveValue("120 g");
   await expect(draft.getByLabel("초기 수량 (필수) (봉)", { exact: true })).toHaveValue("");
   expect(reads).toBe(2);
+  await draft.getByText("촬영 사진 1장 · 1번을 제품 사진으로 저장").click();
+  await draft.getByRole("button", { name: "대표 사진 해제" }).click();
+  await expect(draft.getByText("촬영 사진 1장 · 제품 사진 없이 등록")).toBeVisible();
+  await draft.getByRole("button", { name: "1번 사진 확대" }).click();
+  await page.getByRole("dialog", { name: "촬영 사진 1", exact: true }).getByRole("button", { name: "이 사진 제외" }).click();
+  await (await chooseScanPhoto(page, draft, "제품 사진 촬영")).setFiles({ name: "other-face.jpg", mimeType: "image/jpeg", buffer: replacementPhoto });
+  await expect(draft.getByText("촬영 사진 1장 · 제품 사진 없이 등록")).toBeVisible();
+  await draft.getByLabel("초기 수량 (필수) (봉)", { exact: true }).fill("1");
+  await submitScanMutation(draft, "품목 등록", "saveInventoryProduct");
+  const done = page.getByRole("dialog", { name: "품목 등록 완료", exact: true });
+  await expect(done).toBeVisible();
+  const saved = (await db().collection(INVENTORY_PRODUCT_PATH).where("name", "==", "현장 봉지면").get()).docs[0]!;
+  expect(saved.get("photo")).toBeNull();
+  expect((await saved.ref.collection("lots").get()).docs[0]!.get("expiryDate")).toBe("2030-05-01");
+  await done.getByRole("button", { name: "다음 품목 스캔" }).click();
+  await (await chooseScanPhoto(page, draft, "제품 사진 촬영")).setFiles({ name: "next.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
+  await expect(draft.getByText("촬영 사진 1장 · 1번을 제품 사진으로 저장")).toBeVisible();
+  await draft.getByRole("button", { name: "닫기", exact: true }).click();
+  await expect(draft).toHaveCount(0);
+  expect(uploads).toHaveLength(0);
 });
 
 test("AI scan registration places the expiry camera beside the calendar and protects manual dates", async ({ page }, info) => {
@@ -1293,13 +1325,15 @@ test("AI scan registration matches a printed size, follows staff corrections and
   expect(saves).toBe(0);
 });
 
-test("AI scan registration keeps edits, confirms the first receipt and reuses the barcode", async ({ page }, info) => {
-  await login(page, PHASE3_TEST_PINS.delivery);
+test("AI scan registration keeps edits, saves the first product photo and reuses the barcode", async ({ page }, info) => {
+  const token = await login(page, PHASE3_TEST_PINS.delivery);
   const printed = (value: string) => ({ value, quote: value });
   const date = expiryAfter(80);
   const name = "스캔 검증 채소만두";
   const finalName = name + " 1봉";
   const barcode = "8801791000192";
+  const uploads = trackProductPhotoUploads(page);
+  let firstProductImage = "";
   let calls = 0;
   let saves = 0;
   let submittedWidth = 0, regionWidth = 0;
@@ -1307,7 +1341,10 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   await page.route("**/analyzeInventoryProductLabel", async route => {
     if (route.request().method() !== "POST") return route.continue();
     calls++;
-    if (calls === 1) submittedWidth = (await sharp(Buffer.from(route.request().postDataJSON().data.fileBase64, "base64")).metadata()).width ?? 0;
+    if (calls === 1) {
+      firstProductImage = route.request().postDataJSON().data.fileBase64;
+      submittedWidth = (await sharp(Buffer.from(firstProductImage, "base64")).metadata()).width ?? 0;
+    }
     if (calls === 3) regionWidth = (await sharp(Buffer.from(route.request().postDataJSON().data.fileBase64, "base64")).metadata()).width ?? 0;
     const result = { kind: "single", name: calls === 1 ? printed(name) : calls === 3 ? printed("확대 영역에는 품명 없음") : null, manufacturer: null,
       origin: calls === 1 ? { value: "대한민국", quote: "원산지: 대한민국" } : { value: "베트남", quote: "제조국: 베트남" },
@@ -1373,7 +1410,7 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   expect(await datePicker.element().getAttribute("capture")).toBe("environment");
   await datePicker.setFiles({ name: "expiry.jpg", mimeType: "image/jpeg", buffer: replacementPhoto });
   await expect(review.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue(date);
-  await expect(review.getByText(/촬영 사진 2장/)).toBeVisible();
+  await expect(review.getByText("촬영 사진 2장 · 1번을 제품 사진으로 저장")).toBeVisible();
   async function enterBarcode() {
     const summary = review.locator("summary").filter({ hasText: "바코드 번호 입력" });
     if (!await review.getByLabel("바코드 아래 숫자").isVisible()) await summary.click();
@@ -1390,14 +1427,23 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   expect(saves).toBe(0);
   await review.getByText("촬영한 제품 확인").scrollIntoViewIfNeeded();
   await capture(page, info, "scan-review-mobile");
+  expect(uploads).toHaveLength(0);
   await submitScanMutation(review, "품목 등록", "saveInventoryProduct");
   const done = page.getByRole("dialog", { name: "품목 등록 완료", exact: true });
   await expect(done.getByText(finalName)).toBeVisible();
   const stored = (await db().collection(INVENTORY_PRODUCT_PATH).where("name", "==", finalName).get()).docs[0]!;
-  expect(stored.data()).toMatchObject({ origin: "한국", boxPackSize: 8, unitsPerBox: 1, quantityByLocation: { refrigerated: 17 }, photo: null });
+  expect(uploads).toEqual([firstProductImage]);
+  expect(stored.data()).toMatchObject({ origin: "한국", boxPackSize: 8, unitsPerBox: 1, quantityByLocation: { refrigerated: 17 }, photo: { photoId: expect.any(String) } });
+  const coverId = stored.get("photo.photoId");
+  const preview = await call("getInventoryPhoto", token, { productId: stored.id, photoId: coverId, variant: "preview" });
+  expect(preview.status).toBe(200);
+  const imageData = inventoryPhotoDownloadSchema.parse(preview.body.result);
+  expect(await sharp(Buffer.from(imageData.fileBase64, "base64")).metadata()).toMatchObject({ format: "webp", width: 1280, height: 960 });
   expect((await stored.ref.collection("lots").get()).docs[0]!.get("expiryDate")).toBe(date);
   expect((await db().doc("companies/onnuri/inventoryBarcodes/0" + barcode).get()).data()).toMatchObject({ level: "case", productId: stored.id });
   await done.getByRole("button", { name: "다음 품목 스캔" }).click();
+  await (await chooseScanPhoto(page, review, "제품 사진 촬영")).setFiles({ name: "another-face.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
+  await expect(review.getByText("촬영 사진 1장 · 1번을 제품 사진으로 저장")).toBeVisible();
   await enterBarcode();
   await review.getByRole("button", { name: "이 품목 입고하기" }).click();
   const receiveSheet = page.getByRole("dialog", { name: "입고 기록", exact: true });
@@ -1407,14 +1453,15 @@ test("AI scan registration keeps edits, confirms the first receipt and reuses th
   await receiveSheet.getByLabel("박스 수", { exact: true }).fill("1");
   await submitScanMutation(receiveSheet, "입고 기록", "recordInventoryMovement");
   await expect(page.getByRole("dialog", { name: "입고 기록 완료" })).toBeVisible();
-  expect((await stored.ref.get()).get("quantityByLocation")).toMatchObject({ refrigerated: 17, freezer1: 8 });
+  expect((await stored.ref.get()).data()).toMatchObject({ photo: { photoId: coverId }, quantityByLocation: { refrigerated: 17, freezer1: 8 } });
+  expect(uploads).toHaveLength(1);
   const lots = await stored.ref.collection("lots").get();
   expect(lots.docs.every(lot => lot.get("expiryDate") === date)).toBe(true);
-  expect(calls).toBe(5); expect(saves).toBe(1);
+  expect(calls).toBe(6); expect(saves).toBe(1);
   await expect.poll(async () => {
     const rows = await db().collection("companies/onnuri/inventoryRegistrationMetrics").where("mode", "==", "scan").get();
     return rows.docs.some(row => row.get("outcome") === "registered" && row.get("photos") === 3 && row.get("suggested").includes("expiry") && row.get("corrected").includes("name"))
-      && rows.docs.some(row => row.get("outcome") === "received" && row.get("photos") === 1);
+      && rows.docs.some(row => row.get("outcome") === "received" && row.get("photos") === 2);
   }).toBe(true);
 });
 
@@ -1426,11 +1473,12 @@ test("AI scan registration reviews the public candidate, manufacturer and a chos
   expect(seeded.status).toBe(200);
   const reportNo = "101001";
   const attempts: Array<{ requestId: string; retryFailed?: boolean }> = [];
-  let uploads = 0;
-  page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/uploadInventoryPhoto")) uploads++; });
+  const uploads = trackProductPhotoUploads(page);
+  const scanned: string[] = [];
   await page.route("**/analyzeInventoryProductLabel", async route => {
     if (route.request().method() !== "POST") return route.continue();
-    const { requestId, retryFailed } = route.request().postDataJSON().data;
+    const { requestId, retryFailed, fileBase64 } = route.request().postDataJSON().data;
+    scanned.push(fileBase64);
     attempts.push({ requestId, retryFailed });
     if (attempts.length === 1) {
       return route.fulfill({ status: 503, json: { error: { status: "UNAVAILABLE", message: "provider unavailable" } },
@@ -1460,19 +1508,22 @@ test("AI scan registration reviews the public candidate, manufacturer and a chos
   await expect(picker.getByRole("combobox")).toHaveValue(maker);
   await picker.getByRole("option", { name: maker, exact: true }).click();
   await expect(picker).toHaveCount(0);
-  await review.getByText(/촬영 사진 1장 · 대표 사진 선택/).click();
+  await (await chooseScanPhoto(page, review, "다른 면 촬영")).setFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: replacementPhoto });
+  await review.getByText("촬영 사진 2장 · 1번을 제품 사진으로 저장").click();
   await review.getByRole("button", { name: "1번 사진 확대" }).click();
   const photo = page.getByRole("dialog", { name: "촬영 사진 1", exact: true });
   await expect(photo.getByRole("img", { name: "포장 글자 확인" })).toBeVisible();
   await photo.getByRole("button", { name: "닫기", exact: true }).click();
-  await review.getByRole("button", { name: "1번 대표로 선택" }).click();
-  await expect(review.getByRole("button", { name: "대표 사진 해제" })).toBeVisible();
-  expect(uploads).toBe(0);
+  await review.getByRole("button", { name: "2번 대표로 선택" }).click();
+  await expect(review.getByText("촬영 사진 2장 · 2번을 제품 사진으로 저장")).toBeVisible();
+  expect(uploads).toHaveLength(0);
   await review.getByLabel("미확인", { exact: true }).last().check();
   await review.getByRole("spinbutton", { name: "초기 수량 (필수) (봉)", exact: true }).fill("1");
   await submitScanMutation(review, "품목 등록", "saveInventoryProduct");
   await expect(page.getByRole("dialog", { name: "품목 등록 완료" })).toBeVisible();
-  expect(uploads).toBe(1);
+  expect(scanned).toHaveLength(3);
+  expect(scanned[2]).not.toBe(scanned[0]);
+  expect(uploads).toEqual([scanned[2]]);
   const saved = (await db().collection(INVENTORY_PRODUCT_PATH).where("name", "==", name).get()).docs[0]!;
   expect(saved.get("manufacturer")).toBe(maker);
   expect(saved.get("manufacturerId")).toBeTruthy();
