@@ -10,7 +10,6 @@ import { isPublicAssetPath } from "@/features/pwa/cache-policy";
 async function inspectMark(filename: string, directory = join(process.cwd(), "public", "icons")) {
   const { data, info } = await sharp(join(directory, filename))
     .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  let coloredPixels = 0;
   let maximumRadius = 0;
   let minX = info.width;
   let maxX = 0;
@@ -24,17 +23,16 @@ async function inspectMark(filename: string, directory = join(process.cwd(), "pu
       opaque &&= data[offset + 3] === 255;
       // The retained company mark is saturated; the full-bleed surface is not.
       if (Math.max(red, green, blue) - Math.min(red, green, blue) < 80) continue;
-      coloredPixels += 1;
       minX = Math.min(minX, x);
       maxX = Math.max(maxX, x);
       maximumRadius = Math.max(maximumRadius, Math.hypot(x + .5 - info.width / 2, y + .5 - info.height / 2));
     }
   }
-  return { width: info.width, height: info.height, coloredPixels, maximumRadius, markWidth: maxX - minX + 1, opaque };
+  return { width: info.width, height: info.height, maximumRadius, markWidth: maxX - minX + 1, opaque };
 }
 
 describe("production company icons", () => {
-  it("keeps the transparent launch artwork lightweight and available offline", async () => {
+  it("keeps the transparent workspace signature lightweight and available offline", async () => {
     const asset = "/brand/onnuri-food-logo-auth.webp";
     expect(isPublicAssetPath(asset)).toBe(true);
     const bytes = await readFile(join(process.cwd(), "public", asset));
@@ -51,7 +49,7 @@ describe("production company icons", () => {
 
   it("publishes versioned, correctly sized, opaque icons in the offline allowlist", async () => {
     for (const icon of manifest().icons ?? []) {
-      expect(icon.src).toContain("-v4.png");
+      expect(icon.src).toContain("onway-motion-v1.1-");
       expect(isPublicAssetPath(icon.src)).toBe(true);
       const pixels = await inspectMark(icon.src.split("/").at(-1)!);
       expect(`${pixels.width}x${pixels.height}`).toBe(icon.sizes);
@@ -59,18 +57,30 @@ describe("production company icons", () => {
     }
   });
 
-  it("enlarges the mark without allowing Android masks to cut the logo", async () => {
-    const previous = await inspectMark("onnuriway-company-icon-maskable-512-v3.png", join(process.cwd(), "scripts", "fixtures"));
-    const current = await inspectMark("onnuriway-company-icon-maskable-512-v4.png");
-    expect(current.markWidth).toBeGreaterThan(previous.markWidth * 1.17);
-    expect(current.coloredPixels).toBeGreaterThan(previous.coloredPixels * 1.38);
+  it("keeps the Android mark legible and inside the maskable safe circle", async () => {
+    const current = await inspectMark("onway-motion-v1.1-maskable-512.png");
+    expect(current.markWidth).toBeGreaterThan(current.width * .72);
     expect(current.maximumRadius).toBeLessThanOrEqual(current.width * .4);
   });
 
   it("uses the available canvas for the standard and Apple touch icons", async () => {
-    for (const filename of ["onnuriway-company-icon-512-v4.png", "onnuriway-company-apple-touch-icon-v4.png"]) {
+    for (const filename of ["onway-motion-v1.1-512.png", "onway-motion-v1.1-apple-180.png"]) {
       const icon = await inspectMark(filename);
       expect(icon.markWidth / icon.width).toBeGreaterThan(.93);
+    }
+  });
+
+  it("uses the approved film artwork and background for every install icon", async () => {
+    const normalizedMark = (path: string) => sharp(join(process.cwd(), "public", path))
+      .trim({ background: "#f6fafd", threshold: 12 }).resize(96, 36, { fit: "fill" }).removeAlpha().raw().toBuffer();
+    const reference = await normalizedMark("/brand/onway-motion-v1.1.webp");
+    const paths = [...(manifest().icons ?? []).map(icon => icon.src), "/icons/onway-motion-v1.1-apple-180.png"];
+    for (const path of paths) {
+      const corner = await sharp(join(process.cwd(), "public", path)).extract({ left: 0, top: 0, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
+      expect([...corner]).toEqual([246, 250, 253]);
+      const mark = await normalizedMark(path);
+      const meanError = mark.reduce((sum, value, i) => sum + Math.abs(value - reference[i]!), 0) / mark.length;
+      expect(meanError, path).toBeLessThan(4);
     }
   });
 });

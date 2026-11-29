@@ -5,6 +5,7 @@ import {
   CacheFirst,
   ExpirationPlugin,
   NetworkFirst,
+  createPartialResponse,
   Serwist,
 } from "serwist";
 
@@ -94,6 +95,14 @@ const serwist = new Serwist({
         cacheName: PWA_CACHE_NAMES.publicAssets,
         plugins: [
           new ExpirationPlugin({ maxEntries: 96, maxAgeSeconds: 30 * 24 * 60 * 60 }),
+          {
+            cachedResponseWillBeUsed: async ({ request, cachedResponse }) => {
+              if (cachedResponse && request.headers.has("range") && new URL(request.url).pathname === "/brand/onway-motion-v1.1.mp4") {
+                return createPartialResponse(request, cachedResponse);
+              }
+              return cachedResponse;
+            },
+          },
         ],
       }),
     },

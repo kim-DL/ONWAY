@@ -47,12 +47,6 @@
   margin-bottom: 1.9rem;
   text-align: center;
 }
-.auth-launch-brand img {
-  display: block;
-  width: clamp(7rem, 22vw, 8.5rem);
-  max-width: 100%;
-  height: auto;
-}
 .auth-launch-brand h1 {
   margin: 0;
   color: #243e4a;

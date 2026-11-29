@@ -24,10 +24,12 @@ const withSerwist = withSerwistInit({
   additionalPrecacheEntries: [
     { url: "/", revision: pwaBuildRevision },
     { url: "/manifest.webmanifest", revision: pwaBuildRevision },
+    // The compact workspace rail and stock notifications use the existing 192px icon.
     { url: "/icons/onnuriway-company-icon-192-v4.png", revision: pwaBuildRevision },
-    { url: "/icons/onnuriway-company-icon-512-v4.png", revision: pwaBuildRevision },
-    { url: "/icons/onnuriway-company-icon-maskable-512-v4.png", revision: pwaBuildRevision },
-    { url: "/icons/onnuriway-company-apple-touch-icon-v4.png", revision: pwaBuildRevision },
+    { url: "/icons/onway-motion-v1.1-192.png", revision: pwaBuildRevision },
+    { url: "/icons/onway-motion-v1.1-512.png", revision: pwaBuildRevision },
+    { url: "/icons/onway-motion-v1.1-maskable-512.png", revision: pwaBuildRevision },
+    { url: "/icons/onway-motion-v1.1-apple-180.png", revision: pwaBuildRevision },
     { url: "/brand/onnuri-food-logo-auth.webp", revision: pwaBuildRevision },
     { url: "/brand/onway-motion-v1.1.webp", revision: pwaBuildRevision },
     { url: "/ui/mode-glass-three-v2.webp", revision: pwaBuildRevision },

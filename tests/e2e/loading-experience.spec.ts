@@ -78,6 +78,23 @@ for (const appReadyFirst of [true, false]) {
   });
 }
 
+test("a decoder that rejects blob video plays the same film from its public URL", async ({ page }) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      if (this.src.startsWith("blob:")) return Promise.reject(new DOMException("Unsupported video URL", "NotSupportedError"));
+      return play.call(this);
+    };
+  });
+  await fixture(page, "entry", false);
+  const cover = page.locator(".initial-launch");
+  await expect(cover.locator("video")).toHaveAttribute("src", "/brand/onway-motion-v1.1.mp4", { timeout: 3000 });
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
+  await expect(cover.locator("video")).toHaveAttribute("data-playing", "true");
+  await expect(page.getByLabel("업무 검색")).toBeHidden();
+  await expect(page.getByLabel("업무 검색")).toBeVisible({ timeout: 8000 });
+});
+
 for (const fallback of ["reduced motion", "blocked playback", "stalled playback"] as const) {
   test(`initial launch can proceed with a still for ${fallback}`, async ({ page }) => {
     let downloads = 0;
@@ -147,18 +164,15 @@ test("quick operations finish without flashing an animated indicator", async ({ 
   await expect(page.getByRole("status")).toHaveCount(0);
 });
 
-test("launch centers the company logo, name and progress bar through delayed feedback", async ({ page }) => {
+test("later loading stages center the name and progress bar without another logo", async ({ page }) => {
   for (const width of [320, 390, 840, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await fixture(page);
     await page.addStyleTag({ content: ".fixture-controls{display:none}" });
     const brand = page.locator(".auth-launch-brand");
-    const mark = brand.locator("img");
     const heading = brand.getByRole("heading", { level: 1, name: /^온누리\s*종합식품$/ });
     const indicator = page.locator("[data-loading-indicator]");
-    await expect(mark).toHaveAttribute("src", "/brand/onnuri-food-logo-auth.webp");
-    await expect(mark).toHaveAttribute("alt", "");
-    await expect.poll(() => mark.evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
+    await expect(brand.locator("img, svg, video")).toHaveCount(0);
     await expect(heading).toBeVisible();
     await expect(heading).toHaveCSS("font-weight", "700");
     await expect(page.getByText("급식길", { exact: true })).toHaveCount(0);
@@ -170,7 +184,6 @@ test("launch centers the company logo, name and progress bar through delayed fee
       const text = document.createRange();
       text.selectNodeContents(name);
       const nameBox = text.getBoundingClientRect();
-      const mark = main.querySelector(".auth-launch-brand img")!.getBoundingClientRect();
       const label = main.querySelector("[data-loading-status] > span:first-child")!;
       const labelBox = label.getBoundingClientRect();
       const track = main.querySelector("[data-loading-track]")!.getBoundingClientRect();
@@ -178,26 +191,22 @@ test("launch centers the company logo, name and progress bar through delayed fee
         centerX: box.left + box.width / 2,
         centerY: box.top + box.height / 2,
         groupCenterY: group.top + group.height / 2,
-        artCenterX: mark.left + mark.width / 2,
         nameCenterX: nameBox.left + nameBox.width / 2,
         labelCenterX: labelBox.left + labelBox.width / 2,
         trackCenterX: track.left + track.width / 2,
-        markWidth: mark.width,
         lineWidth: track.width,
         lineHeight: track.height,
         labelSize: parseFloat(getComputedStyle(label).fontSize),
         nameSize: parseFloat(getComputedStyle(name).fontSize),
         trackAboveLabel: track.bottom <= labelBox.top,
-        positions: [mark.top, nameBox.top, labelBox.top, track.top],
+        positions: [nameBox.top, labelBox.top, track.top],
       };
     });
     const initial = await measure();
     expect(Math.abs(initial.groupCenterY - initial.centerY)).toBeLessThanOrEqual(1);
-    for (const center of [initial.artCenterX, initial.nameCenterX, initial.labelCenterX, initial.trackCenterX]) {
+    for (const center of [initial.nameCenterX, initial.labelCenterX, initial.trackCenterX]) {
       expect(Math.abs(center - initial.centerX)).toBeLessThanOrEqual(1);
     }
-    expect(initial.markWidth).toBeGreaterThanOrEqual(112);
-    expect(initial.markWidth).toBeLessThanOrEqual(136);
     expect(initial.lineWidth).toBeGreaterThanOrEqual(144);
     expect(initial.lineHeight).toBeGreaterThanOrEqual(2);
     expect(initial.labelSize).toBeGreaterThanOrEqual(14);
@@ -216,7 +225,6 @@ test("launch centers the company logo, name and progress bar through delayed fee
     expect((await measure()).positions).toEqual(initial.positions);
     await expect(page.getByRole("status")).toHaveCount(1);
     await page.emulateMedia({ forcedColors: "active" });
-    await expect(mark).toBeVisible();
     await expect(heading).toBeVisible();
     await expect(page.locator("[data-loading-track]")).toBeVisible();
     await page.emulateMedia({ forcedColors: "none" });

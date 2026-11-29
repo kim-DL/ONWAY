@@ -32,10 +32,24 @@ export function LaunchLogoMotion({ onComplete }: { onComplete: () => void }) {
       clearTimeout(timer);
       if (!document.hidden) timer = window.setTimeout(() => finish(true), 12_000);
     }
+    function playbackFailed(unsupportedSource: boolean) {
+      if (signal.aborted) return;
+      if (unsupportedSource && url && video.src === url) {
+        // Some WebKit decoders accept this MP4 over HTTP but reject blob video.
+        video.src = film;
+        watchProgress();
+        play();
+      } else {
+        finish(true);
+      }
+    }
     function play() {
       if (!document.hidden && !signal.aborted) {
+        const source = video.src;
         void video.play().catch(error => {
-          if (error?.name !== "AbortError" && !document.hidden) finish(true);
+          if (source === video.src && error?.name !== "AbortError" && !document.hidden) {
+            playbackFailed(error?.name === "NotSupportedError");
+          }
         });
       }
     }
@@ -44,8 +58,7 @@ export function LaunchLogoMotion({ onComplete }: { onComplete: () => void }) {
       if (quiet.matches) { finish(true); return; }
       watchProgress();
       try {
-        // Read the short film once as a complete response. Offline caches and
-        // mobile media decoders can then seek without a second HTTP range request.
+        // Cache the entire film so both the blob and the HTTP range path can play offline.
         const response = await fetch(film, { signal });
         if (!response.ok) throw new Error("Logo film unavailable");
         const blob = await response.blob();
@@ -57,7 +70,10 @@ export function LaunchLogoMotion({ onComplete }: { onComplete: () => void }) {
       } catch { finish(true); }
     }
     video.addEventListener("ended", () => finish(false), { signal });
-    video.addEventListener("error", () => finish(true), { signal });
+    video.addEventListener("error", () => {
+      const failure = video.error;
+      if (failure) playbackFailed(failure.code === failure.MEDIA_ERR_SRC_NOT_SUPPORTED || failure.code === failure.MEDIA_ERR_DECODE);
+    }, { signal });
     video.addEventListener("timeupdate", watchProgress, { signal });
     quiet.addEventListener("change", () => { if (quiet.matches) finish(true); }, { signal });
     document.addEventListener("visibilitychange", () => {
@@ -76,6 +92,6 @@ export function LaunchLogoMotion({ onComplete }: { onComplete: () => void }) {
 
   // eslint-disable-next-line @next/next/no-img-element -- Offline still taken from the last frame of the film.
   if (staticLogo) return <img className="launch-motion" src={still} width={640} height={400} alt="" />;
-  return <video className="launch-motion" ref={element} width={1280} height={800} muted playsInline preload="none" disablePictureInPicture aria-hidden="true"
+  return <video className="launch-motion" ref={element} width={1280} height={800} muted playsInline crossOrigin="anonymous" preload="none" disablePictureInPicture aria-hidden="true"
     onPlaying={event => { event.currentTarget.dataset.playing = "true"; }} />;
 }
