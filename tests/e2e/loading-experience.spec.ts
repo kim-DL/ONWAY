@@ -48,6 +48,15 @@ for (const appReadyFirst of [true, false]) {
     }, true));
     await fixture(page, "entry", false);
     const cover = page.locator(".initial-launch");
+    await cover.evaluate(node => {
+      const observer = new MutationObserver(() => {
+        if (node.getAttribute("data-leaving") !== "true") return;
+        const exposed = [...document.querySelectorAll("main")].filter(main => main.getClientRects().length && !main.closest('[inert], [aria-hidden="true"]'));
+        document.documentElement.dataset.handoffLandmarks = String(exposed.length);
+        observer.disconnect();
+      });
+      observer.observe(node, { attributes: true, attributeFilter: ["data-leaving"] });
+    });
     const ready = () => page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
     await expect(cover.locator("video")).toHaveAttribute("data-playing", "true");
     if (appReadyFirst) {
@@ -63,6 +72,7 @@ for (const appReadyFirst of [true, false]) {
       await ready();
     }
     await expect(cover).toHaveCount(0, { timeout: 8000 });
+    await expect(page.locator("html")).toHaveAttribute("data-handoff-landmarks", "1");
     await expect(page.locator("html")).toHaveAttribute("data-film-ended", "3.8");
     await expect(page.getByLabel("업무 검색")).toBeEditable();
   });

@@ -734,6 +734,7 @@ test("360px list options keep readable row toggles and a persistent count-mode s
   let inactive = sheet.getByRole("checkbox", { name: "비활성 품목 보기", exact: true });
   let urgent = sheet.getByRole("checkbox", { name: "임박 상품만 보기 100일 이내 · 기한 지난 품목 포함", exact: true });
   let countMode = sheet.getByRole("switch", { name: "재고조사 모드", exact: true });
+  await countMode.locator("..").click({ trial: true });
   const geometry = await sheet.evaluate((dialog) => {
     const inputs = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     const rows = inputs.map((input) => {
@@ -755,7 +756,7 @@ test("360px list options keep readable row toggles and a persistent count-mode s
   });
   expect(geometry.sheetFits).toBe(true);
   expect(geometry.pageFits).toBe(true);
-  expect(geometry.rows.slice(0, 2).every((row) => row.height >= 56 && row.inputLeft < row.labelLeft && row.fontSize >= 16)).toBe(true);
+  expect(geometry.rows.slice(0, 2).every((row) => row.height >= 56 && row.inputLeft < row.labelLeft && row.fontSize >= 16), JSON.stringify(geometry.rows)).toBe(true);
   expect(geometry.rows[2]!.height).toBeGreaterThanOrEqual(64);
   expect(geometry.segmentWidth).toBeGreaterThanOrEqual(150);
   expect(geometry.segmentTargets.every((height) => height >= 40)).toBe(true);
@@ -2085,6 +2086,7 @@ test("all locations sum one product and require each location's count, with prog
   const densityProducts = [
     { id: "inventory-row-density-e2e", name: "재고 조사 보조 품목", quantity: 8 },
     { id: "inventory-row-long-e2e", name: "초장문 한국어 품명 줄바꿈 검증 식재료 냉장 보관 제품", quantity: 98765 },
+    { id: "inventory-row-fourth-e2e", name: "네 번째 줄 표시 검증 품목", quantity: 3 },
   ];
   const now = new Date().toISOString();
   const fixture = inventoryProductSchema.parse({
@@ -2135,12 +2137,12 @@ test("all locations sum one product and require each location's count, with prog
     await expect(page.getByText("오늘은 재고조사일", { exact: true })).toBeVisible();
     const initialComplete = await progress.evaluate((element) => (element as HTMLProgressElement).value);
     const density = await page.evaluate(() => {
-      const navTop = document.querySelector("nav")!.getBoundingClientRect().top;
+      const listViewport = document.querySelector(".workspace-content")!.getBoundingClientRect();
       const rows = [...document.querySelectorAll('section[aria-label="재고 관리"] ul li article')].map((row) => row.getBoundingClientRect());
-      return { navTop, firstRowTop: rows[0]?.top, visibleRows: rows.filter((row) => row.top >= 0 && row.bottom <= navTop).length,
+      return { listBottom: listViewport.bottom, firstRowTop: rows[0]?.top, visibleRows: rows.filter((row) => row.top >= listViewport.top && row.bottom <= listViewport.bottom).length,
         rowHeights: rows.map((row) => Math.round(row.height)), horizontalOverflow: document.documentElement.scrollWidth > innerWidth };
     });
-    expect(density.visibleRows, "four inventory rows should fit above mobile navigation").toBeGreaterThanOrEqual(4);
+    expect(density.visibleRows, "four inventory rows should fit in the mobile list").toBeGreaterThanOrEqual(4);
     expect(density.horizontalOverflow).toBe(false);
     await info.attach("inventory-row-density-360", { body: JSON.stringify(density), contentType: "application/json" });
     await capture(page, info, "all-locations-before-count-360");
@@ -2154,23 +2156,28 @@ test("all locations sum one product and require each location's count, with prog
     await mkdir(zoomExtension, { recursive: true });
     await writeFile(`${zoomExtension}/manifest.json`, JSON.stringify({ manifest_version: 3, name: "Inventory zoom test", version: "1.0", permissions: ["tabs"], background: { service_worker: "worker.js" } }));
     await writeFile(`${zoomExtension}/worker.js`, "chrome.runtime.onInstalled.addListener(() => {});");
+    await writeFile(`${zoomExtension}/control.html`, "<!doctype html><title>Inventory zoom control</title>");
     const zoomContext = await chromium.launchPersistentContext(info.outputPath(`zoom-profile-${randomUUID()}`), {
       channel: "chromium", headless: true, baseURL: INVENTORY_E2E_ORIGIN, viewport: { width: 768, height: 900 },
       args: [`--disable-extensions-except=${zoomExtension}`, `--load-extension=${zoomExtension}`],
     });
     try {
+      const extension = zoomContext.serviceWorkers()[0] ?? await zoomContext.waitForEvent("serviceworker");
+      const controlUrl = new URL("control.html", extension.url()).href;
       await zoomContext.route("**/*", async (route) => {
         const url = new URL(route.request().url());
-        if (allowedOrigins.has(url.origin) || ["blob:", "data:"].includes(url.protocol)) await route.continue();
+        if (url.href === controlUrl || allowedOrigins.has(url.origin) || ["blob:", "data:"].includes(url.protocol)) await route.continue();
         else await route.abort("blockedbyclient");
       });
-      const zoomWorker = zoomContext.serviceWorkers()[0] ?? await zoomContext.waitForEvent("serviceworker");
+      // Use an open extension document while login runs. Manifest V3 workers can go idle.
+      const zoomControl = await zoomContext.newPage();
+      await zoomControl.goto(controlUrl);
       const zoomPage = await zoomContext.newPage();
       await login(zoomPage, PHASE3_TEST_PINS.salesA);
       await zoomPage.setViewportSize({ width: 768, height: 900 });
       const beforeZoom = await zoomPage.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }));
       expect(beforeZoom).toEqual({ width: 768, height: 900, dpr: 1 });
-      const actualZoom = await zoomWorker.evaluate(async (origin) => {
+      const actualZoom = await zoomControl.evaluate(async (origin) => {
         const { tabs } = (globalThis as unknown as { chrome: { tabs: {
           query: (query: object) => Promise<Array<{ id?: number; url?: string }>>;
           setZoom: (id: number, factor: number) => Promise<void>;
@@ -2486,7 +2493,7 @@ test(`confirmed counts continue to the next product without stale writes or extr
     await expect(first).toHaveCount(0);
     await expect(second).toBeVisible();
     await expect.poll(() => nextRequested).toBe(true);
-    await expect(second.getByText("최신 재고를 확인하고 있어요.", { exact: true })).toBeVisible();
+    await expect(second.getByRole("status").filter({ hasText: "최신 재고 확인 중" })).toBeVisible();
     for (const action of ["입고", "출고", "조정", "품목 정보 수정", "수량 일치 확인"])
       await expect(second.getByRole("button", { name: action, exact: true })).toBeDisabled();
     await expect.poll(() => page.evaluate(() => history.state?.onnuriwaySheet)).toBe(parentHistory);
@@ -2565,7 +2572,7 @@ test("a list snapshot paints immediately while authoritative detail gates stock 
     const detail = page.getByRole("dialog", { name, exact: true });
     await expect(detail).toBeVisible();
     await expect(detail.locator("strong").filter({ hasText: /^12봉$/ })).toBeVisible();
-    await expect(detail.getByText("최신 재고를 확인하고 있어요.", { exact: true })).toBeVisible();
+    await expect(detail.getByRole("status").filter({ hasText: "최신 재고 확인 중" })).toBeVisible();
     for (const action of ["입고", "출고", "조정", "품목 정보 수정", "수량 일치 확인"]) await expect(detail.getByRole("button", { name: action, exact: true })).toBeDisabled();
     await expect.poll(() => requested).toBe(true);
     const batch = db().batch();
@@ -2574,7 +2581,7 @@ test("a list snapshot paints immediately while authoritative detail gates stock 
     await batch.commit(); release();
     await expect(detail.getByRole("button", { name: "입고", exact: true })).toBeEnabled();
     await expect(detail.locator("strong").filter({ hasText: /^15봉$/ })).toBeVisible();
-    await expect(detail.getByText("최신 재고를 확인하고 있어요.", { exact: true })).toHaveCount(0);
+    await expect(detail.getByRole("status").filter({ hasText: "최신 재고 확인 중" })).toHaveCount(0);
   } finally { release(); await page.unroute("**/getInventoryProduct"); await lotRef.delete(); await ref.delete(); }
 });
 

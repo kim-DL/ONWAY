@@ -172,7 +172,7 @@
   margin-inline-end: max(0px, calc(env(safe-area-inset-right) - 12px));
   display: flex;
 }
-.stickyActions button { position: relative; min-height: 48px; gap: .38em; padding: 10px 15px; border-radius: 99px; font-weight: 700; white-space: nowrap; }
+.stickyActions button { position: relative; min-height: 48px; gap: .38em; padding: 10px 12px; border-radius: 99px; font-weight: 700; white-space: nowrap; }
 .stickyActions > button { isolation: isolate; z-index: 1;
   background: var(--solid-glass, rgb(250 250 248 / 25%)); backdrop-filter: none;
   box-shadow: inset 0 1px #fffc, 0 3px 9px #0002;

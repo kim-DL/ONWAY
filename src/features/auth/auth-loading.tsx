@@ -92,7 +92,7 @@ export function InitialLaunch({ children }: { children: ReactNode }) {
 
   return <InitialLaunchContext.Provider value={finished ? null : setPending}>
     <div style={{ display: finished || leaving ? "contents" : "none" }}><LaunchReadyContext.Provider value={notifyReady}>{children}</LaunchReadyContext.Provider></div>
-    {!finished && <div className="initial-launch" data-leaving={leaving} data-ready={destinationReady || undefined}>
+    {!finished && <div className="initial-launch" inert={leaving} aria-hidden={leaving || undefined} data-leaving={leaving} data-ready={destinationReady || undefined}>
       <LaunchSurface {...(pending ?? { stage: "boot" })} onMotionComplete={completeMotion} />
     </div>}
   </InitialLaunchContext.Provider>;
