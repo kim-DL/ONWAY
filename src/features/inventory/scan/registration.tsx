@@ -8,8 +8,8 @@ import type { InventoryLocation, InventoryProduct, InventoryProductDetail } from
 import type { ScanBarcodeLink } from "@/domain/inventory-scan";
 import { InventoryMovementForm, InventoryProductEditor, useInventoryAction } from "../inventory-forms";
 import type { ExistingReceipt } from "./editor-types";
-import { primeScanSound } from "./audio-gesture";
 import { registrationMetrics } from "./metrics";
+import { ScanRegistrationMetrics } from "./registration-metrics-context";
 import { ScanReview } from "./review";
 import { scanRepository } from "./repository";
 import styles from "./review.module.css";
@@ -45,8 +45,8 @@ function Registration({ location, products, canAdmin, onClose, onCommit, onOpen,
     <div className={styles.completion}><Icon name="check" size={28} /><div><strong>{complete.product.name}</strong>
       <p>{complete.received ? "입고 수량을 재고에 반영했어요." : "새 품목과 첫 입고를 저장했어요."}</p></div></div>
     <BottomSheetActions><GlassButton onClick={() => onOpen(complete.product, complete.detail)}>품목 보기</GlassButton>
-      <GlassButton variant="primary" onClick={() => { primeScanSound(); onNext(); }}>다음 품목 스캔</GlassButton></BottomSheetActions></BottomSheet>;
-  return <><InventoryProductEditor product={null} location={location} canCreateManufacturer canManageManufacturers={canAdmin}
+      <GlassButton variant="primary" onClick={onNext}>다음 품목 스캔</GlassButton></BottomSheetActions></BottomSheet>;
+  return <ScanRegistrationMetrics.Provider value={metrics}><InventoryProductEditor product={null} location={location} canCreateManufacturer canManageManufacturers={canAdmin}
     onClose={() => { metrics.finish("closed"); onClose(); }} onSaved={finish}
     scanPanel={editor => <ScanReview editor={editor} products={products} metrics={metrics} onExisting={startExisting} />} />
     {existing && (movement ? <InventoryMovementForm detail={existing.detail} location={existing.location} kind="receive"
@@ -58,5 +58,5 @@ function Registration({ location, products, canAdmin, onClose, onCommit, onOpen,
           {binding.error && <p role="alert">{binding.error}</p>}</div>
         <BottomSheetActions busy={binding.busy}><GlassButton disabled={binding.busy} onClick={() => setMovement(true)}>이번 입고만</GlassButton>
           <GlassButton variant="primary" disabled={binding.busy} onClick={bindExisting}>연결 저장 후 입고</GlassButton></BottomSheetActions></BottomSheet>)}
-  </>;
+  </ScanRegistrationMetrics.Provider>;
 }

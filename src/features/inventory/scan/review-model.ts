@@ -2,7 +2,7 @@ import { netAmount } from "./net-amount.ts";
 import type { InventoryProduct, InventoryProductDraft, InventoryLotDraft } from "@/domain/inventory";
 import type { LabelReading, ScanField } from "@/domain/inventory-scan";
 
-export type RegionFields = "all" | "package" | "lot";
+export type RegionFields = "all" | "package" | "origin";
 export type Suggestion = {
   field: ScanField; value: string; evidence: string; source: string; unit?: string;
   net?: string; inner?: string; replaces?: string;
@@ -15,7 +15,7 @@ export const sameText = (a: string, b: string) => compactScanText(a) === compact
 export function labelSuggestions(reading: LabelReading, source: string, fields: RegionFields = "all"): Suggestion[] {
   if (reading.kind !== "single") return [];
   const result: Suggestion[] = [];
-  for (const field of ["name", "manufacturer", "origin", "expiry"] as const) {
+  for (const field of ["name", "manufacturer", "origin"] as const) {
     const item = reading[field];
     if (item) result.push({ field, value: item.value, evidence: item.quote, source });
   }
@@ -27,7 +27,7 @@ export function labelSuggestions(reading: LabelReading, source: string, fields: 
   const pack = reading.casePack;
   if (pack) result.push({ field: "boxPackSize", value: String(pack.count), unit: pack.unit, evidence: pack.quote, source });
   if (fields === "package") return result.filter(item => item.field === "specification" || item.field === "boxPackSize");
-  if (fields === "lot") return result.filter(item => item.field === "expiry" || item.field === "origin");
+  if (fields === "origin") return result.filter(item => item.field === "origin");
   return result;
 }
 export function supplementSpecification(previous: Suggestion[], next: Suggestion): Suggestion {

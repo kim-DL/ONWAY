@@ -8,10 +8,10 @@ export interface AppReleaseNotes {
 // arrive before a device reopens the app.
 export const releaseNotesRequest = "ONNURIWAY_RELEASE_NOTES";
 export const appRelease: AppReleaseNotes = {
-  id: "2026-11-29.1",
+  id: "2026-11-29.2",
   date: "2026-11-29",
   changes: [
-    { title: "카메라를 켠 채 제품 인식", text: "비추며 AI 인식을 누르면 선명한 장면 한 장을 읽고 제품 후보를 보여줘요. 카메라의 줌과 초점을 사용하거나 기본 카메라로 찍을 수 있어요." },
-    { title: "사진으로 기존 품목 찾기", text: "포장의 로고·맛·내용량으로 비슷한 등록 품목을 찾아요. 표시된 제조원이 등록 목록과 일치하면 초안에 채워요." },
+    { title: "휴대폰 카메라로 제품 등록", text: "제품이나 라벨을 찍으면 AI가 읽은 품목명·규격·원산지를 등록 화면에 채워요." },
+    { title: "유통기한 사진 입력", text: "날짜 칸의 달력 옆 카메라를 눌러 포장에 찍힌 기한을 읽을 수 있어요. 입력된 날짜를 확인한 뒤 저장해주세요." },
   ],
 };

@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { BottomSheet, BottomSheetActions } from "@/components/ui/bottom-sheet";
 import { GlassButton } from "@/components/ui/glass-button";
-import { detectFrameGtin } from "./camera-decoder";
-import { frameFromFile, frameToFile } from "./camera-frame";
 import { RegionControl } from "./region-control";
 import { resizeRegion } from "./region-geometry";
 import type { ScanPhoto } from "./photo-strip";
@@ -32,8 +30,10 @@ export default function ScanRegion({ mode, photos, onClose, onRead, onBarcode }:
     const controller = new AbortController(); task.current = controller;
     setPreparing(true); setError("");
     try {
+      const { frameFromFile, frameToFile } = await import("./photo-frame");
       const canvas = await frameFromFile(photo.original ?? photo.file, controller.signal, box);
       if (barcode) {
+        const { detectFrameGtin } = await import("./camera-decoder");
         const code = await detectFrameGtin(canvas, controller.signal);
         if (controller.signal.aborted) return;
         if (code) onBarcode(code);
@@ -50,7 +50,7 @@ export default function ScanRegion({ mode, photos, onClose, onRead, onBarcode }:
       {photos.length > 1 && <label>촬영 사진 <select value={id} disabled={preparing} onChange={event => { setId(event.target.value); setBox(initial); }}>
         {photos.map(item => <option key={item.id} value={item.id}>{item.ordinal}번 사진</option>)}</select></label>}
       {!barcode && <label>읽을 항목 <select disabled={preparing} value={fields} onChange={event => setFields(event.target.value as RegionFields)}>
-        <option value="all">제품 표시 전체</option><option value="package">규격·박스 입수만</option><option value="lot">소비·유통기한과 원산지만</option>
+        <option value="all">제품 표시 전체</option><option value="package">규격·박스 입수만</option><option value="origin">원산지만</option>
       </select></label>}
       <p>{barcode ? "바코드 하나와 양옆 흰 여백을 선택해 주세요." : "사진을 누르거나 끌어 항목 이름과 값을 함께 선택해 주세요."}</p>
       <RegionControl box={box} onChange={setBox} disabled={preparing} className={styles.image} label="판독 영역 위치, 방향키로 이동">
