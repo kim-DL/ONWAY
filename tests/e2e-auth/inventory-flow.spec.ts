@@ -1207,6 +1207,7 @@ test("AI scan registration places the expiry camera beside the calendar and prot
   await page.route("**/analyzeInventoryProductLabel", async route => {
     if (route.request().method() !== "POST") return route.continue();
     const at = ++reads;
+    expect(route.request().postDataJSON().data.purpose).toBe("expiry");
     expect(route.request().postDataJSON().data.referenceJpeg).toBeUndefined();
     if (at === 4 || at === 5) await hold;
     const result = at === 1 ? { ...blank, expiryMark: { ...stamp, quote: "2028.02.16까지" } }
@@ -1267,6 +1268,7 @@ test("AI scan registration matches a printed size, follows staff corrections and
     if (route.request().method() !== "POST") return route.continue();
     const input = route.request().postDataJSON().data;
     const digest = createHash("sha256").update(input.fileBase64).digest("hex");
+    expect(input.purpose).toBeUndefined();
     if (input.includeExpiryMark) {
       // The previous callable strictly validates its input before invoking the provider.
       priorRequests.set(input.requestId, digest);

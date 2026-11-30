@@ -15,7 +15,7 @@ export async function analyzeInventoryImage(db: Firestore, input: z.infer<typeof
   const ref = db.doc(company + "inventoryScanRequests/" + input.requestId);
   const day = inventoryToday(now);
   const usage = [db.doc(company + "inventoryScanUsage/" + day), db.doc(company + "inventoryScanUsage/" + day + "-" + hash(actor.employeeId))];
-  const primary = input.contentType + ":" + input.fileBase64;
+  const primary = (input.purpose === "expiry" ? "expiry:" : "") + input.contentType + ":" + input.fileBase64;
   const fingerprint = hash(input.referenceJpeg ? primary + ":" + input.referenceJpeg : primary);
   const [image, reference] = await Promise.all([invoiceImage(input.fileBase64, input.contentType),
     input.referenceJpeg ? invoiceImage(input.referenceJpeg, "image/jpeg", 960) : undefined]);

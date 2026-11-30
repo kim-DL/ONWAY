@@ -134,6 +134,7 @@ describe.skipIf(!enabled)("inventory isolated Firestore emulator integration", (
     await Promise.allSettled([analyzeInventoryImage(db, input, member, reader, day), analyzeInventoryImage(db, input, member, reader, day)]);
     expect(await analyzeInventoryImage(db, input, member, reader, day)).toEqual(reading);
     await expect(analyzeInventoryImage(db, input, admin, reader, day)).rejects.toMatchObject({ code: "already-exists" });
+    await expect(analyzeInventoryImage(db, { ...input, purpose: "expiry" }, member, reader, day)).rejects.toMatchObject({ code: "already-exists" });
     expect(calls).toBe(1);
     const path = "companies/onnuri/inventoryScanRequests/" + input.requestId;
     const stored = (await db.doc(path).get()).data()!;
@@ -149,7 +150,7 @@ describe.skipIf(!enabled)("inventory isolated Firestore emulator integration", (
     const client = environment.authenticatedContext(member.uid).firestore();
     await assertFails(getDocFromServer(doc(client, path)));
     await assertFails(setDoc(doc(client, path), { state: "ready" }));
-    const failed = { ...input, requestId: randomUUID() };
+    const failed = { ...input, requestId: randomUUID(), purpose: "expiry" as const };
     const failOnce = async () => { throw new Error("provider unavailable"); };
     await expect(analyzeInventoryImage(db, failed, member, failOnce, day)).rejects.toThrow("provider unavailable");
     await expect(analyzeInventoryImage(db, failed, member, reader, day)).rejects.toMatchObject({ code: "failed-precondition" });
