@@ -3,14 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { GlassButton } from "@/components/ui/glass-button";
 import { LoadingStatus } from "@/components/ui/loading-status";
-import { INVENTORY_LOCATION_LABELS, type InventoryEvent } from "@/domain/inventory";
+import { INVENTORY_LOCATION_LABELS, type InventoryHistoryEvent } from "@/domain/inventory";
 import { inventoryErrorMessage, inventoryRepository } from "./inventory-repository";
 import { inventoryUnitDisplayLabel } from "./inventory-model";
 import styles from "./inventory.module.css";
 
-const EVENT_LABELS: Record<InventoryEvent["kind"], string> = { receive: "입고", issue: "출고", adjust: "수량 조정", transfer: "장소 이동", count_match: "실사 · 수량 일치", count_adjust: "실사 · 수량 수정", lot_update: "유통기한 정보 수정" };
+const EVENT_LABELS: Record<InventoryHistoryEvent["kind"], string> = { receive: "입고", issue: "출고", adjust: "수량 조정", transfer: "장소 이동", count_match: "실사 · 수량 일치", count_adjust: "실사 · 수량 수정", lot_update: "유통기한 정보 수정" };
 const eventTime = new Intl.DateTimeFormat("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Seoul" });
-type HistoryResult = { productId: string; requestKey: string; events: InventoryEvent[]; cursor: string | null; error: string };
+type HistoryResult = { productId: string; requestKey: string; events: InventoryHistoryEvent[]; cursor: string | null; error: string };
 
 export function InventoryHistory({ productId }: { productId: string }) {
   const [request, setRequest] = useState<{ productId: string; page: string | null; retry: number }>({ productId, page: null, retry: 0 });
@@ -50,7 +50,16 @@ export function InventoryHistory({ productId }: { productId: string }) {
   }
 
   return <div className={styles.sheet}>
-    {events.map((event) => <article key={event.eventId} className={styles.lotCard}><div className={styles.row}><strong>{EVENT_LABELS[event.kind]}</strong><time className={styles.muted} dateTime={event.createdAt}>{eventTime.format(new Date(event.createdAt))}</time></div>{event.lines.map((line) => <p key={`${line.lotId}:${line.locationId}`} className={styles.muted}>{INVENTORY_LOCATION_LABELS[line.locationId]} · {line.before} → {line.after} {inventoryUnitDisplayLabel(event.unitLabel)} ({line.delta > 0 ? "+" : ""}{line.delta})</p>)}{event.packageQuantity ? <p className={styles.muted}>박스 계산 · {event.packageQuantity.boxes}박스 × {event.packageQuantity.unitsPerBox}{inventoryUnitDisplayLabel(event.unitLabel)} + {event.packageQuantity.loose}{inventoryUnitDisplayLabel(event.unitLabel)}</p> : null}{event.reason ? <p className={styles.muted}>{event.reason}</p> : null}</article>)}
+    {events.map((event) => <article key={event.eventId} className={styles.lotCard}>
+      <div className={styles.row}>
+        <strong>{EVENT_LABELS[event.kind]}</strong>
+        <time className={styles.muted} dateTime={event.createdAt}>{eventTime.format(new Date(event.createdAt))}</time>
+      </div>
+      <p className={styles.muted}>처리 직원 <strong>{event.actorDisplayName ?? "확인 불가"}</strong></p>
+      {event.lines.map((line) => <p key={`${line.lotId}:${line.locationId}`} className={styles.muted}>{INVENTORY_LOCATION_LABELS[line.locationId]} · {line.before} → {line.after} {inventoryUnitDisplayLabel(event.unitLabel)} ({line.delta > 0 ? "+" : ""}{line.delta})</p>)}
+      {event.packageQuantity ? <p className={styles.muted}>박스 계산 · {event.packageQuantity.boxes}박스 × {event.packageQuantity.unitsPerBox}{inventoryUnitDisplayLabel(event.unitLabel)} + {event.packageQuantity.loose}{inventoryUnitDisplayLabel(event.unitLabel)}</p> : null}
+      {event.reason ? <p className={styles.muted}>{event.reason}</p> : null}
+    </article>)}
     {busy ? <LoadingStatus key={requestKey} label="기록 불러오는 중" detail="입출고와 실사 내역을 확인하고 있습니다." /> : !events.length && !error ? <p className={styles.muted}>아직 기록이 없어요.</p> : null}
     {error ? <><p className={styles.error} role="alert">{error}</p><GlassButton onClick={() => load(events.length ? page : null, true)}>기록 다시 불러오기</GlassButton></> : cursor ? <GlassButton disabled={busy} onClick={() => load(cursor, false)}>이전 기록 더 보기</GlassButton> : null}
   </div>;

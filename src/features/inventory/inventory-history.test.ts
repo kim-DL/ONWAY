@@ -31,6 +31,18 @@ const event = (eventId: string, kind: InventoryEvent["kind"] = "receive"): Inven
 beforeEach(() => { harness.states = []; harness.refs = []; harness.cursor = 0; harness.refCursor = 0; harness.effects = []; harness.history.mockReset(); });
 
 describe("inventory history recovery", () => {
+  it("shows the employee for each event and a clear fallback on older pages", async () => {
+    harness.history.mockResolvedValueOnce({ events: [{ ...event("one"), actorDisplayName: "검증 직원" }], nextCursor: "older" })
+      .mockResolvedValueOnce({ events: [{ ...event("two", "issue"), actorDisplayName: null }], nextCursor: null });
+    render(); run(); await settle();
+    click(render(), "이전 기록 더 보기"); render(); run(); await settle();
+    const tree = render();
+    expect(articles(tree)).toEqual(["one", "two"]);
+    for (const label of ["검증 직원", "확인 불가"]) {
+      expect(find(tree, (type, props) => type === "strong" && props.children === label)).not.toBeNull();
+    }
+    expect(find(tree, (_type, props) => props.children === "employee-1")).toBeNull();
+  });
   it("announces request progress outside a busy subtree", () => {
     const tree = render();
     expect(tree.props["aria-busy"]).toBeUndefined();

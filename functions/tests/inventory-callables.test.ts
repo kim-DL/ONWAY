@@ -4,7 +4,7 @@ import { inventoryLocationMap, inventoryProductSchema } from "../src/inventory/i
 import { defaultInventorySettings } from "../src/inventory/inventory-calendar.js";
 import { summarizeInventoryLotGroups } from "../src/inventory/inventory-stock-summary.js";
 
-const fixture = vi.hoisted(() => ({ authorize: vi.fn(), save: vi.fn(), count: vi.fn(), status: vi.fn(), settings: vi.fn(),
+const fixture = vi.hoisted(() => ({ authorize: vi.fn(), save: vi.fn(), count: vi.fn(), history: vi.fn(), status: vi.fn(), settings: vi.fn(),
   manufacturerList: vi.fn(), manufacturerCreate: vi.fn(), manufacturerUpdate: vi.fn(), trace: [] as string[] }));
 vi.mock("../src/inventory/inventory-authorization.js", () => ({
   requireInventoryActor: fixture.authorize, inventoryActorCanWrite: () => true,
@@ -12,6 +12,7 @@ vi.mock("../src/inventory/inventory-authorization.js", () => ({
 vi.mock("../src/inventory/inventory-service.js", () => ({ InventoryService: class {
   save = fixture.save;
   count = fixture.count;
+  history = fixture.history;
   status = fixture.status;
   updateSettings = fixture.settings;
 } }));
@@ -21,7 +22,7 @@ vi.mock("../src/inventory/inventory-manufacturer-service.js", () => ({ Inventory
   update = fixture.manufacturerUpdate;
 } }));
 import {
-  createInventoryManufacturer, deleteInventoryProduct, listInventoryManufacturers, recordInventoryCount,
+  createInventoryManufacturer, deleteInventoryProduct, listInventoryHistory, listInventoryManufacturers, recordInventoryCount,
   saveInventoryProduct, setInventoryProductStatus, updateInventoryManufacturer, updateInventorySettings,
 } from "../src/inventory/callables.js";
 
@@ -45,6 +46,16 @@ beforeEach(() => {
   vi.clearAllMocks(); fixture.trace.length = 0;
   fixture.authorize.mockImplementation(async () => { fixture.trace.push("authorize"); return actor; });
   fixture.save.mockImplementation(async () => { fixture.trace.push("commit"); return product; });
+});
+
+it("rechecks inventory read access before returning actor names and accepts legacy clients", async () => {
+  fixture.history.mockResolvedValue({ events: [], nextCursor: null });
+  await listInventoryHistory.run(request({ productId: product.productId }).value);
+  await listInventoryHistory.run(request({ productId: product.productId, includeActorNames: true }).value);
+  expect(fixture.history.mock.calls).toEqual([[product.productId, null, undefined], [product.productId, null, true]]);
+  expect(fixture.authorize.mock.calls.map(([, access]) => access)).toEqual(["read", "read", "read", "read"]);
+  fixture.authorize.mockResolvedValueOnce(actor).mockRejectedValueOnce(Object.assign(new Error("revoked"), { code: "permission-denied" }));
+  await expect(listInventoryHistory.run(request({ productId: product.productId, includeActorNames: true }).value)).rejects.toThrow();
 });
 
 it("returns box metadata only to opted-in clients, including nested committed detail", async () => {

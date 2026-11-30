@@ -1893,6 +1893,39 @@ test("PIN user registers a photographed product, receives/counts/issues stock, a
   expect(persisted).not.toContain(firstPhotoId);
 });
 
+test("a read-only employee sees the administrator who received a product in inventory history", async ({ page, browser }, info) => {
+  const operator = await browser.newPage({ baseURL: INVENTORY_E2E_ORIGIN });
+  await operator.route("**/*", (route) => allowedOrigins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+  const id = randomUUID();
+  const name = "처리 직원 확인용 품목";
+  try {
+    const admin = await loginAdmin(operator);
+    const created = await call("saveInventoryProduct", admin, { requestId: id, productId: null, expectedRevision: null,
+      draft: { name, manufacturer: "", specification: "", origin: "", unitLabel: "봉", unitsPerBox: 1, defaultLocationId: "freezer1", note: "", urgent: false },
+      initialStock: { quantity: 6, lot: { label: "", expiryState: "dated", expiryDate: expiryAfter(20) } } });
+    expect(created.status).toBe(200);
+    const actorId = inventoryProductSchema.parse(created.body.result).createdBy;
+    const actorName = (await db().doc(`employees/${actorId}`).get()).get("displayName");
+    expect(typeof actorName).toBe("string");
+    const viewer = await login(page, PHASE3_TEST_PINS.salesB);
+    const legacy = await call("listInventoryHistory", viewer, { productId: id });
+    expect(legacy.status).toBe(200);
+    expect((legacy.body.result as { events: unknown[] }).events[0]).not.toHaveProperty("actorDisplayName");
+    await page.getByRole("button", { name: new RegExp(`^${name}, .*상세 보기$`) }).click();
+    const detail = page.getByRole("dialog", { name, exact: true });
+    await (await openMore(page, detail)).getByRole("button", { name: "입출고·실사 이력", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "입출고·실사 기록", exact: true });
+    const receipt = history.locator("article").filter({ has: page.getByText("입고", { exact: true }) });
+    await expect(receipt.getByText(actorName, { exact: true })).toBeVisible();
+    await expect(receipt.locator("time")).toBeVisible();
+    await expect(receipt).not.toContainText(actorId);
+    await capture(page, info, "inventory-history-staff");
+  } finally {
+    await operator.close();
+    await db().recursiveDelete(db().doc(`${INVENTORY_PRODUCT_PATH}/${id}`));
+  }
+});
+
 test("viewer uses the same PIN UI but all stock/photo/admin writes are denied by real callables", async ({ page }, info) => {
   const token = await login(page, PHASE3_TEST_PINS.salesB);
   await expect(page.getByText(/개 품목 · 읽기 전용/)).toBeVisible();

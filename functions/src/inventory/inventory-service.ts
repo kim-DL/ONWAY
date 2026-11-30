@@ -7,7 +7,7 @@ import { inventoryCycle, inventoryToday, nextInventorySettings } from "./invento
 import {
   INVENTORY_COMPANY_ID, INVENTORY_CYCLE_PATH, INVENTORY_LOCATIONS, INVENTORY_MAX_LOTS,
   INVENTORY_PRODUCT_PATH, INVENTORY_SETTINGS_PATH, inventoryEventSchema, inventoryInitialStockSchema, inventoryLocationMap, inventoryLotSchema,
-  inventoryAuditReasonSchema, inventoryLotChangeSchema, inventoryStatusChangeSchema, inventoryPackageQuantityMatches,
+  inventoryActorDisplayNameSchema, inventoryAuditReasonSchema, inventoryLotChangeSchema, inventoryStatusChangeSchema, inventoryPackageQuantityMatches,
   type DeleteInventoryProductInput, type InventoryCountInput, type InventoryEvent, type InventoryLocation,
   type InventoryLot, type InventoryLotChange, type InventoryMovementInput, type InventoryMutationResult, type InventoryProduct, type InventoryStatusChange,
   type InventoryProductSaveResult, type InventorySettings, type SetInventoryProductStatusInput,
@@ -497,7 +497,7 @@ export class InventoryService {
         return { revision };
       });
   }
-  async history(productId: string, afterId: string | null) {
+  async history(productId: string, afterId: string | null, includeActorNames = false) {
     // History remains accessible for inactive/deleted products via a known ID.
     const collection = this.db.collection(`${INVENTORY_PRODUCT_PATH}/${productId}/events`);
     let query = collection.orderBy("createdAt", "desc").orderBy(FieldPath.documentId(), "desc").limit(51);
@@ -508,6 +508,18 @@ export class InventoryService {
     }
     const snapshot = await query.get();
     const docs = snapshot.docs.slice(0, 50);
-    return { events: docs.map((item) => inventoryEventSchema.parse(datesFromDocument(item.data()))), nextCursor: snapshot.docs.length > 50 ? docs.at(-1)!.id : null };
+    const events = docs.map((item) => inventoryEventSchema.parse(datesFromDocument(item.data())));
+    const nextCursor = snapshot.docs.length > 50 ? docs.at(-1)!.id : null;
+    if (!includeActorNames || !events.length) return { events, nextCursor };
+
+    const actorIds = new Set(events.map((event) => event.actorEmployeeId));
+    const refs = Array.from(actorIds, (id) => this.db.doc(`employees/${id}`));
+    const employees = await this.db.getAll(...refs, { fieldMask: ["employeeId", "displayName"] });
+    const names = new Map<string, string>();
+    for (const employee of employees) {
+      const name = inventoryActorDisplayNameSchema.safeParse(employee.get("displayName"));
+      if (name.success && employee.get("employeeId") === employee.id) names.set(employee.id, name.data);
+    }
+    return { events: events.map((event) => ({ ...event, actorDisplayName: names.get(event.actorEmployeeId) ?? null })), nextCursor };
   }
 }

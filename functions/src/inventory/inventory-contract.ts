@@ -190,8 +190,10 @@ export const inventoryEventSchema = z.object({
   stockRevision: revision, packageQuantity: inventoryPackageQuantitySchema.optional(),
   lotMetadataChange: z.object({ originLotId: inventoryIdSchema, before: inventoryLotDraftSchema, after: inventoryLotDraftSchema }).strict().optional(),
 }).strict();
-export const inventoryHistoryInputSchema = z.object({ includePackaging: z.boolean().optional(), productId: inventoryIdSchema, afterId: z.uuid().nullable().default(null) }).strict();
-export const inventoryHistoryPageSchema = z.object({ events: z.array(inventoryEventSchema).max(50), nextCursor: z.uuid().nullable() }).strict();
+export const inventoryActorDisplayNameSchema = z.string().trim().min(1).max(100);
+const inventoryHistoryEventSchema = inventoryEventSchema.extend({ actorDisplayName: inventoryActorDisplayNameSchema.nullable().optional() });
+export const inventoryHistoryInputSchema = z.object({ includeActorNames: z.boolean().optional(), includePackaging: z.boolean().optional(), productId: inventoryIdSchema, afterId: z.uuid().nullable().default(null) }).strict();
+export const inventoryHistoryPageSchema = z.object({ events: z.array(inventoryHistoryEventSchema).max(50), nextCursor: z.uuid().nullable() }).strict();
 export const inventoryMutationResultSchema = z.object({
   product: inventoryProductSchema, event: inventoryEventSchema, replayed: z.boolean(),
   // Opt-in, commit-confirmed working set. Legacy callers receive no new field;
@@ -234,6 +236,7 @@ export type SetInventoryProductStatusInput = z.infer<typeof setInventoryProductS
 export type DeleteInventoryProductInput = z.infer<typeof deleteInventoryProductInputSchema>;
 export type UpdateInventorySettingsInput = z.infer<typeof updateInventorySettingsInputSchema>;
 export type InventoryEvent = z.infer<typeof inventoryEventSchema>;
+export type InventoryHistoryEvent = z.infer<typeof inventoryHistoryEventSchema>;
 export type InventoryMutationResult = Omit<z.infer<typeof inventoryMutationResultSchema>, "product" | "detail"> & {
   product: InventoryProduct; detail?: InventoryProductDetail | undefined;
 };

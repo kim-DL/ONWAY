@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { InventoryActor } from "../src/inventory/inventory-authorization.js";
 import { defaultInventorySettings, inventoryCycle, inventoryToday, nextInventorySettings } from "../src/inventory/inventory-calendar.js";
 import {
   INVENTORY_CYCLE_PATH, INVENTORY_LOCATIONS, INVENTORY_MAX_QUANTITY, INVENTORY_PRODUCT_PATH, INVENTORY_SETTINGS_PATH,
-  inventoryCountInputSchema, inventoryCountSummarySchema, inventoryDateSchema, inventoryLotDraftSchema, inventoryMovementInputSchema,
+  inventoryCountInputSchema, inventoryCountSummarySchema, inventoryDateSchema, inventoryHistoryPageSchema, inventoryLotDraftSchema, inventoryMovementInputSchema,
   deleteInventoryProductInputSchema, inventoryProductDraftSchema, inventoryQuantityFromPackages, saveInventoryProductInputSchema,
   setInventoryProductStatusInputSchema, updateInventoryLotInputSchema,
   type InventoryCountInput, type InventoryMovementInput, type InventoryProduct, type SaveInventoryProductInput,
@@ -75,7 +75,10 @@ function fixture() {
     startAfter: (cursor: string | { id: string }) => query({ ...spec, after: typeof cursor === "string" ? cursor : cursor.id }),
     get: async () => select(spec),
   });
+  const getAll = vi.fn(async (...items: Array<{ path: string } | { fieldMask: string[] }>) =>
+    items.flatMap((item) => "path" in item ? [snapshot(item.path)] : []));
   const db = {
+    getAll,
     doc: ref, collection: (path: string) => query({ path, filters: [], orders: [], maximum: Infinity, after: null }),
     async runTransaction<T>(action: (transaction: unknown) => Promise<T>) {
       // Serialized commits model Firestore retrying transactions after a
@@ -105,7 +108,7 @@ function fixture() {
       } finally { release(); }
     },
   } as unknown as Firestore;
-  return { values, reads, maxConcurrentReads: () => maxConcurrentReads,
+  return { values, reads, getAll, maxConcurrentReads: () => maxConcurrentReads,
     resetReadMetrics: () => { reads.length = 0; maxConcurrentReads = 0; },
     db, service: new InventoryService(db, () => currentTime), time: (value: string) => { currentTime = new Date(value); } };
 }
@@ -131,6 +134,32 @@ async function stocked() {
   const first = await state.service.move(receive(product), actor);
   return { ...state, product: first.product, lotId: first.event.lines[0]!.lotId };
 }
+
+it("resolves only the actors on a history page, including inactive staff, without rewriting old events", async () => {
+  const state = fixture();
+  const product = await state.service.save(initialStockInput(), actor);
+  const moved = await state.service.move(receive(product), admin);
+  const repeated = await state.service.move(receive(moved.product), actor);
+  await state.service.move(receive(repeated.product), sales);
+  Object.assign(state.values.get(`employees/${admin.employeeId}`)!, { displayName: "검증 관리자", status: "disabled" });
+  state.values.get(`employees/${actor.employeeId}`)!.displayName = " 검증 직원 ";
+  state.values.delete(`employees/${sales.employeeId}`);
+
+  const legacy = await state.service.history(product.productId, null);
+  expect(legacy.events).toHaveLength(4);
+  expect(legacy.events.every((event) => !("actorDisplayName" in event))).toBe(true);
+  expect(await state.service.history("empty-product", null, true)).toEqual({ events: [], nextCursor: null });
+  expect(state.getAll).not.toHaveBeenCalled();
+
+  const page = inventoryHistoryPageSchema.parse(await state.service.history(product.productId, null, true));
+  const names = new Map([[actor.employeeId, "검증 직원"], [admin.employeeId, "검증 관리자"], [sales.employeeId, null]]);
+  expect(page.events).toEqual(legacy.events.map((event) => ({ ...event, actorDisplayName: names.get(event.actorEmployeeId) })));
+  expect(state.getAll).toHaveBeenCalledOnce();
+  const lookup = state.getAll.mock.calls[0]!;
+  expect(lookup.slice(0, -1).map((item) => "path" in item && item.path).sort()).toEqual([...names.keys()].map((id) => `employees/${id}`).sort());
+  expect(lookup.at(-1)).toEqual({ fieldMask: ["employeeId", "displayName"] });
+  expect(state.values.get(`${INVENTORY_PRODUCT_PATH}/${product.productId}/events/${moved.event.eventId}`)).not.toHaveProperty("actorDisplayName");
+});
 
 describe("inventory location assignments", () => {
   it("checks administrator, eligible staff, request replay and revision before changing a location", async () => {
