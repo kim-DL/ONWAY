@@ -53,6 +53,7 @@ function Fixture() {
   const [done, setDone] = useState(false);
   const view = new URL(location.href).searchParams.get("view");
   if (view === "entry") return <EntryJourney />;
+  if (view === "entry-auth") return <LaunchTimingProvider><InitialLaunch><AuthGate /></InitialLaunch></LaunchTimingProvider>;
   if (view === "workspace") return <LaunchTimingProvider><WorkspaceJourney /></LaunchTimingProvider>;
   if (view === "data-retry") return <LaunchTimingProvider><DataRetryJourney /></LaunchTimingProvider>;
   if (view === "pin") return <LaunchTimingProvider><AuthGate /></LaunchTimingProvider>;

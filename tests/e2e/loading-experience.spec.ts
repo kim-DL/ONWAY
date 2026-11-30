@@ -38,7 +38,7 @@ async function fixture(page: Page, view = "launch", clock = true, reducedMotion:
   });
   await page.goto(`https://loading.fixture/?view=${view}`);
   await page.addScriptTag({ content: script });
-  await expect(page.locator("main")).toBeVisible();
+  await expect(page.getByRole("main")).toBeVisible();
 }
 
 for (const appReadyFirst of [true, false]) {
@@ -48,6 +48,9 @@ for (const appReadyFirst of [true, false]) {
     }, true));
     await fixture(page, "entry", false);
     const cover = page.locator(".initial-launch");
+    const status = cover.getByRole("status");
+    const indicator = status.locator("[data-loading-indicator]");
+    const segment = indicator.locator("[data-loading-segment]");
     await cover.evaluate(node => {
       const observer = new MutationObserver(() => {
         if (node.getAttribute("data-leaving") !== "true") return;
@@ -59,15 +62,26 @@ for (const appReadyFirst of [true, false]) {
     });
     const ready = () => page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
     await expect(cover.locator("video")).toHaveAttribute("data-playing", "true");
+    await expect(status).toHaveText("급식길을 열고 있어요");
+    await expect(indicator).toHaveCSS("opacity", "1");
+    await expect(segment).toBeVisible();
+    await expect(segment).toHaveCSS("animation-play-state", "running");
     if (appReadyFirst) {
       await ready();
-      await page.waitForFunction(() => (document.querySelector("video")?.currentTime ?? 0) >= 1.15);
+      await page.waitForFunction(() => (document.querySelector("video")?.currentTime ?? 0) >= 3.1);
+      await expect(status).toBeVisible();
+      await expect(status).toHaveText("급식길을 열고 있어요");
+      await expect(segment).toBeVisible();
+      await expect(segment).toHaveCSS("animation-play-state", "running");
       await expect(page.getByLabel("업무 검색")).toBeHidden();
       await expect(cover).toHaveAttribute("data-leaving", "false");
     } else {
       await expect(page.locator("html")).toHaveAttribute("data-film-ended", "3.8", { timeout: 8000 });
       await expect(cover).toHaveAttribute("data-leaving", "false");
       await expect(cover.locator("video")).toHaveJSProperty("ended", true);
+      await expect(status).toBeVisible();
+      await expect(status.getByText("급식길을 열고 있어요", { exact: true })).toBeVisible();
+      await expect(status.getByText("로그인 상태를 확인하고 있습니다.", { exact: true })).toBeVisible();
       await page.screenshot({ path: info.outputPath("completed-logo.png") });
       await ready();
     }
@@ -77,6 +91,27 @@ for (const appReadyFirst of [true, false]) {
     await expect(page.getByLabel("업무 검색")).toBeEditable();
   });
 }
+
+test("connection information immediately replaces the opening caption until recovery", async ({ page }) => {
+  await page.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
+  await fixture(page, "entry-auth");
+  const cover = page.locator(".initial-launch");
+  const status = cover.getByRole("status");
+  const message = "로그인은 유지되어 있어요. 연결이 돌아오면 자동으로 이어집니다.";
+  await expect(status).toHaveText("급식길을 열고 있어요");
+  await page.evaluate(message => window.dispatchEvent(new CustomEvent("fixture-auth-state", {
+    detail: { status: "resolving", waitingForConnection: true, message },
+  })), message);
+  await expect(status).toHaveText(message);
+  const segment = status.locator("[data-loading-segment]");
+  await expect(segment).toBeVisible();
+  await expect(segment).toHaveCSS("animation-name", "none");
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("fixture-auth-state", { detail: { status: "unauthenticated" } })));
+  await expect(status).toBeVisible();
+  await expect(status).toHaveText("급식길을 열고 있어요");
+  await expect(segment).toBeVisible();
+  await expect(segment).not.toHaveCSS("animation-name", "none");
+});
 
 test("a decoder that rejects blob video plays the same film from its public URL", async ({ page }) => {
   await page.addInitScript(() => {
