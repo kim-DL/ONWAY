@@ -1,4 +1,5 @@
 import { memo, useId } from "react";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { INVENTORY_LOCATION_LABELS, type InventoryContext, type InventoryProduct } from "@/domain/inventory";
 import { INVENTORY_COUNT_LABELS, inventoryCountBadgeState, inventoryExpiryGroupCount, inventoryExpiryLabel, inventoryScopeIsUrgent, inventoryScope, inventoryUnitDisplayLabel, type InventoryLocationFilter } from "./inventory-model";
 import styles from "./inventory.module.css";
@@ -21,10 +22,15 @@ export const InventoryCard = memo(function InventoryCard({ product, location, co
         <span className={styles.cardTitle}>{product.name}</span>
         <span className={styles.cardMeta}>{metadata}</span>
         <span className={styles.cardDetails}>
-          <span>{expiryDate ? `유통기한 ${expiryDate.replaceAll("-", ".")}` : quantity > 0 ? "유통기한 미등록" : "재고 없음"}</span>
+          {quantity === 0
+            ? <StatusBadge tone="attention">재고 없음</StatusBadge>
+            : <span>{expiryDate ? `유통기한 ${expiryDate.replaceAll("-", ".")}` : "유통기한 미등록"}</span>}
           {expiryGroups !== null && expiryGroups > 1 ? <span>유통기한별 수량 {expiryGroups}</span> : null}
           {urgent && context ? <span className={styles.rowUrgent}>{inventoryExpiryLabel(expiryDate, context.today)}</span> : null}
-          {countState ? <span className={styles.rowStatus} data-state={countState}>{INVENTORY_COUNT_LABELS[countState]}</span> : product.status !== "active" ? <span>비활성 품목</span> : null}
+          {countState === "done"
+            ? <StatusBadge tone="success" data-state="done">{INVENTORY_COUNT_LABELS.done}</StatusBadge>
+            : countState && <span className={styles.rowStatus} data-state={countState}>{INVENTORY_COUNT_LABELS[countState]}</span>}
+          {product.status !== "active" && <span>비활성 품목</span>}
         </span>
       </span>
       <span className={styles.cardStock}><strong>{quantity.toLocaleString("ko-KR")}</strong><span>{unitLabel}</span></span>

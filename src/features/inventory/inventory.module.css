@@ -45,9 +45,10 @@
 .productBody { min-width: 0; flex: 1; display: grid; gap: 4px; }
 .cardTitle { font-size: 16px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; word-break: keep-all; }
 .cardMeta, .cardDetails { color: #58687c; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; }
-.cardDetails { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.cardDetails { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.productButton .cardDetails :global(.status-badge) { max-width: 100%; min-height: 1.5rem; padding: 1px .5rem; font-size: .8125rem; font-weight: 700; line-height: 1.4; white-space: normal; }
+@media (forced-colors: active) { .cardDetails :global(.status-badge) { outline: 1px solid CanvasText; outline-offset: -1px; } }
 .rowUrgent { color: #b83244; font-weight: 700; }
-.rowStatus[data-state="done"] { color: #3e5b66; }
 .rowStatus[data-state="changed"] { color: #97641d; }
 .rowStatus { font-weight: 700; }
 .countIndicator { display: grid; place-items: center; flex: 0 0 24px; height: 24px; color: #7c8996; }

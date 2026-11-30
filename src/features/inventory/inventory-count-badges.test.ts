@@ -26,6 +26,23 @@ describe("inventory scheduled and personal count badges", () => {
     expect(inventoryCountBadgeState(done, "all", context)).toBe("done");
     expect(inventoryCountBadgeState({ ...done, status: "inactive" }, "all", context)).toBeNull();
   });
+  it("shows both badges for a confirmed empty location while the combined list still has stock", () => {
+    const item: typeof product = {
+      ...product,
+      defaultLocationId: "freezer1",
+      lastCountByLocation: {
+        ...product.lastCountByLocation,
+        freezer1: { cycleId: context.cycle.cycleId, checkedAt: "2026-09-18T01:00:00.000Z", checkedBy: "staff-one", stockRevision: 0, changed: false, stockChangedSinceCount: false },
+      },
+    };
+    const render = (location: "all" | "freezer1") => renderToStaticMarkup(createElement(InventoryCard, { product: item, location, context, onOpen: () => {} }));
+    const empty = render("freezer1");
+    expect(empty).toMatch(/status-badge--attention[^>]*>재고 없음</);
+    expect(empty).toMatch(/status-badge--success[^>]*>이번 주 확인</);
+    const combined = render("all");
+    expect(combined).toContain("유통기한 미등록");
+    expect(combined).not.toMatch(/재고 없음|이번 주 확인/);
+  });
   it("uses distinct expiry summaries, without assuming missing legacy summaries mean one date", () => {
     expect(inventoryExpiryGroupCount(product, "all")).toBeNull();
     const item = { ...product, lotSummary: { all: { lotCount: 3, expiryCount: 2 }, byLocation: { refrigerated: { lotCount: 2, expiryCount: 2 }, freezer1: { lotCount: 1, expiryCount: 1 }, freezer2: { lotCount: 0, expiryCount: 0 }, sample: { lotCount: 0, expiryCount: 0 } } } };
