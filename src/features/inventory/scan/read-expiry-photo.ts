@@ -20,7 +20,7 @@ export async function readExpiryPhoto(source: File, currentDate: string, signal:
   if (stop) signal.addEventListener("abort", stop, { once: true });
   let reading: LabelReading;
   try {
-    reading = await scanRepository.analyze(file, crypto.randomUUID(), false);
+    reading = await scanRepository.analyze(file, crypto.randomUUID(), false, { purpose: "expiry" });
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && String(error.code).endsWith("resource-exhausted"))
       return { message: "사진 판독 한도에 도달했어요. 날짜를 직접 입력해주세요." };

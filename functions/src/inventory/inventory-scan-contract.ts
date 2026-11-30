@@ -23,7 +23,9 @@ export const labelReadingSchema = z.object({
 export type LabelReading = z.infer<typeof labelReadingSchema>;
 export const scanImageInput = z.object({ requestId: z.uuid(), contentType: z.enum(["image/jpeg", "image/png", "image/webp"]),
   fileBase64: z.string().min(4).max(8 * 1024 * 1024),
-  referenceJpeg: z.string().min(4).max(4 * Math.ceil(scanReferenceMaxBytes / 3)).optional(), includeVisual: z.literal(true).optional(), includeExpiryMark: z.literal(true).optional(), retryFailed: z.literal(true).optional() }).strict();
+  purpose: z.literal("expiry").optional(),
+  referenceJpeg: z.string().min(4).max(4 * Math.ceil(scanReferenceMaxBytes / 3)).optional(), includeVisual: z.literal(true).optional(), includeExpiryMark: z.literal(true).optional(), retryFailed: z.literal(true).optional() }).strict()
+  .refine(input => !(input.purpose === "expiry" && input.referenceJpeg), { message: "유통기한 사진은 한 장씩 판독해주세요." });
 export function labelReadingForClient(reading: LabelReading, options: Pick<z.infer<typeof scanImageInput>, "includeVisual" | "includeExpiryMark" | "referenceJpeg">) {
   const result = { ...reading };
   if (!options.includeVisual) delete result.visual;

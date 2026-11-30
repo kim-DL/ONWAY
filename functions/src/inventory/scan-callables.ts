@@ -19,8 +19,9 @@ export const analyzeInventoryProductLabel = onCall({ ...options, memory: "1GiB",
   inventoryHandler(scanImageInput, labelReadingSchema, "write", async (input, actor) => {
     const key = emulator ? process.env.OPENAI_API_KEY : openai.value();
     if (!key) throw new HttpsError("failed-precondition", "사진 판독 서비스 설정을 확인해주세요.");
+    const model = (input.purpose === "expiry" ? process.env.INVENTORY_EXPIRY_OPENAI_MODEL : process.env.INVENTORY_SCAN_OPENAI_MODEL) || "gpt-6.2-sol";
     const reading = await analyzeInventoryImage(getAdminFirestore(), input, actor,
-      (image, reference) => analyzeLabel(image, key, process.env.INVENTORY_SCAN_OPENAI_MODEL || "gpt-6.2-sol", fetch, reference));
+      (image, reference) => analyzeLabel(image, key, model, fetch, reference, input.purpose));
     return labelReadingForClient(reading, input);
   }, false));
 export const lookupInventoryBarcode = onCall(options, inventoryHandler(barcodeQuery, barcodeMatchSchema, "write",

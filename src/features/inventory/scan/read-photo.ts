@@ -18,17 +18,24 @@ function referenceJpeg(file: File) {
   return result;
 }
 
-export async function readScanPhoto(file: File, requestId: string, retryFailed: boolean, reference: File | undefined, assertCurrent: () => void) {
+export type ScanPhotoOptions = { reference?: File | undefined; purpose?: "expiry" };
+
+export async function readScanPhoto(file: File, requestId: string, retryFailed: boolean, options: ScanPhotoOptions, assertCurrent: () => void) {
   assertCurrent();
+  const { reference, purpose } = options;
   const [fileBase64, earlier] = await Promise.all([inventoryPhotoBase64(file), reference && referenceJpeg(reference)]);
   const input = { requestId, contentType: file.type, fileBase64, includeVisual: true, ...(retryFailed && { retryFailed: true }) };
-  const call = (options: { includeExpiryMark?: true; referenceJpeg?: string }) => {
+  const call = (fields: { includeExpiryMark?: true; referenceJpeg?: string; purpose?: "expiry" }) => {
     assertCurrent();
-    return callInventory("analyzeInventoryProductLabel", { ...input, ...options }, labelReadingSchema, assertCurrent);
+    return callInventory("analyzeInventoryProductLabel", { ...input, ...fields }, labelReadingSchema, assertCurrent);
   };
   // Older callables reject unfamiliar fields before reserving or analyzing a photograph.
   function previousRevision(error: unknown) {
     if (!error || typeof error !== "object" || !("code" in error) || error.code !== "functions/invalid-argument") throw error;
+  }
+  if (purpose === "expiry") {
+    try { return await call({ includeExpiryMark: true, purpose }); }
+    catch (error) { previousRevision(error); }
   }
   if (earlier) {
     try { return await call({ includeExpiryMark: true, referenceJpeg: earlier }); }

@@ -3,7 +3,7 @@ import { canonicalGtin, scanBarcodesSchema } from "../src/inventory/inventory-ba
 import { findFoodProducts } from "../src/inventory/inventory-food-provider.js";
 import sharp from "sharp";
 import { analyzeLabel, readLabelResponse } from "../src/inventory/inventory-label-provider.js";
-import { labelReadingForClient, labelReadingSchema } from "../src/inventory/inventory-scan-contract.js";
+import { labelReadingForClient, labelReadingSchema, scanImageInput } from "../src/inventory/inventory-scan-contract.js";
 import { saveInventoryProductWithManufacturerInputSchema } from "../src/inventory/inventory-manufacturer-contract.js";
 
 const raw = (fields: object) => ({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(fields) }] }] });
@@ -54,6 +54,41 @@ describe("inventory scan evidence", () => {
     expect(await analyzeLabel(current, "demo", "test-model", fetcher)).not.toHaveProperty("faceComparison");
     expect(pairInput).toHaveLength(2);
     expect(labelInput).toHaveLength(3);
+  });
+
+  it("requests only date evidence for the expiry camera and validates the printed date", async () => {
+    const image = Buffer.from("current photo");
+    const input = { requestId: crypto.randomUUID(), contentType: "image/jpeg", fileBase64: image.toString("base64") };
+    expect(scanImageInput.safeParse({ ...input, purpose: "expiry" }).success).toBe(true);
+    expect(scanImageInput.safeParse({ ...input, purpose: "expiry", referenceJpeg: input.fileBase64 }).success).toBe(false);
+    expect(scanImageInput.safeParse({ ...input, referenceJpeg: input.fileBase64 }).success).toBe(true);
+    let evidence: object = { kind: "single", expiry: null, expiryMark: "27.05.03 까지 F2" };
+    const fetcher: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({ model: "date-model", store: false, text: { format: { name: "inventory_expiry", strict: true } } });
+      expect(Object.keys(body.text.format.schema.properties).sort()).toEqual(["expiry", "expiryMark", "kind"]);
+      expect(body.input[0].content).toEqual([{ type: "input_image", detail: "high", image_url: "data:image/jpeg;base64," + input.fileBase64 }]);
+      return Response.json(raw(evidence));
+    };
+    const read = () => analyzeLabel(image, "demo", "date-model", fetcher, undefined, "expiry");
+    expect(await read()).toMatchObject({ expiryMark: { value: "2027-05-03", quote: "27.05.03 까지" }, name: null, origin: null });
+    evidence = { kind: "single", expiry: { value: "2028-11-01", quote: "제조일 2028.11.01" }, expiryMark: null };
+    expect((await read()).expiry).toBeNull();
+  });
+
+  it("accepts an expiry caption with a year-last date only when the printed month and day are unambiguous", () => {
+    const date = (value: string, quote: string, purpose?: "expiry") =>
+      readLabelResponse(raw({ kind: "single", expiry: { value, quote } }), purpose).expiry?.value;
+    expect(date("2021-05-18", "EXP:18/05/2021", "expiry")).toBe("2021-05-18");
+    expect(date("2021-05-18", "USE BY 05/18/2021", "expiry")).toBe("2021-05-18");
+    expect(date("2027-03-03", "EXP 03.03.2027", "expiry")).toBe("2027-03-03");
+    expect(date("2021-05-18", "MFG 18/11/2019 EXP 18/05/2021", "expiry")).toBe("2021-05-18");
+    expect(date("2021-05-18", "EXP 18/05/2021")).toBeUndefined();
+    for (const quote of ["18/05/2021", "제조일 18/05/2021", "BEST BEFORE 18/05/2021", "EXP 03/04/2027",
+      "EXP 18/05/2021 or 19/05/2021", "EXP 18/05/2021 or 03/04/2027", "EXP 31/02/2021", "EXP 05/2021"]) {
+      expect(date("2021-05-18", quote, "expiry"), quote).toBeUndefined();
+    }
+    expect(date("2027-04-03", "EXP 03/04/2027", "expiry")).toBeUndefined();
   });
 
   it("preserves GS1 packaging identifiers and checks their digits", () => {

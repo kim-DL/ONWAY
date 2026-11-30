@@ -121,7 +121,7 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
     const stop = metrics.analyze();
     stopReading.current = stop;
     try {
-      const [reading, { describeReading }] = await Promise.all([scanRepository.analyze(shot.file, shot.requestId ?? shot.id, retryFailed, shot.reference), import("./reading-feedback")]);
+      const [reading, { describeReading }] = await Promise.all([scanRepository.analyze(shot.file, shot.requestId ?? shot.id, retryFailed, { reference: shot.reference }), import("./reading-feedback")]);
       if (!alive(token)) return;
       const result = describeReading(reading, shot.ordinal, shot.region?.fields, current.current, photos.filter(p => p.id !== shot.id));
       const { items, message } = result;
