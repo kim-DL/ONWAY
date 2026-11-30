@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { BottomSheet, BottomSheetActions } from "@/components/ui/bottom-sheet";
 import type { Customer } from "@/domain/customer";
@@ -41,8 +41,9 @@ export default function DeliveryPlanningSheet({ customers, day, onLists, onDay, 
   const [applyRequest, setApplyRequest] = useState<{ recommendationId: string; requestId: string } | null>(null);
   const saveStarted = recommendation && applyRequest?.recommendationId === recommendation.recommendationId;
   const camera = useRef<HTMLInputElement>(null); const gallery = useRef<HTMLInputElement>(null);
-  const activeCustomers = customers.filter((c) => c.status === "active");
-  const today = day.customerIds.map((id) => activeCustomers.find((c) => c.customerId === id)).filter((c): c is Customer => Boolean(c));
+  const activeCustomers = useMemo(() => customers.filter((c) => c.status === "active"), [customers]);
+  const customersById = useMemo(() => new Map(activeCustomers.map((c) => [c.customerId, c])), [activeCustomers]);
+  const today = useMemo(() => day.customerIds.map((id) => customersById.get(id)).filter((c): c is Customer => Boolean(c)), [day.customerIds, customersById]);
   const firstCustomer = today.find((c) => c.customerId === firstChoice);
   const firstId = firstCustomer?.customerId ?? "";
   const lastId = today.some((c) => c.customerId === lastChoice && c.customerId !== firstId) ? lastChoice : "";
@@ -165,7 +166,7 @@ export default function DeliveryPlanningSheet({ customers, day, onLists, onDay, 
               <div className={styles.scanRow}><span className={styles.scanNumber}>{String(index + 1).padStart(2, "0")}</span><div><strong>{result ? result.kind === "invoice" ? "명세서" : result.kind === "customer_list" ? "거래처 목록" : "사진 확인" : `사진 ${index + 1}`}</strong>
                 <small>{result ? `${result.rows.length}개 항목${skippedRows.length ? ` · 제외 ${skippedRows.length}` : ""}` : ""}</small></div>
                 <span className={result && result.rows.length && !unresolved.length ? styles.savedBadge : styles.reviewBadge}>{result ? !result.rows.length ? "판독 불가" : unresolved.length ? `${unresolved.length}곳 확인` : savedRows.length ? "연결됨" : "확인 완료" : scan.state === "failed" ? "재확인" : scan.state === "waiting" ? "대기" : "분석 중"}</span></div>
-              {savedRows.length > 0 && <details className={styles.savedRows}><summary>{savedRows.length}개 항목 연결됨</summary>{savedRows.map((row) => <p key={row.rowId}><span>{row.rawName}</span><strong>{activeCustomers.find((c) => c.customerId === row.customerId)?.name ?? "거래처"}</strong></p>)}</details>}
+              {savedRows.length > 0 && <details className={styles.savedRows}><summary>{savedRows.length}개 항목 연결됨</summary>{savedRows.map((row) => <p key={row.rowId}><span>{row.rawName}</span><strong>{customersById.get(row.customerId ?? "")?.name ?? "거래처"}</strong></p>)}</details>}
               {result?.message && <p className={styles.hint}>{result.message}</p>}
               {scan.state === "failed" && <div className={styles.error}><p>{scan.error}</p><div className={styles.inlineActions}><button type="button" disabled={busy} onClick={() => retry(scan)}>저장 결과 다시 확인</button><button type="button" disabled={busy} onClick={() => { files.current.delete(scan.id); scanCount.current--; setScans((old) => old.filter((s) => s.id !== scan.id)); }}>이 장 제외</button></div><small>분석 실패 시 제외하고 다시 선택해주세요.</small></div>}
               {result && unresolved.length > 0 && <PhotoBatchReview key={`${scan.id}-${result.revision}`} result={result} customers={activeCustomers} aliases={aliases} deliveryDateKey={day.deliveryDateKey} busy={busy}
@@ -204,7 +205,7 @@ export default function DeliveryPlanningSheet({ customers, day, onLists, onDay, 
           {recommendation && <div className={styles.recommendation}>
             <div className={styles.routeStats}><span>예상 이동<strong>{Math.ceil(recommendation.totalSeconds / 60)}<small>분</small></strong></span><span>전체 거리<strong>{(recommendation.totalMeters / 1000).toFixed(1)}<small>km</small></strong></span></div>
             <p className={styles.hint}>하차·납품 시간 제외</p>
-            <ol className={styles.routeList}>{recommendation.customerIds.map((id, index) => <li key={id}><span>{index + 1}</span><div><strong>{activeCustomers.find((c) => c.customerId === id)?.name ?? "거래처"}</strong>{index === 0 && firstId && <small>첫 납품처</small>}{index === recommendation.customerIds.length - 1 && <small>마지막 납품처</small>}</div></li>)}</ol>
+            <ol className={styles.routeList}>{recommendation.customerIds.map((id, index) => <li key={id}><span>{index + 1}</span><div><strong>{customersById.get(id)?.name ?? "거래처"}</strong>{index === 0 && firstId && <small>첫 납품처</small>}{index === recommendation.customerIds.length - 1 && <small>마지막 납품처</small>}</div></li>)}</ol>
             {!saveStarted && <p className={styles.hint}>저장할까요?</p>}
             <button type="button" className={styles.primary} disabled={busy || applied} onClick={() => void action(() => applyRecommendation(recommendation))}>{applied ? "저장 완료" : busy ? "저장 중…" : saveStarted ? "저장 다시 확인" : "순서 저장"}</button>
             {applied && onEditToday && <button type="button" className={styles.editOrder} disabled={busy} onClick={onEditToday}>순서 직접 바꾸기</button>}

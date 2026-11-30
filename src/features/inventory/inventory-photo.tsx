@@ -2,6 +2,7 @@
 /* eslint-disable @next/next/no-img-element -- Private blob URLs already resized by the existing optimizer; never send them to a public image proxy. */
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { decodePhotoBase64 } from "@/lib/photo-base64";
 import { useAuth } from "@/features/auth/auth-context";
 import { registerPrivateClientCleanup } from "@/features/auth/private-client-cleanup-registry";
 import { inventoryAccessGeneration, subscribeInventoryAccessFailure } from "./inventory-access-boundary";
@@ -40,10 +41,7 @@ export function InventoryPhoto({ product, expandable = false }: { product: Inven
     const unsubscribe = subscribeInventoryAccessFailure(clear);
     void inventoryRepository.photo(product.productId, photoId).then((photo) => {
       if (cancelled || inventoryAccessGeneration() !== generation) return;
-      const binary = atob(photo.fileBase64);
-      if (binary.length !== photo.byteSize) throw new Error("Invalid inventory photo");
-      const bytes = new Uint8Array(binary.length);
-      for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+      const bytes = decodePhotoBase64(photo.fileBase64, photo.byteSize);
       ownedUrl = URL.createObjectURL(new Blob([bytes], { type: photo.contentType }));
       registerPrivateBlobUrl(ownedUrl); setImage({ key: imageKey, url: ownedUrl });
     }).catch((cause) => { if (!cancelled) { setImage({ key: imageKey, error: inventoryErrorMessage(cause) }); setExpanded(null); } });

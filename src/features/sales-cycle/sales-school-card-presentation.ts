@@ -45,9 +45,11 @@ export function schoolLocationSummary(school: Pick<School, "district" | "address
   return compact.split(" ").includes(district) ? compact : `${district} · ${compact}`;
 }
 
+const visitDateFormat = new Intl.DateTimeFormat("ko-KR", {
+  month: "short", day: "numeric", timeZone: "Asia/Seoul",
+});
+
 export function formatCardVisitDate(value: Date | null) {
   if (!value || Number.isNaN(value.getTime())) return null;
-  return new Intl.DateTimeFormat("ko-KR", {
-    month: "short", day: "numeric", timeZone: "Asia/Seoul",
-  }).format(value);
+  return visitDateFormat.format(value);
 }

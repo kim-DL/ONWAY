@@ -19,6 +19,10 @@ type CustomerSessionEntry = {
 
 let entry: CustomerSessionEntry | null = null;
 
+function emptySnapshot(): CustomerWorkspaceSnapshot {
+  return { catalog: null, ui: { query: "", searchOpen: false, scrollTop: 0, limit: 32 } };
+}
+
 function sessionEntry(namespace: string) {
   if (entry?.namespace !== namespace) {
     entry?.coordinator.invalidate();
@@ -26,7 +30,7 @@ function sessionEntry(namespace: string) {
     entry = {
       namespace,
       coordinator: new RevalidationCoordinator(namespace),
-      snapshot: { catalog: null, ui: { query: "", searchOpen: false, scrollTop: 0, limit: 32 } },
+      snapshot: emptySnapshot(),
       writeGeneration: 0,
     };
   }
@@ -71,9 +75,10 @@ export function acceptCustomerWorkspaceWrite(namespace: string, customer: Custom
   if (!current || current.namespace !== namespace) return;
   current.writeGeneration += 1;
   if (!current.snapshot.catalog) return;
-  const customers = current.snapshot.catalog.customers.some((item) => item.customerId === customer.customerId)
-    ? current.snapshot.catalog.customers.map((item) => item.customerId === customer.customerId ? customer : item)
-    : [...current.snapshot.catalog.customers, customer];
+  const customers = [...current.snapshot.catalog.customers];
+  const index = customers.findIndex((item) => item.customerId === customer.customerId);
+  if (index < 0) customers.push(customer);
+  else customers[index] = customer;
   current.snapshot = { ...current.snapshot, catalog: { ...current.snapshot.catalog, customers } };
 }
 
@@ -88,6 +93,6 @@ export function discardCustomerWorkspaceCatalog(namespace: string) {
   clearCustomerDirectoryRegionCache(namespace);
   if (!entry || entry.namespace !== namespace) return;
   entry.coordinator.invalidate();
-  entry.snapshot = { catalog: null, ui: { query: "", searchOpen: false, scrollTop: 0, limit: 32 } };
+  entry.snapshot = emptySnapshot();
   entry.writeGeneration += 1;
 }

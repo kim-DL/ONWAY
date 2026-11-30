@@ -8,6 +8,7 @@ import {
   customerPhotoUploadResultSchema, getCustomerPhotoInputSchema,
 } from "@/domain/customer";
 import { getFirebaseClientServices } from "@/lib/firebase/client";
+import { decodePhotoBase64, encodePhotoBase64 } from "@/lib/photo-base64";
 import { prepareCustomerPhoto, photoPreparationErrorMessage, validateCustomerPhotoFile } from "./customer-photo-preparation";
 
 export { CUSTOMER_PHOTO_CONTENT_TYPES, CUSTOMER_PHOTO_MAX_BYTES } from "@/domain/customer";
@@ -60,20 +61,13 @@ async function privatePhotoSession(signal?: AbortSignal) {
   return { services, verify };
 }
 
-async function fileBase64(file: File) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = "";
-  for (let start = 0; start < bytes.length; start += 8192) binary += String.fromCharCode(...bytes.subarray(start, start + 8192));
-  return btoa(binary);
-}
-
 async function upload(file: File, uploadId: string) {
   const error = validateCustomerPhotoFile(file);
   if (error) throw Object.assign(new Error(error), { code: "invalid-argument" });
   const { services, verify } = await privatePhotoSession();
   const uploadFile = await prepareCustomerPhoto(file);
   if (uploadFile.size > CUSTOMER_PHOTO_MAX_BYTES) throw Object.assign(new Error("Optimized photo exceeds upload limit."), { code: "invalid-argument" });
-  const encoded = await fileBase64(uploadFile);
+  const encoded = await encodePhotoBase64(uploadFile);
   await verify();
   const result = await httpsCallable(services.functions, "uploadCustomerPhoto", { timeout: 120_000 })({
     uploadId: z.uuid().parse(uploadId), contentType: uploadFile.type, fileBase64: encoded,
@@ -88,9 +82,7 @@ export async function fetchCustomerPhoto(customerId: string, photoId: string, op
     getCustomerPhotoInputSchema.parse({ customerId, photoId, variant: options.variant ?? "preview" }),
   )).data);
   await verify();
-  const binary = atob(result.fileBase64);
-  if (binary.length !== result.byteSize) throw new Error("Customer photo length mismatch.");
-  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  const bytes = decodePhotoBase64(result.fileBase64, result.byteSize);
   if (bytes.length < 12 || String.fromCharCode(...bytes.subarray(0, 4)) !== "RIFF" || String.fromCharCode(...bytes.subarray(8, 12)) !== "WEBP") throw new Error("Invalid customer photo format.");
   options.signal?.throwIfAborted();
   // No IndexedDB, localStorage, public download URL or shared promise cache.

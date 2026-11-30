@@ -39,6 +39,10 @@ describe("delivery photo source validation and materialization", () => {
     const source = await materializeDeliveryPhotoSource(native);
     expect(source).not.toBe(native); expect(source.type).toBe("image/jpeg");
     expect(new Uint8Array(await source.arrayBuffer())).toEqual(jpeg);
+    expect(await materializeDeliveryPhotoSource(source)).toBe(source);
+    const restored = new File([source], source.name, { type: source.type });
+    expect(await materializeDeliveryPhotoSource(restored)).not.toBe(restored);
+    await expect(materializeDeliveryPhotoSource(source, AbortSignal.abort())).rejects.toMatchObject({ code: "delivery-photo/cancelled" });
   });
 
   it("accepts HEIC/HEIF by bytes even when the iOS provider supplies an ambiguous MIME or extension", async () => {

@@ -19,12 +19,6 @@ import { WorkspaceFeatureLoading } from "@/features/app-shell/workspace-feature-
 import { canPlanRouteForSchool } from "@/features/sales-route/sales-route-location";
 import type { ActiveSalesRoute } from "@/features/sales-route/sales-route-contract";
 import { readActiveSalesRoute, readLatestActiveSalesRoute, writeActiveSalesRoute } from "@/features/sales-route/sales-route-storage";
-import {
-  claimSalesAssignments,
-  releaseSalesAssignments,
-  salesAssignmentErrorMessage,
-  salesAssignmentReleaseErrorMessage,
-} from "./sales-assignment-repository";
 import { createSalesSessionNamespace } from "./sales-workspace-repository";
 import { useSalesWorkspace } from "./use-sales-workspace";
 import { AssignmentCard } from "./sales-school-cards";
@@ -199,8 +193,10 @@ export function SalesWorkspace({
   const claimAssignments = async (schoolIds: string[]) => {
     setClaimSubmitError(null);
     setClaiming(true);
+    let repository: typeof import("./sales-assignment-repository") | undefined;
     try {
-      const result = await claimSalesAssignments({
+      repository = await import("./sales-assignment-repository");
+      const result = await repository.claimSalesAssignments({
         cycleId: workspace.selectedCycleId,
         schoolIds,
       });
@@ -209,7 +205,7 @@ export function SalesWorkspace({
       data.retry();
       return true;
     } catch (error) {
-      setClaimSubmitError(salesAssignmentErrorMessage(error));
+      setClaimSubmitError(repository?.salesAssignmentErrorMessage(error) ?? "담당 학교를 가져오지 못했습니다. 연결 상태를 확인해주세요.");
       data.retry();
       return false;
     } finally {
@@ -236,8 +232,10 @@ export function SalesWorkspace({
     const schoolIds = [...selectedReleaseIds];
     if (schoolIds.length === 0) return;
     setReleasing(true);
+    let repository: typeof import("./sales-assignment-repository") | undefined;
     try {
-      const result = await releaseSalesAssignments({
+      repository = await import("./sales-assignment-repository");
+      const result = await repository.releaseSalesAssignments({
         cycleId: workspace.selectedCycleId,
         schoolIds,
         reason: `${session.displayName} 담당 학교 직접 정리`,
@@ -246,7 +244,7 @@ export function SalesWorkspace({
       leaveManageMode();
       data.retry();
     } catch (error) {
-      showToast(salesAssignmentReleaseErrorMessage(error));
+      showToast(repository?.salesAssignmentReleaseErrorMessage(error) ?? "담당 학교에서 제외하지 못했습니다. 연결 상태를 확인해주세요.");
       setReleaseConfirmOpen(false);
       data.retry();
     } finally {

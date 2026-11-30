@@ -66,6 +66,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     let recoveryCleanup: (() => void) | undefined;
 
     const verifyConnectivity = async () => {
+      if (document.visibilityState === "hidden") return;
       const currentVerification = ++verification;
       recoveryCleanup?.();
       recoveryCleanup = undefined;
@@ -85,6 +86,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       verification += 1;
       setIsOnline(false);
       recoveryCleanup?.();
+      if (document.visibilityState === "hidden") { recoveryCleanup = undefined; return; }
       recoveryCleanup = subscribeToNetworkRecovery(() => {
         if (!active) return;
         setIsOnline(true);
@@ -92,7 +94,10 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       });
     };
     const handleVisibility = () => {
-      if (document.visibilityState === "visible") void verifyConnectivity();
+      if (document.visibilityState === "visible") { void verifyConnectivity(); return; }
+      ++verification;
+      recoveryCleanup?.();
+      recoveryCleanup = undefined;
     };
 
     void verifyConnectivity();

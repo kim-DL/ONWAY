@@ -12,7 +12,7 @@ import { GlassButton } from "@/components/ui/glass-button";
 import { BottomSheet, useBottomSheetClose } from "@/components/ui/bottom-sheet";
 import { Icon } from "@/components/ui/icon";
 import { SearchField } from "@/components/ui/search-field";
-import { inventoryCountEligible, inventoryScopeCountState, inventoryScopeIsUrgent, inventoryLocationsFor, inventoryOpeningLocation, inventoryNextCountTarget, inventoryCountState, inventorySearchText, inventorySearchMatcher, type InventoryLocationFilter } from "./inventory-model";
+import { inventoryCountEligible, inventoryScopeCountState, inventoryScopeIsUrgent, inventoryLocationsFor, inventoryOpeningLocation, inventoryNextCountTarget, inventoryCountState, createInventorySearchIndex, inventorySearchMatcher, type InventoryLocationFilter } from "./inventory-model";
 import { readInventoryCountPreference, writeInventoryCountPreference } from "./inventory-count-preference";
 import { inventoryErrorMessage, inventoryRepository } from "./inventory-repository";
 import { isInventoryAccessFailure, subscribeInventoryAccessFailure } from "./inventory-access-boundary";
@@ -230,7 +230,9 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
         else if (queuedAfterFlight && !cancelled) { queuedAfterFlight = false; void load(true); }
       }
     };
-    const force = forcedRefresh.current || !catalogReady.current;
+    // A cold mount already bypasses the TTL. A remount can join that read
+    // without queuing another full catalog unless a write explicitly requested it.
+    const force = forcedRefresh.current;
     forcedRefresh.current = false;
     void load(force);
     // No recurring full-catalog polling. Returning to the app refreshes stale
@@ -321,7 +323,8 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
   }, [showCountProgress, rows, context, location]);
   // Prepare normalized text once per visible catalog so the first keystroke
   // only matches rows. Empty searches can reuse the unfiltered array.
-  const searchIndex = useMemo(() => rows.map(inventorySearchText), [rows]);
+  const [indexProduct] = useState(createInventorySearchIndex);
+  const searchIndex = useMemo(() => rows.map(indexProduct), [rows, indexProduct]);
   const filtered = useMemo(() => {
     const matches = query.trim() ? inventorySearchMatcher(query) : null;
     const urgent = countControlsReady && urgentOnly && context;

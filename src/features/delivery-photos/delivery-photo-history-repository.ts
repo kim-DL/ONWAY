@@ -13,6 +13,7 @@ import {
 } from "@/domain/delivery-photo";
 import type { AuthenticatedSession } from "@/features/auth/auth-context";
 import { getFirebaseClientServices } from "@/lib/firebase/client";
+import { decodePhotoBase64 } from "@/lib/photo-base64";
 
 export type DeliveryPhotoHistoryResult = Extract<z.infer<typeof listDeliveryPhotosResultSchema>, { scope: "customer" }>;
 export type DeliveryPhotoDownloadVariant = "thumbnail" | "evidence";
@@ -51,15 +52,12 @@ export async function verifySameDeliveryPhotoSession(session: AuthenticatedSessi
 export function deliveryPhotoDownloadBlob(input: unknown, expectedPhotoId: string, expectedVariant: DeliveryPhotoDownloadVariant) {
   const parsed = deliveryPhotoDownloadSchema.safeParse(input);
   if (!parsed.success || parsed.data.photoId !== expectedPhotoId || parsed.data.variant !== expectedVariant) throw invalidDeliveryPhotoResponse();
-  let binary: string;
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
-    binary = atob(parsed.data.fileBase64);
+    bytes = decodePhotoBase64(parsed.data.fileBase64, parsed.data.byteSize);
   } catch {
     throw invalidDeliveryPhotoResponse();
   }
-  if (binary.length !== parsed.data.byteSize) throw invalidDeliveryPhotoResponse();
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
   if (bytes.length < 12
     || String.fromCharCode(...bytes.subarray(0, 4)) !== "RIFF"
     || String.fromCharCode(...bytes.subarray(8, 12)) !== "WEBP") throw invalidDeliveryPhotoResponse();
