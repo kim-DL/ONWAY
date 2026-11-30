@@ -46,14 +46,12 @@
 .cardTitle { font-size: 16px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; word-break: keep-all; }
 .cardMeta, .cardDetails { color: #58687c; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; }
 .cardDetails { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-.productButton .cardDetails :global(.status-badge) { max-width: 100%; min-height: 1.5rem; padding: 1px .5rem; font-size: .8125rem; font-weight: 700; line-height: 1.4; white-space: normal; }
-@media (forced-colors: active) { .cardDetails :global(.status-badge) { outline: 1px solid CanvasText; outline-offset: -1px; } }
+.cardDetails :global(.status-badge) { border: 1px solid transparent; font-size: .8125rem; white-space: normal; }
 .rowUrgent { color: #b83244; font-weight: 700; }
-.rowStatus[data-state="changed"] { color: #97641d; }
 .rowStatus { font-weight: 700; }
 .countIndicator { display: grid; place-items: center; flex: 0 0 24px; height: 24px; color: #7c8996; }
 .countIndicator[data-state="done"] { color: #3e5b66; }
-.countIndicator[data-state="changed"] { color: #97641d; }
+.rowStatus[data-state="changed"], .countIndicator[data-state="changed"] { color: #97641d; }
 .countIndicator[data-state="none"] { visibility: hidden; }
 .expiryBadge { display: inline-flex; align-items: center; gap: 4px; color: #677486; font-size: 16px; line-height: 1.4; font-weight: 600; }
 .expiryBadge[data-urgent] { color: #b83244; background: #fff0f2; border-radius: 5px; padding: 3px 5px; }
@@ -196,4 +194,4 @@
 @media (min-width: 900px) { .list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 359px) { .workspace { --stock-column: 68px; } .productButton { gap: 6px; } .cardStock strong { font-size: 18px; } .filters { gap: 6px; } }
 @media (prefers-reduced-motion: reduce) { .indicator, .optionToggle, .countToggleControl > span { transition: none; } }
-@media (forced-colors: active) { .tabs [aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -3px; } .indicator { background: Highlight; } .countIndicator, .countIndicator[data-state="done"], .countIndicator[data-state="changed"] { color: CanvasText; } .detailActions :global(.glass-button), .detailActions .detailActionCount:global(.glass-button):not(:disabled) { background: ButtonFace; color: ButtonText; border-color: ButtonText; } .detailActions :global(.glass-button):not(:disabled) .detailActionText { color: ButtonText; } .detailActions :global(.glass-button):disabled { color: GrayText; border-color: GrayText; } .countToggle { grid-template-columns: auto 1fr; } .countToggle > input { position: static; width: 22px; height: 22px; opacity: 1; appearance: auto; } .countToggleControl { display: none; } }
+@media (forced-colors: active) { .tabs [aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -3px; } .indicator { background: Highlight; } .countIndicator[data-state] { color: CanvasText; } .detailActions :global(.glass-button), .detailActions .detailActionCount:global(.glass-button):not(:disabled) { background: ButtonFace; color: ButtonText; border-color: ButtonText; } .detailActions :global(.glass-button):not(:disabled) .detailActionText { color: ButtonText; } .detailActions :global(.glass-button):disabled { color: GrayText; border-color: GrayText; } .countToggle { grid-template-columns: auto 1fr; } .countToggle > input { position: static; width: 22px; height: 22px; opacity: 1; appearance: auto; } .countToggleControl { display: none; } }
