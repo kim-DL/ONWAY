@@ -93,7 +93,7 @@ export function InitialLaunch({ children }: { children: ReactNode }) {
   return <InitialLaunchContext.Provider value={finished ? null : setPending}>
     <div style={{ display: finished || leaving ? "contents" : "none" }}><LaunchReadyContext.Provider value={notifyReady}>{children}</LaunchReadyContext.Provider></div>
     {!finished && <div className="initial-launch" inert={leaving} aria-hidden={leaving || undefined} data-leaving={leaving}>
-      <LaunchSurface {...(pending ?? { stage: "boot" })} showStageDetail={motionDone && !!pending} onMotionComplete={completeMotion} />
+      <LaunchSurface {...(pending ?? { stage: "boot" })} showConnectionMessage={motionDone && !!pending?.waitingForConnection} onMotionComplete={completeMotion} />
     </div>}
   </InitialLaunchContext.Provider>;
 }
@@ -108,8 +108,8 @@ export function AuthLoadingScreen({ stage, message, waitingForConnection }: Laun
   return report ? null : <LaunchSurface stage={stage} message={message} waitingForConnection={waitingForConnection} />;
 }
 
-function LaunchSurface({ stage, message, waitingForConnection = false, showStageDetail = true, onMotionComplete }: LaunchScreenProps & {
-  showStageDetail?: boolean;
+function LaunchSurface({ stage, message, waitingForConnection = false, showConnectionMessage = false, onMotionComplete }: LaunchScreenProps & {
+  showConnectionMessage?: boolean;
   onMotionComplete?: () => void;
 }) {
   const { startedAt } = useLaunchTiming();
@@ -121,14 +121,18 @@ function LaunchSurface({ stage, message, waitingForConnection = false, showStage
           {onMotionComplete && <LaunchLogoMotion onComplete={onMotionComplete} />}
           <h1>온누리<wbr />종합식품</h1>
         </div>
-        <div className="auth-launch-content">
-          <LoadingStatus
-            label={message ?? (onMotionComplete ? openingLabel : launchLabels[stage])}
-            detail={showStageDetail && !message && !waitingForConnection ? launchDetails[stage] : undefined}
-            startedAt={startedAt}
-            indicator={!!onMotionComplete || !waitingForConnection}
-          />
-        </div>
+        {onMotionComplete ? (
+          <p role="status" className={showConnectionMessage ? "auth-launch-connection" : "sr-only"}>{message ?? openingLabel}</p>
+        ) : (
+          <div className="auth-launch-content">
+            <LoadingStatus
+              label={message ?? launchLabels[stage]}
+              detail={!message && !waitingForConnection ? launchDetails[stage] : undefined}
+              startedAt={startedAt}
+              indicator={!waitingForConnection}
+            />
+          </div>
+        )}
       </div>
     </main>
   );
