@@ -58,7 +58,7 @@ export function CustomerWorkspace({ session, requestedCustomerId, onOpenDelivery
   const { recentCustomers, rememberCustomer, clearRecentCustomers, ready: recentsReady } = useRecentCustomers(session, catalog.customers);
   const homeRecentCustomers = customerHomeRecents(recentCustomers);
   const results = useMemo(() => searchCustomers(catalog.customers, query), [catalog.customers, query]);
-  const selected = catalog.status === "ready" ? catalog.customers.find((customer) => customer.customerId === selectedId) : undefined;
+  const selected = selectedId && catalog.status === "ready" ? catalog.customers.find((customer) => customer.customerId === selectedId) : undefined;
   useEffect(() => {
     updateCustomerWorkspaceUi(sessionKey, { query, searchOpen, limit });
   }, [sessionKey, query, searchOpen, limit]);

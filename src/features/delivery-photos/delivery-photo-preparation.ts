@@ -1,6 +1,7 @@
 import { DELIVERY_PHOTO_MAX_BYTES } from "@/domain/delivery-photo";
 import { deliveryPhotoSelectionError } from "./delivery-photo-selection";
 export { DELIVERY_PHOTO_SOURCE_MAX_BYTES } from "./delivery-photo-selection";
+export { encodePhotoBase64 as encodeDeliveryPhotoBlob } from "@/lib/photo-base64";
 
 export const DELIVERY_PHOTO_TRANSPORT_MAX_EDGE = 2_560;
 // Transport quality is provisional until the Galaxy S20+ field benchmark.
@@ -109,9 +110,13 @@ export function detectDeliveryPhotoContentType(bytes: Uint8Array): "image/jpeg" 
   throw preparationError("delivery-photo/invalid-source");
 }
 
+// Only this module's immutable copies qualify. A file restored from IndexedDB is verified again.
+const verifiedSources = new WeakSet<File>();
+
 /** Read an independent, format-checked source from the captured or stored file. */
 export async function materializeDeliveryPhotoSource(file: File, signal?: AbortSignal): Promise<File> {
   if (signal?.aborted) throw preparationError("delivery-photo/cancelled");
+  if (verifiedSources.has(file)) return file;
   const validation = deliveryPhotoSelectionError(file);
   if (validation) throw preparationError(validation);
   let bytes: ArrayBuffer;
@@ -127,7 +132,9 @@ export async function materializeDeliveryPhotoSource(file: File, signal?: AbortS
   if (declared.startsWith("image/") && declared !== contentType
     && !(declared === "image/heic" || declared === "image/heif")
     && !(contentType === "image/heic" || contentType === "image/heif")) throw preparationError("delivery-photo/mime-mismatch");
-  return new File([bytes], file.name || "delivery-photo", { type: contentType, lastModified: file.lastModified });
+  const source = new File([bytes], file.name || "delivery-photo", { type: contentType, lastModified: file.lastModified });
+  verifiedSources.add(source);
+  return source;
 }
 
 export function deliveryPhotoTargetDimensions(dimensions: DeliveryPhotoDimensions): DeliveryPhotoDimensions {
@@ -169,7 +176,7 @@ async function canvasTransport(canvas: HTMLCanvasElement): Promise<{ blob: Blob;
     const blob = await canvasBlob(canvas, type, quality);
     if (!blob || blob.type !== type || blob.size <= 0) continue;
     try {
-      if (detectDeliveryPhotoContentType(new Uint8Array(await blob.arrayBuffer())) === type) return { blob, contentType: type };
+      if (detectDeliveryPhotoContentType(new Uint8Array(await blob.slice(0, 12).arrayBuffer())) === type) return { blob, contentType: type };
     } catch { /* The encoder did not return the requested format. */ }
   }
   throw preparationError("delivery-photo/encode-failed");
@@ -221,10 +228,4 @@ export function deliveryPhotoPreparationMessage(error: unknown): string {
   if (code === "delivery-photo/output-too-large") return "처리한 사진이 10MB를 넘어요. 다른 사진으로 다시 시도해주세요.";
   if (code === "delivery-photo/cancelled" || code === "AbortError") return "사진 준비가 취소되었습니다.";
   return "사진을 안전한 전송 형식으로 준비하지 못했어요. 다시 촬영하거나 선택해주세요.";
-}
-
-export async function encodeDeliveryPhotoBlob(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer()); let binary = "";
-  for (let start = 0; start < bytes.length; start += 8_192) binary += String.fromCharCode(...bytes.subarray(start, start + 8_192));
-  return btoa(binary);
 }

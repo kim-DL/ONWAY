@@ -8,6 +8,7 @@ import { z } from "zod";
 import { documentIdSchema } from "@/domain/common";
 import { photoSlotIdSchema, type PhotoSlotId } from "@/domain/school";
 import { getFirebaseClientServices } from "@/lib/firebase/client";
+import { decodePhotoBase64 } from "@/lib/photo-base64";
 import {
   createPhotoVariantCacheKey,
   readPhotoVariantCache,
@@ -77,13 +78,6 @@ async function fileToBase64(file: File) {
     };
     reader.readAsDataURL(file);
   });
-}
-
-function decodeBase64(value: string) {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes;
 }
 
 export class SchoolPhotoRepository {
@@ -156,8 +150,7 @@ export class SchoolPhotoRepository {
       versionId: documentIdSchema.parse(input.versionId),
       variant: input.variant,
     })).data);
-    const blob = new Blob([decodeBase64(result.fileBase64)], { type: result.contentType });
-    if (blob.size !== result.byteSize) throw new Error("사진 다운로드 크기가 일치하지 않습니다.");
+    const blob = new Blob([decodePhotoBase64(result.fileBase64, result.byteSize)], { type: result.contentType });
     await writePhotoVariantCache({ ...input, cacheKey }, blob);
     return { blob, source: "network" as const };
   }

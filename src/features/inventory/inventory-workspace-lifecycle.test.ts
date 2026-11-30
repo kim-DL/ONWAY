@@ -183,6 +183,20 @@ describe("inventory in-memory draft lifecycle", () => {
     expect(harness.list).toHaveBeenCalledOnce(); cleanup();
   });
 
+  it("joins the first catalog request when reopening before any page arrives", async () => {
+    let finish!: (products: InventoryProduct[]) => void;
+    harness.list.mockImplementationOnce(() => new Promise<InventoryProduct[]>(resolve => { finish = resolve; }));
+    render(); const firstCleanup = harness.effects[0]!() as () => void;
+    await settle(); firstCleanup();
+    resetMountedInstance();
+    render(); const secondCleanup = harness.effects[0]!() as () => void;
+    await settle(); finish([]); await settle(); await settle();
+    expect(harness.list).toHaveBeenCalledTimes(1);
+    expect(harness.context).toHaveBeenCalledTimes(1);
+    expect(catalog()).toMatchObject({ freshness: "fresh", complete: true });
+    secondCleanup();
+  });
+
   it("queues one settings reread when its forced refresh joins a pending catalog load", async () => {
     const product = { productId: "old", name: "이전 품목", unitLabel: "봉", status: "active", revision: 1, stockRevision: 1,
       createdAt: "2026-09-06T00:00:00Z", defaultLocationId: "refrigerated", quantityByLocation: inventoryLocationMap(0),

@@ -94,6 +94,25 @@ describe("PWA connectivity effect ownership", () => {
     cleanup();
   });
 
+  it("suspends recovery in a hidden app and checks again on return", async () => {
+    harness.probe.mockResolvedValue(false);
+    const cleanup = mountConnectivity();
+    await Promise.resolve();
+    expect(harness.recover).toHaveBeenCalledTimes(1);
+    Object.assign(document, { visibilityState: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(harness.recover.mock.results[0]?.value).toHaveBeenCalledOnce();
+    for (const event of ["focus", "offline", "online"]) window.dispatchEvent(new Event(event));
+    expect(harness.probe).toHaveBeenCalledTimes(1);
+    expect(harness.recover).toHaveBeenCalledTimes(1);
+    Object.assign(document, { visibilityState: "visible" });
+    harness.probe.mockResolvedValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+    expect(harness.setState).toHaveBeenLastCalledWith(true);
+    cleanup();
+  });
+
   it("does not publish or attach recovery after unmount", async () => {
     const finish = pendingProbe();
     const cleanup = mountConnectivity();

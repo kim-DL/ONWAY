@@ -5,14 +5,17 @@ import "client-only";
 import {
   collection,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
   orderBy,
   query,
+  where,
 } from "firebase/firestore";
 
 import type { AuthenticatedSession } from "@/features/auth/auth-context";
+import type { School } from "@/domain/school";
 import { getFirebaseClientServices } from "@/lib/firebase/client";
 import { recordFirestoreReads } from "@/lib/performance/performance-monitor";
 import {
@@ -40,22 +43,35 @@ export function createSalesSessionNamespace(session: AuthenticatedSession) {
   return `onnuriway:${session.claims.employeeId}:sales:${session.claims.sessionVersion}`;
 }
 
-async function loadSchools(schoolIds: readonly string[]) {
+export async function loadSalesWorkspaceSchools(schoolIds: readonly string[]) {
   const services = getFirebaseClientServices();
   if (!services) throw new Error("Firebase is not configured.");
-  const schools = [];
-  for (let offset = 0; offset < schoolIds.length; offset += 20) {
-    const snapshots = await Promise.all(
-      schoolIds.slice(offset, offset + 20).map((schoolId) =>
-        getDoc(doc(services.firestore, "schools", schoolId).withConverter(schoolConverter))
-      ),
-    );
-    for (const snapshot of snapshots) {
-      if (snapshot.exists()) schools.push(snapshot.data());
-    }
-    recordFirestoreReads("sales", snapshots.length);
+  const schools = new Map<string, School>();
+  const reference = collection(services.firestore, "schools").withConverter(schoolConverter);
+  const groups: string[][] = [];
+  for (let offset = 0; offset < schoolIds.length; offset += 30) {
+    groups.push(schoolIds.slice(offset, offset + 30));
   }
-  return schools;
+  for (let offset = 0; offset < groups.length; offset += 4) {
+    await Promise.all(groups.slice(offset, offset + 4).map(async ids => {
+      const result = await getDocs(query(reference, where(documentId(), "in", ids)));
+      for (const school of result.docs) schools.set(school.id, school.data());
+      recordFirestoreReads("sales", Math.max(1, result.size));
+      // An offline query can omit an uncached school. Preserve the individual
+      // read's distinction between a known deletion and an unavailable document.
+      if (result.metadata.fromCache && result.size < ids.length) {
+        await Promise.all(ids.filter(id => !schools.has(id)).map(async id => {
+          const school = await getDoc(doc(reference, id));
+          if (school.exists()) schools.set(school.id, school.data());
+          recordFirestoreReads("sales", 1);
+        }));
+      }
+    }));
+  }
+  return schoolIds.flatMap(id => {
+    const school = schools.get(id);
+    return school ? [school] : [];
+  });
 }
 
 export async function loadSalesWorkspace(
@@ -102,7 +118,7 @@ export async function loadSalesWorkspace(
   recordFirestoreReads("sales", assignmentsSnapshot.size);
   const assignments = assignmentsSnapshot.docs.map((snapshot) => snapshot.data());
   const schoolIds = [...new Set(assignments.map((assignment) => assignment.schoolId))];
-  const schools = await loadSchools(schoolIds);
+  const schools = await loadSalesWorkspaceSchools(schoolIds);
 
   return cachedSalesWorkspaceSchema.parse({
     cacheKey: createSalesWorkspaceCacheKey(sessionNamespace, selectedCycleId),

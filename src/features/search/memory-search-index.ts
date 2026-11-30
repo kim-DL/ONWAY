@@ -43,25 +43,29 @@ const MATCH_SCORE: Record<Exclude<SearchMatchType, "fuzzy">, number> = {
   initialsContains: 600,
 };
 
-function boundedEditDistance(leftCharacters: readonly string[], rightCharacters: readonly string[], limit: number): number | null {
+function boundedEditDistance(leftCharacters: readonly string[], rightCharacters: readonly string[], limit: number, rows: [number[], number[]]): number | null {
   if (Math.abs(leftCharacters.length - rightCharacters.length) > limit) return null;
 
-  let previous = Array.from({ length: rightCharacters.length + 1 }, (_, index) => index);
-  let current = new Array<number>(rightCharacters.length + 1);
+  let [previous, current] = rows;
+  for (let index = 0; index <= rightCharacters.length; index++) previous[index] = index;
   for (let leftIndex = 1; leftIndex <= leftCharacters.length; leftIndex += 1) {
-    current[0] = leftIndex;
-    let rowMinimum = leftIndex;
-    for (let rightIndex = 1; rightIndex <= rightCharacters.length; rightIndex += 1) {
+    // Outside this diagonal band the length difference already exceeds the permitted edits.
+    const first = Math.max(1, leftIndex - limit);
+    const last = Math.min(rightCharacters.length, leftIndex + limit);
+    current[first - 1] = first === 1 ? leftIndex : limit + 1;
+    let rowMinimum = current[first - 1]!;
+    for (let rightIndex = first; rightIndex <= last; rightIndex += 1) {
       const substitutionCost = leftCharacters[leftIndex - 1] === rightCharacters[rightIndex - 1] ? 0 : 1;
       const value = Math.min(
-        (current[rightIndex - 1] ?? Number.POSITIVE_INFINITY) + 1,
-        (previous[rightIndex] ?? Number.POSITIVE_INFINITY) + 1,
-        (previous[rightIndex - 1] ?? Number.POSITIVE_INFINITY) + substitutionCost,
+        current[rightIndex - 1]! + 1,
+        previous[rightIndex]! + 1,
+        previous[rightIndex - 1]! + substitutionCost,
       );
       current[rightIndex] = value;
       rowMinimum = Math.min(rowMinimum, value);
     }
     if (rowMinimum > limit) return null;
+    current[last + 1] = limit + 1;
     const completed = current;
     current = previous;
     previous = completed;
@@ -94,10 +98,10 @@ function exactOrPrefixMatch(entry: IndexedSchool, query: string): SchoolSearchRe
   return null;
 }
 
-function fuzzyMatch(entry: IndexedSchool, query: readonly string[], limit: number): SchoolSearchResult | null {
+function fuzzyMatch(entry: IndexedSchool, query: readonly string[], limit: number, rows: [number[], number[]]): SchoolSearchResult | null {
   let minimumDistance: number | null = null;
   for (const candidate of entry.fuzzyCandidates) {
-    const distance = boundedEditDistance(query, candidate, limit);
+    const distance = boundedEditDistance(query, candidate, limit, rows);
     if (distance !== null && (minimumDistance === null || distance < minimumDistance)) {
       minimumDistance = distance;
     }
@@ -152,9 +156,10 @@ export class MemorySearchIndex {
     if (queryCharacters.length < 3 || /^[ㄱ-ㅎ]+$/u.test(query)) return directMatches.slice(0, limit);
     const editLimit = queryCharacters.length <= 4 ? 1 : 2;
     const fuzzyMatches: SchoolSearchResult[] = [];
+    const rows: [number[], number[]] = [[], []];
     for (const entry of this.entries) {
       if (directlyMatchedEntries.has(entry)) continue;
-      const match = fuzzyMatch(entry, queryCharacters, editLimit);
+      const match = fuzzyMatch(entry, queryCharacters, editLimit, rows);
       if (match) fuzzyMatches.push(match);
     }
     return [...directMatches, ...fuzzyMatches.sort(compareMatches)].slice(0, limit);

@@ -79,8 +79,16 @@ export function autoFillAllowed(s: Suggestion, current: string, touched: boolean
   return !touched && !printedInnerUnit(s) && (!current || (!!s.replaces && sameText(current, s.replaces))) && ["name", "origin", "specification", "expiry"].includes(s.field);
 }
 export function similarProducts(products: InventoryProduct[], name: string) {
-  const key = name.normalize("NFKC").replace(/\s/g, "").toLocaleLowerCase("ko");
+  const key = compactScanText(name);
   if (key.length < 2) return [];
-  return products.filter(p => p.status === "active" && p.name.normalize("NFKC").replace(/\s/g, "").toLocaleLowerCase("ko").includes(key))
-    .sort((a, b) => Number(sameText(b.name, name)) - Number(sameText(a.name, name))).slice(0, 5);
+  const exact: InventoryProduct[] = [], partial: InventoryProduct[] = [];
+  for (const product of products) {
+    if (product.status !== "active") continue;
+    const title = compactScanText(product.name);
+    if (title === key) {
+      exact.push(product);
+      if (exact.length === 5) return exact;
+    } else if (partial.length < 5 && title.includes(key)) partial.push(product);
+  }
+  return [...exact, ...partial].slice(0, 5);
 }

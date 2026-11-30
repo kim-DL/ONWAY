@@ -1,5 +1,5 @@
 import type { Customer } from "@/domain/customer";
-import { searchCustomers } from "./customer-search";
+import { compareCustomers, searchCustomers } from "./customer-search";
 
 const names = new Intl.Collator("ko-KR", { numeric: true });
 const provinceAliases: Readonly<Record<string, string>> = {
@@ -39,6 +39,5 @@ export function customerRegionOptions(entries: readonly CustomerDirectoryEntry[]
 export function filterCustomerDirectory(entries: readonly CustomerDirectoryEntry[], district: string, dong: string, query: string): Customer[] {
   const customers = entries.filter((entry) => (!district || entry.district === district) && (!dong || entry.dong === dong)).map((entry) => entry.customer);
   if (query.trim()) return searchCustomers(customers, query);
-  return customers.sort((a, b) => Number(a.status === "closed") - Number(b.status === "closed")
-    || names.compare(a.name, b.name) || a.customerId.localeCompare(b.customerId));
+  return customers.sort((a, b) => compareCustomers(a, b, names));
 }

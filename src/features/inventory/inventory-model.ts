@@ -14,6 +14,17 @@ export function inventorySearchMatcher(query: string) {
   const normalizedQuery = normalize(query);
   return (target: ReturnType<typeof inventorySearchText>) => target.text.includes(normalizedQuery) || target.initials.includes(normalizedQuery);
 }
+// Stock updates replace a single product, while unchanged catalog rows keep their identity.
+export function createInventorySearchIndex() {
+  const entries = new WeakMap<InventoryProduct, ReturnType<typeof inventorySearchText>>();
+  return (product: InventoryProduct) => {
+    const cached = entries.get(product);
+    if (cached) return cached;
+    const entry = inventorySearchText(product);
+    entries.set(product, entry);
+    return entry;
+  };
+}
 export function matchesInventorySearch(product: InventoryProduct, query: string): boolean {
   return inventorySearchMatcher(query)(inventorySearchText(product));
 }
@@ -44,7 +55,8 @@ export function inventoryCountState(product: InventoryProduct, location: Invento
   return count.stockChangedSinceCount ? "changed" : "done";
 }
 export function inventoryScopeCountState(product: InventoryProduct, location: InventoryLocationFilter, cycleId: string): InventoryCountState {
-  const states = inventoryScope(product, location).locations.map((item) => inventoryCountState(product, item, cycleId));
+  if (location !== "all") return inventoryCountState(product, location, cycleId);
+  const states = inventoryLocationsFor(product).map((item) => inventoryCountState(product, item, cycleId));
   return states.every((state) => state === "done") ? "done" : states.includes("changed") ? "changed" : "pending";
 }
 /** Continue the visible count scope, including a product's remaining locations. */
@@ -63,7 +75,8 @@ export function inventoryNextCountTarget(rows: readonly InventoryProduct[], save
   return null;
 }
 export function inventoryScopeIsUrgent(product: InventoryProduct, location: InventoryLocationFilter, today: string, urgentDays: number): boolean {
-  return inventoryScope(product, location).locations.some((item) => inventoryIsUrgent(product, item, today, urgentDays));
+  if (location !== "all") return inventoryIsUrgent(product, location, today, urgentDays);
+  return INVENTORY_LOCATIONS.some((item) => inventoryIsUrgent(product, item, today, urgentDays));
 }
 export const INVENTORY_COUNT_LABELS = { done: "이번 주 확인", changed: "변동 후 미확인", pending: "미확인" } as const;
 /** Products added after this scheduled KST count day are not overdue work. */
@@ -99,8 +112,9 @@ export function inventoryExpiryLabel(date: string | null, today: string): string
   return days === 0 ? "D-day" : `D-${days}`;
 }
 export function inventoryIsUrgent(product: InventoryProduct, location: InventoryLocation, today: string, urgentDays: number): boolean {
+  if (product.quantityByLocation[location] <= 0) return false;
   const days = inventoryExpiryDays(product.nearestExpiryByLocation[location], today);
-  return product.quantityByLocation[location] > 0 && days !== null && days <= urgentDays;
+  return days !== null && days <= urgentDays;
 }
 /** A display-only projection; the server rechecks both locations atomically. */
 export function inventoryTransferPreview(product: InventoryProduct, lot: InventoryLot | undefined, from: InventoryLocation, to: InventoryLocation | "", quantity: number): { sourceAfter: number; destinationAfter: number } | null {

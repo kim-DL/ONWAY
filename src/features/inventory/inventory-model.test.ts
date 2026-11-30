@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { inventoryLocationMap, inventoryProductSchema, type InventoryContext, type InventoryLot, type InventoryProduct } from "@/domain/inventory";
-import { inventoryCardHighlight, inventoryCountState, inventoryExpiryLabel, inventoryInitials, inventoryIsUrgent, inventoryLocationsFor, inventoryLotDateLabel, inventoryTransferPreview, inventoryUnitDisplayLabel, matchesInventorySearch, inventorySearchText, inventorySearchMatcher, inventoryScope, inventoryScopeCountState, inventoryScopeIsUrgent, inventoryOpeningLocation } from "./inventory-model";
+import { createInventorySearchIndex, inventoryCardHighlight, inventoryCountState, inventoryExpiryLabel, inventoryInitials, inventoryIsUrgent, inventoryLocationsFor, inventoryLotDateLabel, inventoryTransferPreview, inventoryUnitDisplayLabel, matchesInventorySearch, inventorySearchText, inventorySearchMatcher, inventoryScope, inventoryScopeCountState, inventoryScopeIsUrgent, inventoryOpeningLocation } from "./inventory-model";
+import { similarProducts } from "./scan/review-model";
 
 function product(overrides: Partial<InventoryProduct> = {}): InventoryProduct {
   return inventoryProductSchema.parse({ productId: "product-1", companyId: "onnuri", name: "닭 가슴살", manufacturer: "온누리식품", specification: "1kg", origin: "국내산", unitLabel: "봉", unitsPerBox: 12, defaultLocationId: "refrigerated", note: "", urgent: false, status: "active", revision: 2, stockRevision: 3, hasHistory: false, quantityByLocation: inventoryLocationMap(0), nearestExpiryByLocation: inventoryLocationMap(null), lastCountByLocation: inventoryLocationMap(null), photo: null, createdAt: "2026-09-10T01:00:00.000Z", updatedAt: "2026-09-10T01:00:00.000Z", createdBy: "employee-1", updatedBy: "employee-1", ...overrides });
@@ -100,15 +101,24 @@ describe("inventory catalog model", () => {
     expect(inventorySearchMatcher("product-1")(inventorySearchText(items[0]!))).toBe(false);
   });
   it.each(["name", "manufacturer", "specification", "origin"] as const)("refreshes derived search when %s changes without retaining old matches", (field) => {
+    const index = createInventorySearchIndex();
     const original = product({ name: "기본상품", manufacturer: "", specification: "", origin: "", [field]: "변경전" });
-    const before = inventorySearchText(original);
+    const before = index(original);
+    expect(index(original)).toBe(before);
     const changed = { ...original, [field]: "변경후" };
-    const after = inventorySearchText(changed);
+    const after = index(changed);
     expect(inventorySearchMatcher("변경전")(before)).toBe(true);
     expect(inventorySearchMatcher("변경전")(after)).toBe(false);
     expect(inventorySearchMatcher("변경후")(after)).toBe(true);
     expect(inventorySearchMatcher("ㅂㄱㅎ")(after)).toBe(true);
     expect(original[field]).toBe("변경전");
+  });
+  it("keeps the first five manual scan matches with exact names first in catalog order", () => {
+    const partials = Array.from({ length: 7 }, (_, i) => product({ productId: "partial-" + i, name: "큰 만두" }));
+    const exacts = Array.from({ length: 7 }, (_, i) => product({ productId: "exact-" + i, name: "만 두" }));
+    const inactive = product({ name: "만두", status: "inactive" });
+    expect(similarProducts([inactive, ...partials, ...exacts], "만두")).toEqual(exacts.slice(0, 5));
+    expect(similarProducts([...partials, exacts[0]!], "만두")).toEqual([exacts[0], ...partials.slice(0, 4)]);
   });
   it("shows a zero-stock product only at its default location, and every positive additional location", () => {
     expect(inventoryLocationsFor(product())).toEqual(["refrigerated"]);
