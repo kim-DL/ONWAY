@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import type { NextConfig } from "next";
 import withSerwistInit from "@serwist/next";
+import { launchStillPath } from "./src/lib/launch-logo-assets.ts";
 
 // Production already exposes both modes. Never silently compile them away.
 if (process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === "onnuriway") {
@@ -31,7 +32,7 @@ const withSerwist = withSerwistInit({
     { url: "/icons/onway-motion-v1.1-maskable-512.png", revision: pwaBuildRevision },
     { url: "/icons/onway-motion-v1.1-apple-180.png", revision: pwaBuildRevision },
     { url: "/brand/onnuri-food-logo-auth.webp", revision: pwaBuildRevision },
-    { url: "/brand/onway-motion-v1.1.webp", revision: pwaBuildRevision },
+    { url: launchStillPath, revision: pwaBuildRevision },
     { url: "/ui/mode-glass-three-v2.webp", revision: pwaBuildRevision },
     { url: "/ui/mode-glass-four-v2.webp", revision: pwaBuildRevision },
     { url: "/ui/delivery-invoice-stack.svg", revision: pwaBuildRevision },

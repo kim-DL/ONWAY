@@ -22,8 +22,8 @@ describe("Phase 14 PWA cache allowlist", () => {
     expect(isPublicAssetPath("/icons/onway-motion-v1.1-512.png")).toBe(true);
     expect(isPublicAssetPath("/brand/onnuri-food-logo.png")).toBe(true);
     expect(isPublicAssetPath("/brand/onnuri-food-logo-auth.webp")).toBe(true);
-    expect(isPublicAssetPath("/brand/onway-motion-v1.1.mp4")).toBe(true);
-    expect(isPublicAssetPath("/brand/onway-motion-v1.1.webp")).toBe(true);
+    expect(isPublicAssetPath("/brand/onway-motion-v1.4.mp4")).toBe(true);
+    expect(isPublicAssetPath("/brand/onway-motion-v1.4.webp")).toBe(true);
     expect(isPublicAssetPath("/brand/unlisted-film.mp4")).toBe(false);
     expect(isPublicAssetPath("/ui/mode-glass-three-v2.webp")).toBe(true);
     expect(isPublicAssetPath("/ui/mode-glass-four-v2.webp")).toBe(true);

@@ -17,8 +17,8 @@ const expectedIcons = new Map([
   ["/icon.png", [64, 64]],
 ]);
 const workspaceLogo = "/brand/onnuri-food-logo-auth.webp";
-const launchStill = "/brand/onway-motion-v1.1.webp";
-const launchFilm = "/brand/onway-motion-v1.1.mp4";
+const launchStill = "/brand/onway-motion-v1.4.webp";
+const launchFilm = "/brand/onway-motion-v1.4.mp4";
 const glassAssets = ["/ui/mode-glass-three-v2.webp", "/ui/mode-glass-four-v2.webp"];
 const ceramicAssets = ["search", "directory", "camera", "register"].map((name) => `/ui/customer-ceramic-${name}-v1.webp`);
 const panelAssets = [...glassAssets, ...ceramicAssets, "/ui/sales-ceramic-route-v1.webp", "/ui/school-ceramic-building-v1.webp"];
@@ -171,7 +171,7 @@ async function verifyLocal() {
   const logo = await readFile(outputFile(workspaceLogo));
   check(logo.length <= 32 * 1024 && logo.subarray(0, 4).toString() === "RIFF" && logo.subarray(8, 12).toString() === "WEBP", "Workspace logo must be a lightweight WebP.");
   check(sha256(logo) === sha256(await readFile(join(root, "public", workspaceLogo))), "Exported workspace logo differs from the reviewed asset.");
-  check(sha256(await readFile(outputFile(launchFilm))) === "31b7608e563094eadab88238d78ff9a92753c16f07884e59b36bac722aeb5e19", "Export must contain the approved v1.1 film.");
+  check(sha256(await readFile(outputFile(launchFilm))) === "71da8435858ef0a9707fea1d1b55205eee6aabc0359d7c0a2a8246264c81bda4", "Export must contain the approved v1.4 film.");
   for (const pathname of panelAssets) {
     const bytes = await readFile(outputFile(pathname));
     check(bytes.length <= 80 * 1024 && bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP", `${pathname} must be a lightweight WebP.`);
@@ -184,10 +184,10 @@ async function verifyLocal() {
     check(sha256(bytes) === sha256(await readFile(join(root, "public", pathname))), `Exported action icon differs: ${pathname}.`);
   }
   check(initialAssets.some((asset) => asset.endsWith(".js")) && initialAssets.some((asset) => asset.endsWith(".css")), "Initial JavaScript/CSS assets were not found in the exported HTML.");
-  for (const asset of initialAssets) {
-    check((await stat(outputFile(asset))).isFile(), `Initial asset is missing: ${asset}.`);
+  for (const asset of [...initialAssets, launchFilm, launchStill]) {
+    check((await stat(outputFile(asset))).isFile(), `Asset is missing: ${asset}.`);
     check(/max-age=31536000/u.test(effectiveHeaders(hosting, asset).get("cache-control") ?? "")
-      && /immutable/u.test(effectiveHeaders(hosting, asset).get("cache-control") ?? ""), "Hashed Next assets must be long-lived and immutable.");
+      && /immutable/u.test(effectiveHeaders(hosting, asset).get("cache-control") ?? ""), `Versioned asset must be long-lived and immutable: ${asset}.`);
   }
   return { worker, manifest, initialAssets, counts: { exportedFiles: files.length, shippedFiles: shipped.length, precached: precached.length, initialAssets: initialAssets.length } };
 }

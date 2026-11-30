@@ -30,7 +30,7 @@ async function fixture(page: Page, view = "launch", clock = true, reducedMotion:
   await page.route("https://loading.fixture/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/brand/onnuri-food-logo-auth.webp") return route.fulfill({ contentType: "image/webp", body: readFileSync(new URL(`../../public${path}`, import.meta.url)) });
-    if (path === "/brand/onway-motion-v1.1.mp4" || path === "/brand/onway-motion-v1.1.webp") {
+    if (path === "/brand/onway-motion-v1.4.mp4" || path === "/brand/onway-motion-v1.4.webp") {
       return route.fulfill({ contentType: path.endsWith(".mp4") ? "video/mp4" : "image/webp", body: readFileSync(new URL(`../../public${path}`, import.meta.url)) });
     }
     if (path !== "/") return route.abort();
@@ -88,7 +88,7 @@ test("a decoder that rejects blob video plays the same film from its public URL"
   });
   await fixture(page, "entry", false);
   const cover = page.locator(".initial-launch");
-  await expect(cover.locator("video")).toHaveAttribute("src", "/brand/onway-motion-v1.1.mp4", { timeout: 3000 });
+  await expect(cover.locator("video")).toHaveAttribute("src", "/brand/onway-motion-v1.4.mp4", { timeout: 3000 });
   await page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
   await expect(cover.locator("video")).toHaveAttribute("data-playing", "true");
   await expect(page.getByLabel("업무 검색")).toBeHidden();
@@ -108,7 +108,7 @@ for (const fallback of ["reduced motion", "blocked playback", "stalled playback"
       await expect(page.locator("video")).toHaveAttribute("src", /^blob:/);
       await page.clock.runFor(12_100);
     }
-    await expect(page.locator(".launch-motion")).toHaveAttribute("src", "/brand/onway-motion-v1.1.webp");
+    await expect(page.locator(".launch-motion")).toHaveAttribute("src", "/brand/onway-motion-v1.4.webp");
     expect(downloads).toBe(fallback === "reduced motion" ? 0 : 1);
     await page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
     if (fallback === "stalled playback") await page.clock.runFor(250);
