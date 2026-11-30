@@ -10,6 +10,7 @@ describe("privacy-safe application entry", () => {
       createElement(AuthLoadingScreen, { stage: "session" })));
     expect(markup.match(/<video\b/g)).toHaveLength(1);
     expect(markup).not.toMatch(/<img\b|<image\b|\bposter=/);
+    expect(markup).toContain("급식길을 열고 있어요");
   });
 
   it.each(["boot", "session", "workspace"] as const)("shows the company name and one status without a second logo during %s", (stage) => {

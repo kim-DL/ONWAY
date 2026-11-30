@@ -7,7 +7,7 @@ import { appRelease, releaseNotesRequest } from "../../src/features/pwa/release-
 
 let appHtml: string;
 let currentWorker: string;
-const filmPath = "/brand/onway-motion-v1.1.mp4";
+const filmPath = "/brand/onway-motion-v1.4.mp4";
 const legacyWorker = `self.addEventListener("activate",e=>e.waitUntil(self.clients.claim()));
 self.addEventListener("message",e=>{if(e.data?.type==="SKIP_WAITING")e.waitUntil(self.skipWaiting())});`;
 const legacyHtml = `<!doctype html><html lang="ko"><meta charset="utf-8"><button hidden>업데이트</button><script>

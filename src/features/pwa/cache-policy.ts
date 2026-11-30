@@ -1,3 +1,5 @@
+import { launchFilmPath, launchStillPath } from "@/lib/launch-logo-assets";
+
 export const PWA_CACHE_VERSION = "phase35";
 
 export const PWA_CACHE_NAMES = {
@@ -16,8 +18,8 @@ const PUBLIC_ASSET_PATHS = new Set([
   "/icons/onway-motion-v1.1-apple-180.png",
   "/brand/onnuri-food-logo.png",
   "/brand/onnuri-food-logo-auth.webp",
-  "/brand/onway-motion-v1.1.mp4",
-  "/brand/onway-motion-v1.1.webp",
+  launchFilmPath,
+  launchStillPath,
   "/ui/mode-glass-three-v2.webp",
   "/ui/mode-glass-four-v2.webp",
   "/ui/customer-ceramic-search-v1.webp",

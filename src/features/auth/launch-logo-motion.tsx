@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-
-const film = "/brand/onway-motion-v1.1.mp4";
-const still = "/brand/onway-motion-v1.1.webp";
+import { launchFilmPath, launchStillPath } from "@/lib/launch-logo-assets";
 
 export function LaunchLogoMotion({ onComplete }: { onComplete: () => void }) {
   const element = useRef<HTMLVideoElement>(null);
@@ -36,7 +34,7 @@ export function LaunchLogoMotion({ onComplete }: { onComplete: () => void }) {
       if (signal.aborted) return;
       if (unsupportedSource && url && video.src === url) {
         // Some WebKit decoders accept this MP4 over HTTP but reject blob video.
-        video.src = film;
+        video.src = launchFilmPath;
         watchProgress();
         play();
       } else {
@@ -59,7 +57,7 @@ export function LaunchLogoMotion({ onComplete }: { onComplete: () => void }) {
       watchProgress();
       try {
         // Cache the entire film so both the blob and the HTTP range path can play offline.
-        const response = await fetch(film, { signal });
+        const response = await fetch(launchFilmPath, { signal });
         if (!response.ok) throw new Error("Logo film unavailable");
         const blob = await response.blob();
         if (signal.aborted) return;
@@ -91,7 +89,7 @@ export function LaunchLogoMotion({ onComplete }: { onComplete: () => void }) {
   }, [onComplete]);
 
   // eslint-disable-next-line @next/next/no-img-element -- Offline still taken from the last frame of the film.
-  if (staticLogo) return <img className="launch-motion" src={still} width={640} height={400} alt="" />;
+  if (staticLogo) return <img className="launch-motion" src={launchStillPath} width={640} height={400} alt="" />;
   return <video className="launch-motion" ref={element} width={1280} height={800} muted playsInline crossOrigin="anonymous" preload="none" disablePictureInPicture aria-hidden="true"
     onPlaying={event => { event.currentTarget.dataset.playing = "true"; }} />;
 }

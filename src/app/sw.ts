@@ -18,6 +18,7 @@ import {
 } from "@/features/pwa/cache-policy";
 import { claimPush, readBinding } from "@/features/inventory-notices/device-binding";
 import { appRelease, releaseNotesRequest } from "@/features/pwa/release-notes";
+import { launchFilmPath } from "@/lib/launch-logo-assets";
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -97,7 +98,7 @@ const serwist = new Serwist({
           new ExpirationPlugin({ maxEntries: 96, maxAgeSeconds: 30 * 24 * 60 * 60 }),
           {
             cachedResponseWillBeUsed: async ({ request, cachedResponse }) => {
-              if (cachedResponse && request.headers.has("range") && new URL(request.url).pathname === "/brand/onway-motion-v1.1.mp4") {
+              if (cachedResponse && request.headers.has("range") && new URL(request.url).pathname === launchFilmPath) {
                 return createPartialResponse(request, cachedResponse);
               }
               return cachedResponse;

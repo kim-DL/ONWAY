@@ -68,9 +68,9 @@
 .initial-launch .launch-motion { display: block; width: min(100%, 21rem); height: auto; aspect-ratio: 2.75; object-fit: cover; }
 .initial-launch video:not([data-playing]) { opacity: 0; }
 .initial-launch .auth-launch-brand h1 { font: 700 clamp(1.5rem, 1.2rem + 1vw, 1.9rem)/1.35 var(--font-sans); letter-spacing: -.035em; color: #253e49; background: none; animation: none; }
-.initial-launch[data-ready] .auth-launch-content > * { display: none; }
 .initial-launch[data-leaving="true"] { opacity: 0; pointer-events: none; transition: opacity 200ms ease-out; }
 .initial-launch .auth-launch-content [data-visible] [data-loading-segment] { visibility: visible; }
+.initial-launch [data-auth-stage="connection"] [data-loading-segment] { animation: none; }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .initial-launch [data-loading-track] [data-loading-segment] { animation-play-state: running; }
 }
