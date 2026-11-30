@@ -79,7 +79,7 @@ export const inventoryRepository = {
   status: (input: contract.SetInventoryProductStatusInput) => call("setInventoryProductStatus", contract.setInventoryProductStatusInputSchema.parse({ ...input, includeSummary: true, includePackaging: true }), contract.inventoryProductSchema),
   remove: (input: contract.DeleteInventoryProductInput) => call("deleteInventoryProduct", contract.deleteInventoryProductInputSchema.parse({ ...input, includeSummary: true, includePackaging: true }), contract.inventoryProductSchema),
   settings: (input: contract.UpdateInventorySettingsInput) => call("updateInventorySettings", contract.updateInventorySettingsInputSchema.parse(input), contract.inventorySettingsSchema),
-  history: (productId: string, afterId: string | null = null) => call("listInventoryHistory", contract.inventoryHistoryInputSchema.parse({ productId, afterId, includePackaging: true }), contract.inventoryHistoryPageSchema),
+  history: (productId: string, afterId: string | null = null) => call("listInventoryHistory", contract.inventoryHistoryInputSchema.parse({ productId, afterId, includePackaging: true, includeActorNames: true }), contract.inventoryHistoryPageSchema),
   uploadPhoto: (input: z.infer<typeof contract.uploadInventoryPhotoInputSchema>) => call("uploadInventoryPhoto", contract.uploadInventoryPhotoInputSchema.parse(input), contract.inventoryPhotoUploadResultSchema),
   photo: (productId: string, photoId: string, variant: "thumbnail" | "preview" = "preview") => call("getInventoryPhoto", contract.getInventoryPhotoInputSchema.parse({ productId, photoId, variant }), contract.inventoryPhotoDownloadSchema),
 };
