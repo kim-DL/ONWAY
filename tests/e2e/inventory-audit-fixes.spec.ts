@@ -34,6 +34,40 @@ async function saveEvidence(page: Page, testInfo: TestInfo, result: Record<strin
   await writeFile(testInfo.outputPath("page.txt"), await page.locator("body").ariaSnapshot());
 }
 
+test("the list shows the Korean count date beside empty stock and retains the weekly badge in detail", async ({ page }, testInfo) => {
+  const errors = await open(page, "confirmed-date");
+  const card = page.getByRole("button", { name: /재고 확인 날짜가 표시되는 긴 제품 이름.*상세 보기/ });
+  const date = card.getByText("11월 30일 확인", { exact: true });
+  const stock = card.getByText("재고 없음", { exact: true });
+  const measurements = [];
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(date).toBeInViewport();
+    await expect(card).toHaveAccessibleDescription(/재고 없음.*11월 30일 확인/);
+    const bounds = await date.evaluate((element) => {
+      const text = document.createRange();
+      text.selectNodeContents(element);
+      const lines = [...text.getClientRects()];
+      const badge = element.getBoundingClientRect();
+      return { left: badge.left, top: badge.top, right: badge.right, bottom: badge.bottom, lines: lines.length,
+        fits: lines.every((line) => badge.left <= line.left && line.right <= badge.right && badge.top <= line.top && line.bottom <= badge.bottom) };
+    });
+    const empty = (await stock.boundingBox())!;
+    expect(bounds.lines).toBe(1);
+    expect(bounds.fits).toBe(true);
+    expect(bounds.left).toBeGreaterThanOrEqual(0);
+    expect(bounds.right).toBeLessThanOrEqual(width);
+    expect(empty.x + empty.width <= bounds.left || empty.y + empty.height <= bounds.top).toBe(true);
+    measurements.push({ width, bounds });
+  }
+  await card.click();
+  const detail = page.getByRole("dialog", { name: "재고 확인 날짜가 표시되는 긴 제품 이름", exact: true });
+  await expect(detail.getByText("이번 주 확인", { exact: true })).toBeVisible();
+  await expect(detail.getByText("11월 30일 확인", { exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await saveEvidence(page, testInfo, { measurements, errors });
+});
+
 test("reopening an existing product keeps a pending manufacturer and an explicit clear", async ({ page }, testInfo) => {
   const errors = await open(page, "manufacturer");
   await page.getByRole("button", { name: "합성 제조사 A", exact: true }).click();

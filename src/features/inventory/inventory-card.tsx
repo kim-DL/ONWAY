@@ -1,10 +1,19 @@
 import { memo, useId } from "react";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { INVENTORY_LOCATION_LABELS, type InventoryContext, type InventoryProduct } from "@/domain/inventory";
+import { INVENTORY_LOCATION_LABELS, type InventoryContext, type InventoryLocation, type InventoryProduct } from "@/domain/inventory";
+import { inventoryKoreaDate } from "./inventory-calendar";
 import { INVENTORY_COUNT_LABELS, inventoryCountBadgeState, inventoryExpiryGroupCount, inventoryExpiryLabel, inventoryScopeIsUrgent, inventoryScope, inventoryUnitDisplayLabel, type InventoryLocationFilter } from "./inventory-model";
 import styles from "./inventory.module.css";
 import { inventoryProductFocusId } from "./inventory-focus";
 import { InventoryIcon } from "./inventory-icon";
+
+function confirmedLabel(product: InventoryProduct, locations: InventoryLocation[]): string {
+  // The combined row becomes confirmed when its last outstanding location is checked.
+  const lastCheck = Math.max(...locations.map(location => Date.parse(product.lastCountByLocation[location]?.checkedAt ?? "")));
+  if (!Number.isFinite(lastCheck)) return "확인";
+  const date = inventoryKoreaDate(lastCheck);
+  return `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일 확인`;
+}
 
 export const InventoryCard = memo(function InventoryCard({ product, location, context, countMode = false, onOpen }: { product: InventoryProduct; location: InventoryLocationFilter; context: InventoryContext | null; countMode?: boolean; onOpen: (product: InventoryProduct) => void }) {
   const statusId = useId();
@@ -28,7 +37,7 @@ export const InventoryCard = memo(function InventoryCard({ product, location, co
           {expiryGroups !== null && expiryGroups > 1 ? <span>유통기한별 수량 {expiryGroups}</span> : null}
           {urgent && context ? <span className={styles.rowUrgent}>{inventoryExpiryLabel(expiryDate, context.today)}</span> : null}
           {countState === "done"
-            ? <StatusBadge tone="success" data-state="done">{INVENTORY_COUNT_LABELS.done}</StatusBadge>
+            ? <StatusBadge tone="success" data-state="done">{confirmedLabel(product, locations)}</StatusBadge>
             : countState && <span className={styles.rowStatus} data-state={countState}>{INVENTORY_COUNT_LABELS[countState]}</span>}
           {product.status !== "active" && <span>비활성 품목</span>}
         </span>

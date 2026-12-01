@@ -83,7 +83,7 @@ describe("inventory UI contracts", () => {
     expect(changedIndicator).toContain('<path d=');
     const doneProduct = { ...changedProduct, lastCountByLocation: { ...changedProduct.lastCountByLocation, refrigerated: { ...lastCount, stockChangedSinceCount: false } } };
     const normal = renderToStaticMarkup(h(InventoryCard, { product: doneProduct, location: "refrigerated", context, onOpen: noop }));
-    expect(normal).toContain("이번 주 확인"); expect(normal).not.toContain('data-count-indicator=');
+    expect(normal).toContain("9월 10일 확인"); expect(normal).not.toContain('data-count-indicator=');
     expect([pending, changed, normal].every((markup) => markup.match(/<button/g)?.length === 1)).toBe(true);
   });
   it("labels adjustments as final quantities without a memo or reason input", () => {
