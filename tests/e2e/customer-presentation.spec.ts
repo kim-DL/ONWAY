@@ -54,6 +54,10 @@ async function fixture(page: Page, width: number, kind = "presentation", passwor
     // Keep real secure-context APIs such as crypto.randomUUID without contacting a service.
     await page.route("https://school.fixture/**", (route) => route.fulfill({ contentType: "text/html", body: html }));
     await page.goto("https://school.fixture/detail");
+  } else if (kind === "presentation" || kind === "directory") {
+    // Nested customer sheets use real same-document Back entries.
+    await page.route("https://customer.fixture/**", route => route.fulfill({ contentType: "text/html", body: html }));
+    await page.goto("https://customer.fixture/");
   } else await page.setContent(html);
   await page.addScriptTag({ content: script });
   if (kind === "presentation") await expect(page.locator("[data-customer-recent-card]")).toHaveCount(5);
