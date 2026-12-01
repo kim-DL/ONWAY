@@ -41,6 +41,17 @@ window.__inventoryAuditFixes = {
       if (scenario === "failed-context") throw { code: "functions/unavailable" };
       return { data: context };
     }
+    if (scenario === "confirmed-date") {
+      const item = product("confirmed-box");
+      item.name = "재고 확인 날짜가 표시되는 긴 제품 이름";
+      item.lastCountByLocation.refrigerated = {
+        cycleId: context.cycle.cycleId, checkedAt: "2026-11-29T15:30:00.000Z", checkedBy: "synthetic-employee",
+        changed: false, stockChangedSinceCount: false, stockRevision: item.stockRevision,
+      };
+      if (name === "listInventoryProducts") return { data: { products: [item], nextCursor: null } };
+      if (name === "getInventoryProduct" && input.productId === item.productId) return { data: { product: item, lots: [] } };
+      throw new Error(`Unexpected callable ${name}`);
+    }
     if (name !== "listInventoryProducts") throw new Error(`Unexpected callable ${name}`);
     if (scenario === "reentry") {
       if (input.afterId === null) return { data: { products: [product("page-1")], nextCursor: "page-1" } };
