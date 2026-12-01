@@ -55,9 +55,9 @@ const initial = [...initialAssets].map(sizeAsset);
 const initialRawBytes = initial.reduce((sum, asset) => sum + asset.rawBytes, 0);
 const initialGzipBytes = initial.reduce((sum, asset) => sum + asset.gzipBytes, 0);
 
-const dynamicEntries = Object.entries(loadableManifest)
-  .filter(([key]) => /features[\\/]/u.test(key))
+const loadableEntries = Object.entries(loadableManifest)
   .map(([boundary, value]) => ({ boundary, files: value.files }));
+const dynamicEntries = loadableEntries.filter(({ boundary }) => /features[\\/]/u.test(boundary));
 const dynamicAssets = [...new Set(dynamicEntries.flatMap((entry) => entry.files))].map(sizeAsset);
 const stylesheets = readdirSync(join(nextRoot, "static/css"))
   .filter((file) => file.endsWith(".css"))
@@ -202,10 +202,16 @@ const pinChangeJavascriptGzipBytes = [...pinChangeAssets].filter((asset) => asse
 // Account for its new UI separately, never by relaxing existing app budgets.
 const inventoryWorkspaceEntries = dynamicEntries.filter((entry) => entry.boundary.endsWith("/inventory-workspace"));
 const inventoryPhotoEntries = dynamicEntries.filter((entry) => entry.boundary.endsWith("/inventory-photo-viewer"));
-// One physical pan/zoom implementation is requested by the inventory viewer,
-// saved delivery evidence, local outbox inspection and draft package photos. Keep all old envelopes;
-// count the shared files once, including the outbox's shared preview stylesheet.
-const inventoryPanZoomEntries = dynamicEntries.filter((entry) => entry.boundary.endsWith("/photo-pan-zoom"));
+// Count the shared pan/zoom files once across all permitted deferred photo viewers.
+const panZoomOwners = [
+  "features/customers/customer-photo-viewer.tsx",
+  "features/delivery-photos/delivery-photo-local-preview.tsx",
+  "features/delivery-photos/delivery-photo-viewer.tsx",
+  "features/inventory/inventory-photo-viewer.tsx",
+  "features/inventory/scan/photo-strip.tsx",
+];
+const inventoryPanZoomEntries = loadableEntries.filter((entry) => entry.boundary.endsWith("/photo-pan-zoom"));
+const panZoomCallers = inventoryPanZoomEntries.map(({ boundary }) => boundary.split(" -> ")[0].replaceAll("\\", "/"));
 const inventoryPanZoomAssets = new Set(inventoryPanZoomEntries.flatMap((entry) => entry.files));
 const inventoryPanZoomStylesheets = stylesheets.filter((asset) => inventoryPanZoomAssets.has(asset.asset));
 const inventoryPanZoomJavascriptGzipBytes = [...inventoryPanZoomAssets].filter((asset) => asset.endsWith(".js")).map(sizeAsset).reduce((sum, asset) => sum + asset.gzipBytes, 0);
@@ -403,11 +409,13 @@ for (const asset of inventoryAssetNames) {
   assertBudget(dynamicEntries.filter((entry) => entry.files.includes(asset)).every((entry) => inventoryEntries.includes(entry)),
     `inventory asset ${asset} must not leak into unrelated work modes`);
 }
-assertBudget(inventoryPanZoomEntries.length === 4 && inventoryPanZoomStylesheets.length === 1, "shared pan/zoom must retain its four photo-only callers and one isolated stylesheet");
+assertBudget(panZoomCallers.length === panZoomOwners.length && panZoomOwners.every((owner) => panZoomCallers.includes(owner)),
+  `unexpected shared pan/zoom callers: ${panZoomCallers.join(", ")}`);
+assertBudget(inventoryPanZoomStylesheets.length === 1, "shared pan/zoom must retain one isolated stylesheet");
 for (const entry of inventoryPanZoomEntries) assertBudget(entry.files.length === inventoryPanZoomAssets.size && entry.files.every((asset) => inventoryPanZoomAssets.has(asset)), "all photo viewers must share the same physical pan/zoom assets");
 for (const asset of inventoryPanZoomAssets) {
   assertBudget(!initialAssets.has(asset) && !initialStylesheets.has(asset) && !inventoryAssetNames.has(asset), `pan/zoom asset ${asset} must wait until the photo dialog opens`);
-  assertBudget(dynamicEntries.filter((entry) => entry.files.includes(asset)).every((entry) => inventoryPanZoomEntries.includes(entry)), `pan/zoom asset ${asset} must not leak into other screens`);
+  assertBudget(loadableEntries.filter((entry) => entry.files.includes(asset)).every((entry) => inventoryPanZoomEntries.includes(entry)), `pan/zoom asset ${asset} must not leak into other screens`);
 }
 assertBudget(noticeEntries.length === 1 && noticeStylesheets.length === 1 && noticeJavascriptGzipBytes > 0, "inventory notices must retain a separate controls boundary");
 assertBudget(noticeJavascriptGzipBytes <= 4 * 1024 && noticeStylesheetGzipBytes <= 1.5 * 1024, "notice controls exceed their deferred JS or CSS envelope");

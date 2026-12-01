@@ -323,7 +323,7 @@ test("album provider falls back to FileReader and preserves the prior selection 
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-test("detail photo opens a private enlarged viewer, zooms and closes without dismissing detail", async ({ page, context }, info) => {
+test("detail photo opens a private enlarged viewer, pans at native size and fits without dismissing detail", async ({ page, context, isMobile, browserName }, info) => {
   await fixture(page, 390);
   await page.locator("[data-customer-recent-card]").first().click();
   const detail = page.getByRole("dialog", { name: "강은유통", exact: true });
@@ -333,11 +333,53 @@ test("detail photo opens a private enlarged viewer, zooms and closes without dis
   await expand.click();
   const viewer = page.getByRole("dialog", { name: "강은유통 전경사진", exact: true });
   await expect(viewer).toBeVisible();
-  await expect(viewer.getByRole("img")).toHaveAttribute("src", original!);
-  await viewer.getByRole("button", { name: "2배 확대", exact: true }).click();
-  await expect(viewer.locator('[data-zoomed="true"]')).toBeVisible();
-  await expect.poll(() => viewer.locator('[data-zoomed="true"]').evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
-  await viewer.getByRole("button", { name: "전체 보기", exact: true }).click();
+  const image = viewer.getByRole("img");
+  const stage = viewer.getByRole("region", { name: "전경사진 보기" });
+  const fit = viewer.getByRole("button", { name: "화면 맞춤", exact: true });
+  await expect(image).toHaveAttribute("src", original!);
+  await expect(stage).toHaveAttribute("data-scale", "1");
+  await expect(fit).toBeDisabled();
+  const viewport = page.viewportSize()!;
+  const panel = (await viewer.locator(".bottom-sheet").boundingBox())!;
+  const frame = (await stage.boundingBox())!;
+  const fitted = (await image.boundingBox())!;
+  expect(panel.width).toBeGreaterThan(viewport.width * .94);
+  expect(panel.height).toBeGreaterThan(viewport.height * .94);
+  expect(frame.width).toBeGreaterThan(viewport.width * .85);
+  expect(frame.height).toBeGreaterThan(viewport.height * .65);
+  await expect(stage).toBeInViewport({ ratio: 1 });
+  await expect(fit).toBeInViewport({ ratio: 1 });
+
+  await viewer.getByRole("button", { name: "사진 확대", exact: true }).click();
+  await expect.poll(async () => (await image.boundingBox())!.width).toBeGreaterThan(fitted.width);
+  await viewer.getByRole("button", { name: "사진 축소", exact: true }).click();
+  await expect(stage).toHaveAttribute("data-scale", "1");
+  await viewer.getByRole("button", { name: "원본 크기", exact: true }).click();
+  await expect(viewer.getByLabel("사진 배율")).toHaveText("100%");
+  const nativeWidth = await image.evaluate(el => (el as HTMLImageElement).naturalWidth);
+  const native = (await image.boundingBox())!;
+  expect(native.width).toBeCloseTo(nativeWidth, 0);
+  expect(native.width).toBeGreaterThan(frame.width);
+  const x = frame.x + frame.width / 2, y = frame.y + frame.height / 2;
+  if (isMobile && browserName === "chromium") {
+    const cdp = await context.newCDPSession(page);
+    try {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + 40, y }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally { await cdp.detach(); }
+  } else {
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.mouse.move(x + 40, y, { steps: 6 }); await page.mouse.up();
+  }
+  await expect.poll(async () => (await image.boundingBox())!.x).toBeGreaterThan(native.x + 25);
+  await fit.click();
+  await expect(fit).toBeDisabled();
+  await expect(stage).toHaveAttribute("data-scale", "1");
+  const restored = (await image.boundingBox())!;
+  for (const key of ["x", "y", "width", "height"] as const) {
+    expect(Math.abs(restored[key] - fitted[key]), `fitted image ${key}`).toBeLessThan(1);
+  }
   expect((await new AxeBuilder({ page }).include(".bottom-sheet-layer:modal").analyze()).violations).toEqual([]);
   await page.screenshot({ path: `output/playwright/customer-presentation/photo-viewer-390-${info.project.name}.png` });
   await viewer.getByRole("button", { name: "닫기", exact: true }).click();
@@ -394,10 +436,11 @@ test("customer photo morph connects the original image, traps focus and safely h
     await page.keyboard.press(index % 2 ? "Shift+Tab" : "Tab");
     expect(await viewer.evaluate((element) => element.contains(document.activeElement))).toBe(true);
   }
-  await viewer.getByRole("button", { name: "2배 확대", exact: true }).focus();
+  await viewer.getByRole("button", { name: "사진 확대", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(stage).toHaveAttribute("data-zoomed", "true");
-  await viewer.getByRole("button", { name: "전체 보기", exact: true }).click();
+  await viewer.getByRole("button", { name: "화면 맞춤", exact: true }).click();
+  await expect(stage).toHaveAttribute("data-scale", "1");
   expect((await new AxeBuilder({ page }).include(".bottom-sheet-layer:modal").analyze()).violations).toEqual([]);
   await page.screenshot({ path: `output/playwright/customer-presentation/morph-customer-${info.project.name}.png` });
   await capturePhotoClose(page, viewer, `output/playwright/customer-presentation/morph-customer-close-${info.project.name}.png`);
@@ -419,7 +462,7 @@ test("customer photo morph connects the original image, traps focus and safely h
   expect(await page.evaluate(() => (window as typeof window & { photoLayerFades: number }).photoLayerFades)).toBe(4);
   await expand.click();
   await expect(stage).toHaveAttribute("data-photo-morph-state", "open");
-  await viewer.getByRole("button", { name: "2배 확대", exact: true }).click();
+  await viewer.getByRole("button", { name: "사진 확대", exact: true }).click();
   const beforeZoomedClose = (await photoMorphCalls(page)).length;
   await viewer.getByRole("button", { name: "닫기", exact: true }).click();
   await expect(viewer).toHaveCount(0);
