@@ -486,6 +486,8 @@ test("inventory notices follow assignment, live adjustments and silent reconnect
       initialStock: { quantity: 81, lot: { label: "", expiryState: "dated", expiryDate: expiryAfter(20) } } });
     expect(create.status).toBe(200);
     const staff = await login(coworker, PHASE3_TEST_PINS.salesA);
+    const actorName = (await db().doc("employees/EMP-SALES-A").get()).get("displayName");
+    expect(actorName).toEqual(expect.any(String));
     let revision = (create.body.result as InventoryProduct).stockRevision;
     const move = async (kind: "receive" | "issue" | "adjust", quantity: number, actor = staff) => {
       const command = { requestId: randomUUID(), expectedStockRevision: revision, kind, productId: id,
@@ -537,6 +539,7 @@ test("inventory notices follow assignment, live adjustments and silent reconnect
     try {
       await expect(card).toContainText("−1봉");
       await expect(card).toContainText("냉동1 · 출고");
+      await expect(card).toContainText(`변경한 직원: ${actorName}`);
       await expect(stockRow).toHaveAccessibleName(name + ", 580 봉, 상세 보기");
     } finally { allowStockRead(); }
     await expect(stockRow).toHaveAccessibleName(name + ", 579 봉, 상세 보기");
@@ -575,6 +578,8 @@ test("inventory notices follow assignment, live adjustments and silent reconnect
     await expect(inbox.getByRole("listitem")).toHaveCount(2);
     await expect(inbox.getByRole("listitem").first()).toContainText("냉동1 · 입고");
     await expect(inbox.getByRole("listitem").nth(1)).toContainText("냉동1 · 출고");
+    await expect(inbox.getByRole("listitem").first()).toContainText(`변경한 직원: ${actorName}`);
+    await expect(inbox.getByRole("listitem").nth(1)).toContainText(`변경한 직원: ${actorName}`);
     expect((await confirmedRead).status()).toBe(200);
     await expect(page.locator("button[data-unread]")).toHaveAttribute("data-unread", "false");
     await capture(page, info, "inbox-desktop");
@@ -682,6 +687,7 @@ test("inventory notices follow assignment, live adjustments and silent reconnect
     await inbox.getByRole("button", { name: "이전 알림 보기" }).click();
     await expect(inbox.getByRole("listitem")).toHaveCount(2);
     await expect(inbox.getByRole("listitem").filter({ hasText: "지난 알림 52" })).toContainText("냉동1 · 수량 조정");
+    await expect(inbox.getByRole("listitem").filter({ hasText: "지난 알림 52" })).toContainText("변경한 직원: 확인 불가");
     await inbox.getByRole("button", { name: "더 최근 알림" }).click();
     await expect(inbox.getByRole("listitem")).toHaveCount(50);
     const phone = await browser.newPage({ ...devices["Pixel 7"], baseURL: INVENTORY_E2E_ORIGIN });

@@ -186,6 +186,9 @@ describe("inventory movement notices", () => {
     await state.service.changeNoticePolicy({ employeeId: actor.employeeId, assigned: true, requestId: randomUUID(), expectedRevision: 0 }, admin);
     const channel = state.values.get(`companies/onnuri/inventoryNoticePolicies/${viewer.employeeId}`)?.channel;
     expect(channel).toEqual(expect.any(String));
+    const employeePath = `employees/${actor.employeeId}`;
+    const employee = state.values.get(employeePath);
+    state.values.set(employeePath, { ...employee, displayName: "  변경 직원  " });
     const second = await state.service.move(receive(state.product, 20), actor);
     const movement: InventoryMovementInput = { requestId: randomUUID(), kind: "adjust", productId: state.product.productId,
       expectedStockRevision: second.product.stockRevision, locationId: "freezer1", lotId: state.lotId, quantity: 6, reason: "묶음 실수량" };
@@ -194,12 +197,13 @@ describe("inventory movement notices", () => {
     expect(first.product.quantityByLocation.freezer1).toBe(26);
     await state.service.move({ ...movement, requestId: randomUUID(), expectedStockRevision: first.product.stockRevision }, actor);
     await expect(state.service.move({ ...movement, requestId: randomUUID() }, actor)).rejects.toMatchObject({ code: "aborted" });
+    state.values.set(employeePath, { ...employee, displayName: "이름 변경 이후" });
     const notices = [...state.values].filter(([path]) => path.includes("/inventoryNotices/"));
     expect(notices).toHaveLength(2);
-    expect(notices[0]![1]).toMatchObject({ kind: "receive", delta: 20, audience: [channel] });
+    expect(notices[0]![1]).toMatchObject({ kind: "receive", delta: 20, audience: [channel], actorDisplayName: "변경 직원" });
     expect(notices[1]).toEqual([`companies/onnuri/inventoryNotices/${movement.requestId}`, {
       productId: state.product.productId, productName: draft.name, unitLabel: "봉", locationId: "freezer1",
-      kind: "adjust", delta: -4, stockRevision: first.product.stockRevision, audience: [channel], createdAt: expect.anything(),
+      kind: "adjust", delta: -4, actorDisplayName: "변경 직원", stockRevision: first.product.stockRevision, audience: [channel], createdAt: expect.anything(),
     }]);
   });
 });

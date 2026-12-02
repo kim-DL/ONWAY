@@ -20,6 +20,10 @@ function NoticeLine({ row }: { row: InventoryNotice }) {
     <b className={styles.amount} data-increase={row.delta > 0}>{change(row)}</b></>;
 }
 
+function NoticeActor({ row }: { row: InventoryNotice }) {
+  return <div className={styles.actor}>변경한 직원: <bdi>{row.actorDisplayName ?? "확인 불가"}</bdi></div>;
+}
+
 export function InlineNotice({ row, loading, onRefresh }: { row: InventoryNotice; loading: boolean; onRefresh: () => void }) {
   return <div className={styles.inline}><span role="status">{INVENTORY_LOCATION_LABELS[row.locationId]} {movementLabels[row.kind]} · {change(row)}</span>
     <button type="button" disabled={loading} onClick={onRefresh}>최신 수량 보기</button></div>;
@@ -38,6 +42,7 @@ export function NoticeInbox({ selection, live, onClose }: {
             <span>{INVENTORY_LOCATION_LABELS[latest.locationId]} · {movementLabels[latest.kind]}</span>
             {live.count > 1 && <span className={styles.extra}>외 {live.count - 1}건</span>}
           </div>
+          <NoticeActor row={latest} />
         </div>
         <b className={styles.amount} data-increase={latest.delta > 0}><bdi>{inventorySignedQuantity(latest.delta)}</bdi><span>{inventoryUnitDisplayLabel(latest.unitLabel)}</span></b>
       </div> : null}
@@ -82,6 +87,7 @@ function NoticeHistory({ rows, channel, policy }: { rows: InventoryNotice[]; cha
   }
   return <><ul ref={list} className={styles.history}>{visible.map(row => <li key={row.id}>
     <div className={styles.line}><NoticeLine row={row} /></div>
+    <NoticeActor row={row} />
     <small>{INVENTORY_LOCATION_LABELS[row.locationId]} · {movementLabels[row.kind]}<time dateTime={new Date(row.createdAt).toISOString()}>{timeFormat.format(row.createdAt)}</time></small>
   </li>)}</ul>
     {ackFailed && <p role="status">읽음 상태를 저장하지 못했어요. <button type="button" onClick={() => setAttempt(value => value + 1)}>다시 저장</button></p>}

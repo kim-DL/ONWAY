@@ -74,7 +74,7 @@ export class InventoryService {
   }
   private async mutation<T>(operation: string,
     input: { requestId: string; includeDetail?: boolean | undefined; refreshOnReplay?: boolean | undefined; includeSummary?: boolean | undefined; includeManufacturerReference?: boolean | undefined },
-    actor: InventoryActor, access: InventoryAccess, action: (transaction: Transaction, now: Date) => Promise<T>,
+    actor: InventoryActor, access: InventoryAccess, action: (transaction: Transaction, now: Date, employee: DocumentData | undefined) => Promise<T>,
     replay?: (transaction: Transaction) => Promise<T>): Promise<T> {
     // Response expansion is not part of a stock command's identity. A delayed
     // request made by an older client remains the same command after an update.
@@ -85,7 +85,7 @@ export class InventoryService {
       const transaction = fieldTransaction(realTransaction);
       fieldTransactionAttempt();
       // Revalidate even an exact retry after the employee was disabled/revoked.
-      await fieldStage("transactionAuthorization", () => verifyInventoryTransactionActor(this.db, transaction, actor, access));
+      const employee = await fieldStage("transactionAuthorization", () => verifyInventoryTransactionActor(this.db, transaction, actor, access));
       const receipt = await fieldStage("receipt", () => transaction.get(receiptRef));
       if (receipt.exists) {
         const stored = receipt.data()!;
@@ -103,7 +103,7 @@ export class InventoryService {
           ? { ...withoutMutationDetail(result), replayed: true } as T : result;
       }
       const now = this.now();
-      const result = await action(transaction, now);
+      const result = await action(transaction, now, employee);
       // Permanent inventory receipt: never add TTL. Expiring retry protection
       // would allow an old, delayed stock command to be applied a second time.
       // Do not permanently duplicate up to 200 lots in every receipt, or replay
@@ -282,7 +282,7 @@ export class InventoryService {
     if (!inventoryPackageQuantityMatches(input.quantity, input.packageQuantity)) {
       throw new HttpsError("invalid-argument", "박스 계산과 저장 수량이 일치하지 않습니다.");
     }
-    return this.mutation("recordInventoryMovement", input, actor, "write", async (transaction, now) => {
+    return this.mutation("recordInventoryMovement", input, actor, "write", async (transaction, now, employee) => {
       const [product, activeSnapshot, settingsSnapshot] = await Promise.all([
         this.product(transaction, input.productId), transaction.get(this.lotsQuery(input.productId)),
         transaction.get(this.db.doc(INVENTORY_SETTINGS_PATH)),
@@ -337,11 +337,15 @@ export class InventoryService {
       const recipients = input.kind !== "transfer" && after !== before ? await this.noticeRecipients(transaction) : [];
       const result = this.writeStock(transaction, input, actor, now, product, all, changedLots, input.kind, lines, inspectionCycleId);
       const audience = recipients.filter(member => member.employeeId !== actor.employeeId).map(member => member.channel);
-      if (audience.length) transaction.create(this.db.doc(`${NOTICE_FEED_PATH}/${input.requestId}`), {
-        productId: product.productId, productName: product.name, unitLabel: product.unitLabel,
-        kind: input.kind, locationId: input.locationId, delta: after - before, stockRevision: result.product.stockRevision,
-        audience, createdAt: FieldValue.serverTimestamp(),
-      });
+      if (audience.length) {
+        const name = inventoryActorDisplayNameSchema.safeParse(employee?.displayName);
+        transaction.create(this.db.doc(`${NOTICE_FEED_PATH}/${input.requestId}`), {
+          productId: product.productId, productName: product.name, unitLabel: product.unitLabel,
+          actorDisplayName: name.success ? name.data : null,
+          kind: input.kind, locationId: input.locationId, delta: after - before, stockRevision: result.product.stockRevision,
+          audience, createdAt: FieldValue.serverTimestamp(),
+        });
+      }
       return result;
     });
   }

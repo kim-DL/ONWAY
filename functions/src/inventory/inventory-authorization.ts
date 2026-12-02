@@ -56,6 +56,7 @@ export async function requireInventoryActor(request: CallableRequest<unknown>, a
   return actor;
 }
 export async function verifyInventoryTransactionActor(db: Firestore, transaction: Transaction, actor: InventoryActor, access: InventoryAccess = "write") {
-  await verifyCustomerTransactionActor(db, transaction, actor);
+  const employee = await verifyCustomerTransactionActor(db, transaction, actor);
   assertInventoryAccess(actor, access);
+  return employee;
 }
