@@ -99,6 +99,7 @@
     "zod": "^4.6.7"
   },
   "overrides": {
+    "tar": "8.0.2",
     "@serwist/next": {
       "browserslist": "4.28.9",
       "zod": "$zod"
