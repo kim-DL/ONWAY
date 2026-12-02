@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { INVENTORY_ENABLED } from "@/features/inventory/inventory-feature";
 import { emptyInbox, watchInbox, type InboxSnapshot, type InventoryNotice } from "./notice-repository";
+import { createNoticeSound } from "./notice-sound";
 import type { StockSyncProps } from "../inventory/inventory-notice-stock-sync";
 
 const NoticeInbox = dynamic(() => import("./notice-controls").then(module => module.NoticeInbox));
@@ -49,6 +50,14 @@ export function InventoryNoticeProvider({ employeeId, children }: { employeeId: 
       if (event.data === "OPEN_INVENTORY_INBOX") openInbox();
     };
     navigator.serviceWorker?.addEventListener("message", openFromNotification);
+    const sound = createNoticeSound();
+    const unlockSound = (event?: Event) => {
+      if (event && !event.isTrusted) return;
+      const policy = current.current.policy;
+      if (policy?.assigned && policy.enabled && policy.channel) sound.unlock();
+    };
+    document.addEventListener("click", unlockSound, true);
+    document.addEventListener("keydown", unlockSound, true);
     const unsubscribe = watchInbox(employeeId, (snapshot, fresh) => {
       current.current = snapshot;
       if (!snapshot.policy?.assigned || !snapshot.policy.enabled) {
@@ -59,6 +68,10 @@ export function InventoryNoticeProvider({ employeeId, children }: { employeeId: 
         setSelection(snapshot);
       }
       const inDialog = Boolean(document.querySelector("dialog[open]"));
+      if (snapshot.policy?.assigned && snapshot.policy.enabled && snapshot.policy.channel) {
+        if (fresh === null && navigator.userActivation?.hasBeenActive) unlockSound();
+        if (fresh?.length && !inDialog) sound.play();
+      }
       setState(prev => {
         let live = prev.live;
         if (!fresh || inDialog) live = null;
@@ -71,6 +84,9 @@ export function InventoryNoticeProvider({ employeeId, children }: { employeeId: 
     return () => {
       clearTimeout(timer);
       unsubscribe();
+      document.removeEventListener("click", unlockSound, true);
+      document.removeEventListener("keydown", unlockSound, true);
+      sound.dispose();
       navigator.serviceWorker?.removeEventListener("message", openFromNotification);
     };
   }, [employeeId, openInbox]);
