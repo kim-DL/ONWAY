@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { useCustomers } from "@/features/customers/use-customers";
+import { useDeliveryPhotoCatalog } from "@/features/delivery-photos/use-delivery-photo-catalog";
 import { createRoot } from "react-dom/client";
 import { ToastProvider } from "@/components/ui/toast";
 import { customerSchema, getCustomerChoseong, normalizeCustomerName, type Customer, type CustomerRegion } from "@/domain/customer";
@@ -23,6 +26,7 @@ export interface CustomerAuditFixture {
   session: AuthenticatedSession;
   customers: Customer[];
   calls: Array<{ name: string; input: unknown }>;
+  catalogVersion: string;
   listFailure: boolean;
   holdList: boolean;
   nowOffset: number;
@@ -36,7 +40,7 @@ export interface CustomerAuditFixture {
 declare global { interface Window { customerAudit: CustomerAuditFixture } }
 
 const audit: CustomerAuditFixture = window.customerAudit = {
-  session, customers: [customer], calls: [], listFailure: false, holdList: false, nowOffset: 0, pendingRegions: [], pendingLists: [],
+  session, customers: [customer], catalogVersion: "initial", calls: [], listFailure: false, holdList: false, nowOffset: 0, pendingRegions: [], pendingLists: [],
   resolveRegions() {
     for (const resolve of this.pendingRegions.splice(0)) resolve({ data: { district: "서구", administrativeDong: "둔산2동", address: customer.deliveryAddress } });
   },
@@ -44,9 +48,10 @@ const audit: CustomerAuditFixture = window.customerAudit = {
   services: { auth: { currentUser: { uid: session.uid } }, functions: {} },
   async call(name, input) {
     this.calls.push({ name, input });
-    if (name === "listCustomers") {
+    if (name === "listCustomers" || name === "getCustomerCatalogVersion") {
       if (this.holdList) await new Promise<void>((resolve) => this.pendingLists.push(resolve));
       if (this.listFailure) throw Object.assign(new Error("Synthetic transient read failure"), { code: "functions/unavailable" });
+      if (name === "getCustomerCatalogVersion") return { data: this.catalogVersion };
       return { data: { customers: this.customers, nextCursor: null } };
     }
     if (name === "reverseCustomerLocation") return new Promise((resolve) => this.pendingRegions.push(resolve));
@@ -55,7 +60,25 @@ const audit: CustomerAuditFixture = window.customerAudit = {
 };
 const originalNow = Date.now;
 Date.now = () => originalNow() + audit.nowOffset;
-const admin = new URLSearchParams(location.search).has("admin");
+const clearSensitive = () => undefined;
+function DirectoryCatalog() {
+  const { customers } = useCustomers(session);
+  return <output aria-label="directory">{customers.length}/{customers[0]?.revision}</output>;
+}
+function PhotoCatalog() {
+  const { customers } = useDeliveryPhotoCatalog(session, clearSensitive);
+  return <output aria-label="photos">{customers.length}/{customers[0]?.revision}</output>;
+}
+function CatalogScreens({ initial }: { initial: string }) {
+  const [mode, setMode] = useState(initial);
+  return <><button onClick={() => setMode(mode === "directory" ? "photos" : "directory")}>Switch</button>
+    <button onClick={() => setMode("both")}>Both</button>
+    {mode !== "photos" && <DirectoryCatalog />}{mode !== "directory" && <PhotoCatalog />}</>;
+}
+const params = new URLSearchParams(location.search);
+const mode = params.get("catalog");
+if (mode) audit.customers = Array.from({ length: 228 }, (_, i) => ({ ...customer, customerId: `customer-${i}` }));
+const admin = params.has("admin");
 createRoot(document.getElementById("root")!).render(<ToastProvider><main className="workspace-content">
-  {admin ? <CustomerAdmin session={session} /> : <CustomerWorkspace session={session} requestedCustomerId={null} />}
+  {mode ? <CatalogScreens initial={mode} /> : admin ? <CustomerAdmin session={session} /> : <CustomerWorkspace session={session} requestedCustomerId={null} />}
 </main></ToastProvider>);

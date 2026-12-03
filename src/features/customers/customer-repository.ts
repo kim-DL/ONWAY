@@ -7,7 +7,7 @@ import { httpsCallable } from "firebase/functions";
 import { z } from "zod";
 
 import {
-  customerListPageSchema, customerLocationCandidateSchema, customerRegionSchema,
+  customerCatalogVersionSchema, customerListPageSchema, customerLocationCandidateSchema, customerRegionSchema,
   customerSchema, saveCustomerInputSchema,
   type Customer, type CustomerPoint, type CustomerRegion, type LocationCandidate, type SaveCustomerInput,
 } from "@/domain/customer";
@@ -16,7 +16,7 @@ import { REVALIDATION_TTL_MS, type RevalidationFreshness } from "@/lib/revalidat
 
 import {
   beginCustomerCatalogRead, commitCustomerCatalogRead, discardCustomerWorkspaceCatalog,
-  getCustomerRevalidationCoordinator, updateCustomerCatalogFreshness,
+  getCustomerWorkspaceSession, isCurrentCustomerWorkspaceSession, updateCustomerCatalogFreshness,
 } from "./customer-workspace-snapshot";
 
 function customerFailure(code: "unauthenticated" | "unavailable" | "resource-exhausted") {
@@ -43,7 +43,7 @@ function servicesForCustomer() {
   return services;
 }
 
-async function list(): Promise<Customer[]> {
+async function list(assertCurrent?: () => void): Promise<Customer[]> {
   const services = servicesForCustomer();
   const uid = services.auth.currentUser!.uid;
   const callable = httpsCallable<{ afterId: string | null; includeOverviewPhoto: boolean }, unknown>(services.functions, "listCustomers");
@@ -51,8 +51,10 @@ async function list(): Promise<Customer[]> {
   let afterId: string | null = null;
   const seen = new Set<string>();
   do {
+    assertCurrent?.();
     const result = customerListPageSchema.parse((await callable({ afterId, includeOverviewPhoto: true })).data);
     if (services.auth.currentUser?.uid !== uid) throw customerFailure("unauthenticated");
+    assertCurrent?.();
     for (const customer of result.customers) {
       if (!seen.has(customer.customerId)) {
         customers.push(customer);
@@ -68,24 +70,26 @@ async function list(): Promise<Customer[]> {
   return customers;
 }
 
-function subscribe(namespace: string, onData: (customers: Customer[]) => void,
-  onError: (error: unknown, hadData: boolean) => void,
-  onFreshness: (status: RevalidationFreshness) => void = () => undefined,
-  options: { hasData?: boolean; forceInitial?: boolean } = {}): () => void {
-  const services = getFirebaseClientServices();
-  if (!services?.auth.currentUser) {
-    let cancelled = false;
-    queueMicrotask(() => { if (!cancelled) onError(customerFailure("unauthenticated"), false); });
-    return () => { cancelled = true; };
-  }
-  const uid = services.auth.currentUser.uid;
-  const coordinator = getCustomerRevalidationCoordinator(namespace);
+type CatalogObserver = {
+  onData: (customers: Customer[]) => void;
+  onError: (error: unknown, hadData: boolean) => void;
+  onFreshness: (status: RevalidationFreshness) => void;
+};
+
+type CatalogSession = ReturnType<typeof getCustomerWorkspaceSession>;
+const subscriptions = new WeakMap<CatalogSession, ReturnType<typeof watchCatalog>>();
+
+function watchCatalog(session: CatalogSession, services: ReturnType<typeof servicesForCustomer>, uid: string) {
+  const { namespace, coordinator } = session;
+  const observers = new Set<CatalogObserver>();
+  const onData = (customers: Customer[]) => observers.forEach((observer) => observer.onData(customers));
+  const onError = (error: unknown, hadData: boolean) => observers.forEach((observer) => observer.onError(error, hadData));
+  const onFreshness = (status: RevalidationFreshness) => observers.forEach((observer) => observer.onFreshness(status));
   let closed = false;
-  let terminal = false;
+  let terminalError: unknown;
   let pending = false;
-  let loaded = options.hasData === true;
+  let loaded = session.snapshot.catalog !== null;
   let generation = 0;
-  let queuedForce = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const clear = () => {
     generation += 1;
@@ -100,13 +104,34 @@ function subscribe(namespace: string, onData: (customers: Customer[]) => void,
     timer = setTimeout(() => void refresh(), remaining > 0 ? remaining : REVALIDATION_TTL_MS);
   };
   const refresh = async (force = false) => {
-    if (closed || terminal || pending || document.visibilityState === "hidden" || !navigator.onLine) return;
+    if (closed || terminalError || pending || !isCurrentCustomerWorkspaceSession(session) || document.visibilityState === "hidden" || !navigator.onLine) return;
+    const isCurrent = coordinator.guardCurrentGeneration();
+    const assertCurrent = () => {
+      if (!isCurrent() || services.auth.currentUser?.uid !== uid) throw customerFailure("unavailable");
+    };
     const run = coordinator.run(async () => {
       const writeGeneration = beginCustomerCatalogRead(namespace);
-      return { customers: await list(), writeGeneration };
+      const cached = session.snapshot.catalog;
+      const check = httpsCallable<Record<string, never>, unknown>(services.functions, "getCustomerCatalogVersion");
+      const version = async () => {
+        assertCurrent();
+        const response = await check({});
+        assertCurrent();
+        return customerCatalogVersionSchema.parse(response.data);
+      };
+      let before = await version();
+      if (cached?.version === before) return { customers: cached.customers, version: before, writeGeneration };
+      // Fence the entire page walk. Retry from page one if any write committed
+      // between the two checks. Under sustained writes retain the last good list.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const customers = await list(assertCurrent);
+        const after = await version();
+        if (before === after) return { customers, version: after, writeGeneration };
+        before = after;
+      }
+      throw customerFailure("unavailable");
     }, { force, hasData: loaded });
     if (run.kind === "skipped") { schedule(); return; }
-    if (force && run.kind === "joined") queuedForce = true;
     pending = true;
     const requestGeneration = generation;
     clearTimeout(timer);
@@ -116,19 +141,21 @@ function subscribe(namespace: string, onData: (customers: Customer[]) => void,
     }
     try {
       const result = await run.promise;
-      if (generation === requestGeneration && services.auth.currentUser?.uid === uid) {
-        loaded = true;
-        const customers = commitCustomerCatalogRead(namespace, result.customers, result.writeGeneration);
+      if (generation === requestGeneration && isCurrent() && services.auth.currentUser?.uid === uid) {
+        const customers = commitCustomerCatalogRead(namespace, result.customers, result.writeGeneration, result.version);
+        loaded = customers !== null;
+        // A local save can supersede the first read before any snapshot exists.
+        if (!loaded) generation += 1;
         if (!closed && customers) {
           onData(customers);
           onFreshness("fresh");
         }
       }
     } catch (error) {
-      if (!closed && generation === requestGeneration) {
+      if ((!closed || !subscriptions.has(session)) && isCurrent() && generation === requestGeneration) {
         const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
         const invalidSession = ["permission-denied", "unauthenticated", "failed-precondition"].some((reason) => code.endsWith(reason));
-        if (invalidSession) { terminal = true; clear(); }
+        if (invalidSession) { terminalError = error; clear(); }
         else {
           updateCustomerCatalogFreshness(namespace, loaded ? "stale-error" : "idle");
           onFreshness(loaded ? "stale-error" : "idle");
@@ -137,15 +164,12 @@ function subscribe(namespace: string, onData: (customers: Customer[]) => void,
       }
     } finally {
       pending = false;
-      if (!closed && queuedForce && services.auth.currentUser?.uid === uid && navigator.onLine) {
-        queuedForce = false;
-        void refresh(true);
-      } else if (!closed && requestGeneration !== generation && services.auth.currentUser?.uid === uid
+      if (!closed && requestGeneration !== generation && services.auth.currentUser?.uid === uid
         && navigator.onLine && document.visibilityState === "visible") {
         // A reconnect can occur while the previous request is still settling.
         // Revalidate immediately instead of leaving an empty view for a minute.
         void refresh();
-      } else if (!closed) schedule();
+      } else if (!closed && !terminalError) schedule();
     }
   };
   const onVisibility = () => { if (document.visibilityState === "visible") void refresh(); };
@@ -153,6 +177,7 @@ function subscribe(namespace: string, onData: (customers: Customer[]) => void,
     // Suspension and mobile network handoffs are not authorization changes.
     // Keep only this authenticated session's memory; discard in-flight results
     // and force a fresh read on reconnect without blanking the current screen.
+    if (terminalError || !isCurrentCustomerWorkspaceSession(session)) return;
     generation += 1;
     coordinator.invalidate();
     clearTimeout(timer);
@@ -164,23 +189,50 @@ function subscribe(namespace: string, onData: (customers: Customer[]) => void,
   };
   const onOnline = () => void refresh();
   const stopAuth = onAuthStateChanged(services.auth, (user) => {
-    if (user?.uid !== uid) { terminal = true; clear(); }
+    if (user?.uid !== uid && isCurrentCustomerWorkspaceSession(session)) { terminalError = customerFailure("unauthenticated"); clear(); }
   });
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("focus", onOnline);
   window.addEventListener("online", onOnline);
   window.addEventListener("offline", onOffline);
-  if (navigator.onLine) void refresh(options.forceInitial === true);
-  else queueMicrotask(() => { if (!closed) onOffline(); });
-  return () => {
-    closed = true;
-    clearTimeout(timer);
-    stopAuth();
-    document.removeEventListener("visibilitychange", onVisibility);
-    window.removeEventListener("focus", onOnline);
-    window.removeEventListener("online", onOnline);
-    window.removeEventListener("offline", onOffline);
+  return {
+    add(observer: CatalogObserver, hasData: boolean, force: boolean) {
+      observers.add(observer);
+      if (terminalError) { observer.onError(terminalError, false); return; }
+      const cached = session.snapshot.catalog;
+      if (!hasData && cached) observer.onData(cached.customers);
+      if (navigator.onLine) void refresh(force);
+      else queueMicrotask(() => { if (observers.has(observer)) onOffline(); });
+    },
+    remove(observer: CatalogObserver) {
+      if (!observers.delete(observer) || observers.size) return;
+      closed = true;
+      clearTimeout(timer);
+      stopAuth();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onOnline);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      subscriptions.delete(session);
+    },
   };
+}
+
+function subscribe(namespace: string, onData: CatalogObserver["onData"], onError: CatalogObserver["onError"],
+  onFreshness: CatalogObserver["onFreshness"] = () => undefined,
+  options: { hasData?: boolean; forceInitial?: boolean } = {}): () => void {
+  const services = getFirebaseClientServices();
+  if (!services?.auth.currentUser) {
+    let cancelled = false;
+    queueMicrotask(() => { if (!cancelled) onError(customerFailure("unauthenticated"), false); });
+    return () => { cancelled = true; };
+  }
+  const session = getCustomerWorkspaceSession(namespace);
+  const subscription = subscriptions.get(session) ?? watchCatalog(session, services, services.auth.currentUser.uid);
+  subscriptions.set(session, subscription);
+  const observer = { onData, onError, onFreshness };
+  subscription.add(observer, options.hasData === true, options.forceInitial === true);
+  return () => subscription.remove(observer);
 }
 
 async function save(input: SaveCustomerInput): Promise<Customer> {

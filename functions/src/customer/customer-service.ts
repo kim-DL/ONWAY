@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { FieldPath, Timestamp, type DocumentData, type Firestore } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, Timestamp, type DocumentData, type Firestore } from "firebase-admin/firestore";
 
 import { getAdminFirestore } from "../shared/firebase-admin.js";
 import { formatPhoneNumber } from "../shared/phone-number.js";
 import { verifyCustomerTransactionActor, type CustomerActor } from "./customer-authorization.js";
 import { resolveCustomerPhotoChange } from "./customer-photo-store.js";
 import {
-  CUSTOMER_COLLECTION_PATH, CUSTOMER_COMPANY_ID, customerDraftSchema, customerSchema,
+  CUSTOMER_COLLECTION_PATH, CUSTOMER_COMPANY_ID, customerCatalogVersionSchema, customerDraftSchema, customerSchema,
   getCustomerChoseong, normalizeCustomerName,
   type Customer, type CustomerDraft, type SaveCustomerInput,
 } from "./customer-contract.js";
@@ -14,6 +14,9 @@ import {
 export class CustomerRevisionConflict extends Error {}
 export class CustomerRequestCollision extends Error {}
 export class CustomerNotFound extends Error {}
+
+const customerCatalogMarkerPath = `companies/${CUSTOMER_COMPANY_ID}/metadata/customerCatalog`;
+const customerMapMarkerPath = `companies/${CUSTOMER_COMPANY_ID}/metadata/customerMap`;
 
 export function customerFromDocument(data: DocumentData): Customer {
   return customerSchema.parse({
@@ -74,6 +77,12 @@ export function nextCustomer(current: Customer | null, input: SaveCustomerInput,
 export class CustomerService {
   constructor(private readonly db: Firestore = getAdminFirestore()) {}
 
+  async catalogVersion() {
+    const marker = await this.db.doc(customerCatalogMarkerPath).get();
+    // Existing installations need no backfill before their first catalog save.
+    return marker.exists ? customerCatalogVersionSchema.parse(marker.get("version")) : "initial";
+  }
+
   async list(afterId: string | null, includeOverviewPhoto = false) {
     let query = this.db.collection(CUSTOMER_COLLECTION_PATH).orderBy(FieldPath.documentId()).limit(251);
     if (afterId) query = query.startAfter(afterId);
@@ -112,6 +121,14 @@ export class CustomerService {
       const customer = nextCustomer(current, input, customerId, actor.employeeId, now.toDate().toISOString());
       if (photo.overviewPhoto !== undefined) customer.overviewPhoto = photo.overviewPhoto;
       transaction.set(ref, { ...customer, createdAt: current ? Timestamp.fromDate(new Date(current.createdAt)) : now, updatedAt: now });
+      if (!current || current.name !== customer.name || current.status !== customer.status
+        || (current.deliveryAddress || current.officialAddress) !== (customer.deliveryAddress || customer.officialAddress)
+        || current.deliveryPoint?.latitude !== customer.deliveryPoint?.latitude
+        || current.deliveryPoint?.longitude !== customer.deliveryPoint?.longitude) {
+        transaction.set(this.db.doc(customerMapMarkerPath), { updatedAt: FieldValue.serverTimestamp() });
+      }
+      // A replay returns above. Only an actual document write rotates the shared token.
+      transaction.set(this.db.doc(customerCatalogMarkerPath), { version: randomUUID() });
       photo.commit(customerId);
       transaction.create(lockRef, {
         operation: "saveCustomer", actorUid: actor.uid, customerId,

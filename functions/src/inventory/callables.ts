@@ -84,6 +84,8 @@ export const getInventoryContext = onCall(options, handler(contextInput, invento
   return { ...context, canWrite, canAdmin: actor.isAdmin, ...(assigned ? { assignedLocations: assigned } : {}) };
 }, false));
 export const listInventoryProducts = onCall(options, handler(inventoryListWithManufacturerInputSchema, inventoryListPageWithManufacturerSchema, "read", (input) => new InventoryService().list(input.afterId)));
+export const getInventoryProductSummary = onCall(options, handler(getInventoryProductWithManufacturerInputSchema, inventoryProductWithManufacturerSchema.nullable(), "read",
+  (input, actor) => new InventoryService().productSummary(input.productId, actor)));
 export const getInventoryProduct = onCall(options, handler(getInventoryProductWithManufacturerInputSchema, inventoryProductDetailWithManufacturerSchema, "read", (input, actor) => new InventoryService().detail(input.productId, actor)));
 export const saveInventoryProduct = onCall(options, handler(saveInventoryProductWithManufacturerInputSchema, inventoryProductSaveResultWithManufacturerSchema, "write", (input, actor) => new InventoryService().save(input, actor)));
 export const recordInventoryMovement = onCall(options, handler(inventoryMovementWithManufacturerInputSchema, inventoryMutationResultWithManufacturerSchema, "write", (input, actor) => new InventoryService().move(input, actor)));

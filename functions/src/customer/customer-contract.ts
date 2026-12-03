@@ -85,6 +85,7 @@ export const saveCustomerInputSchema = z.object({
     z.object({ action: z.literal("remove") }).strict(),
   ]).optional(),
 }).strict().refine((input) => (input.customerId === null) === (input.expectedRevision === null), "수정 버전을 확인해주세요.");
+export const customerCatalogVersionSchema = z.union([z.uuid(), z.literal("initial")]);
 export const customerListInputSchema = z.object({ afterId: idSchema.nullable().default(null), includeOverviewPhoto: z.boolean().optional() }).strict();
 export const customerListPageSchema = z.object({ customers: z.array(customerSchema).max(250), nextCursor: idSchema.nullable() }).strict();
 export const customerLocationCandidateSchema = z.object({

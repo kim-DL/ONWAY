@@ -135,6 +135,25 @@ async function stocked() {
   return { ...state, product: first.product, lotId: first.event.lines[0]!.lotId };
 }
 
+it("reads the same card for a stock notice without fetching the active lots", async () => {
+  const state = await stocked();
+  const moved = await state.service.move(receive(state.product, 3, "2026-11-01"), actor);
+  const id = moved.product.productId;
+  const detail = await state.service.detail(id, actor);
+  expect(detail.lots).toHaveLength(2);
+  state.resetReadMetrics();
+  expect(await state.service.productSummary(id, actor)).toEqual(detail.product);
+  const path = `companies/onnuri/inventoryProducts/${id}`;
+  expect(state.reads.flat().filter(item => item.startsWith("companies/"))).toEqual([path]);
+  delete state.values.get(path)!.lotSummary;
+  state.resetReadMetrics();
+  expect(await state.service.productSummary(id, actor)).toEqual(detail.product);
+  expect(state.reads.flat()).toContain(`${path}/lots`);
+  state.values.get(path)!.status = "deleted";
+  expect(await state.service.productSummary(id, actor)).toBeNull();
+  expect(await state.service.productSummary("missing", actor)).toBeNull();
+});
+
 it("resolves only the actors on a history page, including inactive staff, without rewriting old events", async () => {
   const state = fixture();
   const product = await state.service.save(initialStockInput(), actor);

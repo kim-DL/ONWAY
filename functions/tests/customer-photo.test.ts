@@ -92,7 +92,7 @@ describe("private customer photo lifecycle", () => {
     expect(customer.overviewPhoto).toEqual({ photoId: file.uploadId, width: 80, height: 60 });
     expect(customer.noticeType).toBe("none");
     expect(await state.customers.save({ ...request, includeOverviewPhoto: true }, actor)).toEqual(customer);
-    expect([...state.data.keys()].filter((key) => key.startsWith("companies/"))).toHaveLength(1);
+    expect([...state.data.keys()].filter((key) => key.startsWith("companies/onnuri/customers/"))).toHaveLength(1);
     expect([...state.data.keys()].filter((key) => key.startsWith("auditLogs/"))).toHaveLength(1);
     expect(state.data.get(`customerPhotoUploads/${file.uploadId}`)).not.toHaveProperty("expiresAt");
     const legacyEdit = await state.customers.save({ ...save(), customerId: customer.customerId, expectedRevision: 1 }, actor);
@@ -106,12 +106,18 @@ describe("private customer photo lifecycle", () => {
   it("atomically removes/replaces, blocks former image reads and retires only old attachments", async () => {
     const state = fixture(); const first = upload(); await state.photos.upload(first, actor);
     const customer = await state.customers.save(save(first.uploadId), actor);
+    const marker = () => state.data.get("companies/onnuri/metadata/customerCatalog")?.version;
+    const original = marker();
     const second = upload(); await state.photos.upload(second, actor);
+    expect(marker()).toBe(original);
     await state.customers.save({ ...save(second.uploadId), customerId: customer.customerId, expectedRevision: 1 }, actor);
     expect(state.data.get(`customerPhotoUploads/${first.uploadId}`)).toMatchObject({ state: "retired" });
     await expect(state.photos.get({ customerId: customer.customerId, photoId: first.uploadId, variant: "thumbnail" }, actor)).rejects.toMatchObject({ code: "not-found" });
+    const replaced = marker();
+    expect(replaced).not.toBe(original);
     const removed = await state.customers.save({ ...save(), customerId: customer.customerId, expectedRevision: 2, photoChange: { action: "remove" } }, actor);
     expect(removed.overviewPhoto).toBeNull();
+    expect(marker()).not.toBe(replaced);
     await expect(state.photos.get({ customerId: customer.customerId, photoId: second.uploadId, variant: "preview" }, actor)).rejects.toMatchObject({ code: "not-found" });
     expect(state.files.size).toBe(4); // no destructive removal during save
   });

@@ -12,7 +12,7 @@ vi.mock("firebase/auth", () => ({ onAuthStateChanged: (_auth: unknown, callback:
 
 import { customerDraftSchema, customerSchema, getCustomerChoseong, normalizeCustomerName, type SaveCustomerInput } from "@/domain/customer";
 import { customerErrorMessage, customerRepository } from "./customer-repository";
-import { clearCustomerWorkspaceSnapshot, readCustomerWorkspaceSnapshot } from "./customer-workspace-snapshot";
+import { acceptCustomerWorkspaceWrite, clearCustomerWorkspaceSnapshot, readCustomerWorkspaceSnapshot } from "./customer-workspace-snapshot";
 
 const customer = customerSchema.parse({
   customerId: "one", companyId: "onnuri", name: "강은유통", normalizedName: normalizeCustomerName("강은유통"), choseongName: getCustomerChoseong("강은유통"),
@@ -24,6 +24,11 @@ let auth: { currentUser: { uid: string } | null };
 let page: EventTarget & { visibilityState: string };
 let viewport: EventTarget;
 let connection: { onLine: boolean };
+function reads() {
+  const calls = sdk.call.mock.calls.map(([name]) => name);
+  return { pages: calls.filter(name => name === "listCustomers").length,
+    checks: calls.filter(name => name === "getCustomerCatalogVersion").length };
+}
 const cleanups: Array<() => void> = [];
 beforeEach(() => {
   clearCustomerWorkspaceSnapshot();
@@ -33,7 +38,8 @@ beforeEach(() => {
   page = Object.assign(new EventTarget(), { visibilityState: "visible" });
   viewport = new EventTarget(); connection = { onLine: true };
   vi.stubGlobal("document", page); vi.stubGlobal("window", viewport); vi.stubGlobal("navigator", connection);
-  sdk.call.mockResolvedValue({ data: { customers: [customer], nextCursor: null } });
+  sdk.call.mockImplementation(async (name) => name === "getCustomerCatalogVersion"
+    ? { data: "initial" } : { data: { customers: [customer], nextCursor: null } });
 });
 afterEach(() => { cleanups.splice(0).forEach((cleanup) => cleanup()); clearCustomerWorkspaceSnapshot(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -75,7 +81,7 @@ describe("sensitive customer repository lifecycle", () => {
     sdk.call.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
     const receive = vi.fn(); const error = vi.fn();
     const stop = customerRepository.subscribe("one:1:1", receive, error); stop();
-    resolve({ data: { customers: [customer], nextCursor: null } });
+    resolve({ data: "initial" });
     await vi.advanceTimersByTimeAsync(0);
     expect(receive).not.toHaveBeenCalled(); expect(error).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(0);
   });
@@ -90,7 +96,7 @@ describe("sensitive customer repository lifecycle", () => {
     expect(error).toHaveBeenLastCalledWith(expect.objectContaining({ code: "unavailable" }), true);
     connection.onLine = true; viewport.dispatchEvent(new Event("online"));
     await vi.advanceTimersByTimeAsync(0);
-    expect(sdk.call).toHaveBeenCalledTimes(2);
+    expect(reads()).toEqual({ pages: 1, checks: 3 });
     auth.currentUser = null; sdk.authListener?.(null);
     expect(receive).toHaveBeenLastCalledWith([]);
     expect(readCustomerWorkspaceSnapshot("one:1:1").catalog).toBeNull();
@@ -106,25 +112,25 @@ describe("sensitive customer repository lifecycle", () => {
     await vi.advanceTimersByTimeAsync(0);
     page.visibilityState = "hidden";
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(sdk.call).toHaveBeenCalledTimes(1);
+    expect(reads()).toEqual({ pages: 1, checks: 2 });
     page.visibilityState = "visible"; page.dispatchEvent(new Event("visibilitychange")); viewport.dispatchEvent(new Event("focus"));
     await vi.advanceTimersByTimeAsync(0);
-    expect(sdk.call).toHaveBeenCalledTimes(2);
+    expect(reads()).toEqual({ pages: 1, checks: 3 });
   });
   it("coalesces focus, visibility, and online bursts inside the last-success TTL", async () => {
     const freshness = vi.fn();
     cleanups.push(customerRepository.subscribe("one:1:1", vi.fn(), vi.fn(), freshness));
     await vi.advanceTimersByTimeAsync(0);
-    expect(sdk.call).toHaveBeenCalledTimes(1);
+    expect(reads()).toEqual({ pages: 1, checks: 2 });
 
     page.dispatchEvent(new Event("visibilitychange"));
     viewport.dispatchEvent(new Event("focus"));
     viewport.dispatchEvent(new Event("online"));
     await vi.advanceTimersByTimeAsync(0);
-    expect(sdk.call).toHaveBeenCalledTimes(1);
+    expect(reads()).toEqual({ pages: 1, checks: 2 });
 
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(sdk.call).toHaveBeenCalledTimes(2);
+    expect(reads()).toEqual({ pages: 1, checks: 3 });
     expect(freshness).toHaveBeenLastCalledWith("fresh");
   });
   it("keeps the successful list visible when a background refresh fails", async () => {
@@ -143,10 +149,10 @@ describe("sensitive customer repository lifecycle", () => {
     sdk.call.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
     cleanups.push(customerRepository.subscribe("one:1:1", vi.fn(), vi.fn()));
     page.dispatchEvent(new Event("visibilitychange")); viewport.dispatchEvent(new Event("focus")); viewport.dispatchEvent(new Event("online"));
-    expect(sdk.call).toHaveBeenCalledTimes(1);
-    resolve({ data: { customers: [customer], nextCursor: null } });
+    expect(reads()).toEqual({ pages: 0, checks: 1 });
+    resolve({ data: "initial" });
     await vi.advanceTimersByTimeAsync(0);
-    expect(sdk.call).toHaveBeenCalledTimes(1);
+    expect(reads()).toEqual({ pages: 1, checks: 2 });
   });
   it("reuses a warm snapshot inside TTL and revalidates it after TTL", async () => {
     const first = customerRepository.subscribe("one:1:1", vi.fn(), vi.fn());
@@ -156,7 +162,7 @@ describe("sensitive customer repository lifecycle", () => {
     const warmReceive = vi.fn();
     const warm = customerRepository.subscribe("one:1:1", warmReceive, vi.fn(), vi.fn(), { hasData: true });
     await vi.advanceTimersByTimeAsync(0);
-    expect(sdk.call).toHaveBeenCalledTimes(1);
+    expect(reads()).toEqual({ pages: 1, checks: 2 });
     expect(warmReceive).not.toHaveBeenCalled();
     warm();
 
@@ -164,8 +170,89 @@ describe("sensitive customer repository lifecycle", () => {
     const staleReceive = vi.fn();
     cleanups.push(customerRepository.subscribe("one:1:1", staleReceive, vi.fn(), vi.fn(), { hasData: true }));
     await vi.advanceTimersByTimeAsync(0);
-    expect(sdk.call).toHaveBeenCalledTimes(2);
+    expect(reads()).toEqual({ pages: 1, checks: 3 });
     expect(staleReceive).toHaveBeenCalledWith([customer]);
+  });
+  it("keeps the 228-row catalog across five minutes, switching screens and reconnecting", async () => {
+    const rows = Array.from({ length: 228 }, (_, id) => ({ ...customer, customerId: `c-${id}` }));
+    let version = "initial";
+    sdk.call.mockImplementation(async (name) => ({ data: name === "getCustomerCatalogVersion"
+      ? version : { customers: rows, nextCursor: null } }));
+    const directory = vi.fn(), photos = vi.fn();
+    const open = (receive: typeof directory) => customerRepository.subscribe("one:1:1", receive, vi.fn(), vi.fn(), {
+      hasData: readCustomerWorkspaceSnapshot("one:1:1").catalog !== null,
+    });
+    const stop = open(directory);
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(reads()).toEqual({ pages: 1, checks: 5 });
+    stop();
+    cleanups.push(open(photos));
+    page.visibilityState = "hidden";
+    await vi.advanceTimersByTimeAsync(60_000);
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange")); viewport.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    connection.onLine = false; viewport.dispatchEvent(new Event("offline"));
+    connection.onLine = true; viewport.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toEqual({ pages: 1, checks: 8 });
+
+    // A second mounted consumer sees the same external employee edit.
+    cleanups.push(open(directory));
+    rows[0] = { ...rows[0]!, revision: 2, deliveryLocationDescription: "second entrance" };
+    version = "9572cffe-cccc-4ede-8f89-ea6628d36940";
+    await vi.advanceTimersByTimeAsync(60_000);
+    for (const receive of [directory, photos]) expect(receive.mock.lastCall?.[0][0]).toEqual(rows[0]);
+    expect(reads()).toEqual({ pages: 2, checks: 10 });
+  });
+  it("discards a mixed multi-page walk and publishes only the stable retry", async () => {
+    let version = "initial";
+    const changed = "9572cffe-cccc-4ede-8f89-ea6628d36940";
+    const firstPage = Array.from({ length: 250 }, (_, i) => ({ ...customer, customerId: `c-${i.toString().padStart(3, "0")}` }));
+    sdk.call.mockImplementation(async (name, input) => {
+      if (name === "getCustomerCatalogVersion") return { data: version };
+      if (!input.afterId) {
+        const customers = firstPage.map((row, i) => i === 0 && version === changed ? { ...row, revision: 2 } : row);
+        return { data: { customers, nextCursor: "c-249" } };
+      }
+      version = changed; // the writer edited a row already returned on page one
+      return { data: { customers: [{ ...customer, customerId: "c-250" }], nextCursor: null } };
+    });
+    const receive = vi.fn();
+    cleanups.push(customerRepository.subscribe("one:1:1", receive, vi.fn()));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toEqual({ pages: 4, checks: 3 });
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(receive.mock.lastCall?.[0]).toHaveLength(251);
+    expect(receive.mock.lastCall?.[0][0].revision).toBe(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reads()).toEqual({ pages: 4, checks: 4 });
+  });
+  it("immediately obtains the first snapshot if a local save superseded the cold read", async () => {
+    const saved = { ...customer, revision: 2 };
+    let checks = 0;
+    sdk.call.mockImplementation(async (name) => {
+      if (name === "listCustomers") return { data: { customers: [checks < 2 ? customer : saved], nextCursor: null } };
+      if (++checks === 2) acceptCustomerWorkspaceWrite("one:1:1", saved);
+      return { data: checks <= 2 ? "initial" : "9572cffe-cccc-4ede-8f89-ea6628d36940" };
+    });
+    const receive = vi.fn();
+    cleanups.push(customerRepository.subscribe("one:1:1", receive, vi.fn()));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toEqual({ pages: 2, checks: 4 });
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(receive).toHaveBeenCalledWith([saved]);
+  });
+  it("clears both screens and session memory when a version check loses permission", async () => {
+    const a = vi.fn(), b = vi.fn(), denied = vi.fn();
+    cleanups.push(customerRepository.subscribe("one:1:1", a, denied), customerRepository.subscribe("one:1:1", b, denied));
+    await vi.advanceTimersByTimeAsync(0);
+    sdk.call.mockRejectedValueOnce({ code: "functions/permission-denied" });
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(reads()).toEqual({ pages: 1, checks: 3 });
+    expect(a).toHaveBeenLastCalledWith([]); expect(b).toHaveBeenLastCalledWith([]);
+    expect(denied).toHaveBeenCalledTimes(2);
+    expect(readCustomerWorkspaceSnapshot("one:1:1").catalog).toBeNull();
   });
   it("renders safe localized errors and never returns backend input strings", () => {
     expect(customerErrorMessage({ code: "functions/aborted", message: "00123*" })).toContain("다른 직원이");
@@ -186,9 +273,9 @@ describe("sensitive customer repository lifecycle", () => {
     cleanups.push(customerRepository.subscribe("one:1:1", receive, vi.fn()));
     connection.onLine = false; viewport.dispatchEvent(new Event("offline"));
     connection.onLine = true; viewport.dispatchEvent(new Event("online"));
-    resolve({ data: { customers: [customer], nextCursor: null } });
+    resolve({ data: "initial" });
     await vi.advanceTimersByTimeAsync(0);
-    expect(sdk.call).toHaveBeenCalledTimes(2);
+    expect(reads()).toEqual({ pages: 1, checks: 3 });
     expect(receive).toHaveBeenLastCalledWith([customer]);
   });
 });
