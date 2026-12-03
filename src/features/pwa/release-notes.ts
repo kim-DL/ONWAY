@@ -8,9 +8,9 @@ export interface AppReleaseNotes {
 // arrive before a device reopens the app.
 export const releaseNotesRequest = "ONNURIWAY_RELEASE_NOTES";
 export const appRelease: AppReleaseNotes = {
-  id: "2026-12-03.1",
+  id: "2026-12-03.2",
   date: "2026-12-03",
   changes: [
-    { title: "새 재고 알림에 소리가 나요", text: "급식길 창을 사용 중이면 새 재고 변경을 짧은 소리로 알려드려요. 지난 기록이나 다른 창을 보고 있을 때는 앱 소리가 나지 않아요." },
+    { title: "재고를 변경한 직원이 보여요", text: "새 재고 알림과 재고 알림함에서 입고·출고·조정을 한 직원 이름을 확인할 수 있어요." },
   ],
 };

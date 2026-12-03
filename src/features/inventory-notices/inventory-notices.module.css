@@ -24,6 +24,8 @@
 .card bdi { display: inline-block; max-width: 100%; }
 .card .amount span { margin-inline-start: 2px; font-size: .8125rem; font-weight: 550; }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: #575a55; font-size: .8125rem; line-height: 1.4; }
+.actor { color: #465965; font-size: .8125rem; line-height: 1.4; overflow-wrap: anywhere; }
+.actor bdi { font-weight: 650; }
 .extra { margin-inline-start: 3px; padding-inline-start: 7px; border-inline-start: 1px solid #0002; }
 .history small, .caption { display: block; color: #586975; font-size: .8125rem; }
 @supports (backdrop-filter: blur(1px)) {
