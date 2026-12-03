@@ -146,53 +146,71 @@ export const deliverInventoryPush = onDocumentCreated(
       title: preview.productName,
       body: [inventoryChangeLabel(preview.delta, preview.unitLabel), INVENTORY_LOCATION_LABELS[preview.locationId], inventoryMovementLabels[preview.kind]].join(" · "),
     };
-    // Read only device registrations for employees in the committed audience.
+    const retryRef = db.doc(`inventoryPushRetries/${id}`);
+    const previous = await retryRef.get();
+    // Only store opaque registration IDs. Every attempt rechecks the current
+    // registration, audience, policy and session before sending anything.
+    const pending: Record<string, string[]> = {};
+    const retryChannels: string[] = [];
     for (const channel of notice.audience as string[]) {
-      const registrations = await db.collection(devices).where("channel", "==", channel).get();
-      await Promise.all(
-        registrations.docs.map(async (registration) => {
-          const current = await db.runTransaction(async (tx) => {
-            const d = (await tx.get(registration.ref)).data();
-            if (!d || d.channel !== channel || d.registeredAt.toMillis() > notice.createdAt.toMillis()) return;
-            const actor = d.actor as InventoryActor;
-            try {
-              await verifyInventoryTransactionActor(db, tx, actor, "read");
-            } catch (error) {
-              if (error instanceof HttpsError && error.code === "permission-denied") return;
-              throw error;
-            }
-            const p = (await tx.get(db.doc(NOTICE_POLICY_PATH + "/" + actor.employeeId))).data();
-            if (
-              !p?.assigned ||
-              !p.enabled ||
-              p.channel !== channel ||
-              p.readTime > time ||
-              (p.readTime === time && p.readId >= id)
-            )
-              return;
-            return d;
-          });
-          if (!current) return;
+      const remaining = previous.get("pending")?.[channel] as string[] | undefined;
+      if (previous.exists && !remaining && !previous.get("channels")?.includes(channel)) continue;
+      let ids: string[];
+      try {
+        ids = remaining ?? (await db.collection(devices).where("channel", "==", channel).get()).docs.map(doc => doc.id);
+      } catch {
+        retryChannels.push(channel);
+        continue;
+      }
+      const attempts = await Promise.allSettled(ids.map(async registrationId => {
+        const ref = db.collection(devices).doc(registrationId);
+        const current = await db.runTransaction(async (tx) => {
+          const d = (await tx.get(ref)).data();
+          if (!d || d.channel !== channel || d.registeredAt.toMillis() > notice.createdAt.toMillis()) return;
+          const actor = d.actor as InventoryActor;
           try {
-            await webpush.sendNotification(
-              current.subscription,
-              JSON.stringify({ type: "inventory-notice", id, binding: current.binding, ...display }),
-              {
-                TTL: Math.max(0, Math.floor((time + 300_000 - Date.now()) / 1000)),
-                timeout: 10000,
-                topic: deviceId(id).slice(0, 32),
-                vapidDetails: { subject: "https://onnuriway.com", ...vapid.value() },
-              },
-            );
+            await verifyInventoryTransactionActor(db, tx, actor, "read");
           } catch (error) {
-            if (!(error instanceof webpush.WebPushError) || ![404, 410].includes(error.statusCode))
-              throw new Error("Inventory push temporarily unavailable");
-            await db.runTransaction(async (tx) => {
-              if ((await tx.get(registration.ref)).get("binding") === current.binding) tx.delete(registration.ref);
-            });
+            if (error instanceof HttpsError && error.code === "permission-denied") return;
+            throw error;
           }
-        }),
-      );
+          const p = (await tx.get(db.doc(NOTICE_POLICY_PATH + "/" + actor.employeeId))).data();
+          if (
+            !p?.assigned ||
+            !p.enabled ||
+            p.channel !== channel ||
+            p.readTime > time ||
+            (p.readTime === time && p.readId >= id)
+          )
+            return;
+          return d;
+        });
+        if (!current) return;
+        try {
+          await webpush.sendNotification(
+            current.subscription,
+            JSON.stringify({ type: "inventory-notice", id, binding: current.binding, ...display }),
+            {
+              TTL: Math.max(0, Math.floor((time + 300_000 - Date.now()) / 1000)),
+              timeout: 10000,
+              topic: deviceId(id).slice(0, 32),
+              vapidDetails: { subject: "https://onnuriway.com", ...vapid.value() },
+            },
+          );
+        } catch (error) {
+          if (!(error instanceof webpush.WebPushError) || ![404, 410].includes(error.statusCode))
+            throw new Error("Inventory push temporarily unavailable");
+          await db.runTransaction(async (tx) => {
+            if ((await tx.get(ref)).get("binding") === current.binding) tx.delete(ref);
+          });
+        }
+      }));
+      const failed = ids.filter((_, index) => attempts[index]?.status === "rejected");
+      if (failed.length) pending[channel] = failed;
     }
+    if (Object.keys(pending).length || retryChannels.length || previous.exists) {
+      await retryRef.set({ pending, channels: retryChannels, expiresAt: Timestamp.fromMillis(time + 86_400_000) });
+    }
+    if (Object.keys(pending).length || retryChannels.length) throw new Error("Inventory push temporarily unavailable");
   },
 );

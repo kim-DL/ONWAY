@@ -585,6 +585,24 @@ export class DeliveryPhotoService {
 
   async list(input: z.infer<typeof listDeliveryPhotosInputSchema>, actor: CustomerActor, now = Timestamp.now()) {
     await this.verifyRead(actor);
+    const today = deliveryDateKeyInSeoul(now.toDate());
+    let version: string | undefined;
+    if (input.scope !== "customer" && input.checkVersion && !(input.scope === "gallery" && input.cursor)) {
+      const date = input.scope === "today" ? today : input.deliveryDateKey;
+      const yesterday = deliveryDateKeyInSeoul(new Date(now.toMillis() - 86_400_000));
+      if (date !== today && date !== yesterday) throw new HttpsError("out-of-range", "갤러리의 등록일 범위가 바뀌었습니다.");
+      // Within these two days records are immutable except for active -> deleted.
+      // Both counters are monotone: physical expiry begins only after seven days.
+      const query = this.db.collection(DELIVERY_PHOTO_PATH).where("deliveryDateKey", "==", date);
+      version = await this.db.runTransaction(async tx => {
+        const [all, deleted] = await Promise.all([tx.get(query.count()), tx.get(query.where("status", "==", "deleted").count())]);
+        return `${all.data().count}:${deleted.data().count}`;
+      }, { readOnly: true });
+      if (version === input.knownVersion) {
+        await this.verifyRead(actor);
+        return { scope: "unchanged" as const, deliveryDateKey: date, version };
+      }
+    }
     if (input.scope === "gallery") {
       const date = input.deliveryDateKey;
       const yesterday = deliveryDateKeyInSeoul(new Date(now.toMillis() - 86_400_000));
@@ -609,7 +627,7 @@ export class DeliveryPhotoService {
         photo.deliveryDateKey === date && photo.status === "active" && photo.expiresAt.toMillis() > now.toMillis());
       await this.verifyRead(actor);
       return listDeliveryPhotosResultSchema.parse({ scope: "gallery", deliveryDateKey: date, customerId: input.customerId ?? null,
-        photos: photos.map(deliveryPhotoMetadata), nextCursor });
+        ...(version && { version }), photos: photos.map(deliveryPhotoMetadata), nextCursor });
     }
     if (input.scope === "today") {
       const dateKey = deliveryDateKeyInSeoul(now.toDate());
@@ -627,7 +645,7 @@ export class DeliveryPhotoService {
         else summaries.set(photo.customerId, { customerId: photo.customerId, count: 1, latest: metadata });
       }
       return listDeliveryPhotosResultSchema.parse({
-        scope: "today", deliveryDateKey: dateKey, truncated,
+        scope: "today", deliveryDateKey: dateKey, truncated, ...(version && { version }),
         photos: photos.map(deliveryPhotoMetadata), customers: [...summaries.values()],
       });
     }

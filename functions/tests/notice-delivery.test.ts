@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { configureInventoryPush, deliverInventoryPush } from "../src/inventory/notice-delivery.js";
 
 const dbFixture = vi.hoisted(() => ({
+  checkpoint: vi.fn(), saveCheckpoint: vi.fn(),
   query: vi.fn(),
   policy: vi.fn(),
   device: vi.fn(),
@@ -24,7 +25,7 @@ vi.mock("../src/inventory/inventory-authorization.js", () => ({
 }));
 vi.mock("../src/shared/firebase-admin.js", () => ({
   getAdminFirestore: () => ({
-    doc: () => "policy",
+    doc: (path: string) => path.startsWith("inventoryPushRetries/") ? { get: dbFixture.checkpoint, set: dbFixture.saveCheckpoint } : "policy",
     collection: () => ({ where: () => ({ get: dbFixture.query }), doc: () => "device" }),
     runTransaction: (run: (tx: unknown) => unknown) =>
       run({
@@ -68,7 +69,8 @@ const configure = (data: unknown) => configureInventoryPush.run({ data, rawReque
 beforeEach(() => {
   vi.resetAllMocks();
   process.env.INVENTORY_WEB_PUSH_VAPID = JSON.stringify(generateVAPIDKeys());
-  dbFixture.query.mockResolvedValue({ docs: [{ ref: "device" }] });
+  dbFixture.checkpoint.mockResolvedValue({ exists: false, get: () => undefined });
+  dbFixture.query.mockResolvedValue({ docs: [{ id: "device" }] });
   dbFixture.device.mockReturnValue(device);
   dbFixture.policy.mockReturnValue({ assigned: true, enabled: true, channel });
 });
@@ -94,6 +96,17 @@ describe("inventory device delivery", () => {
   ])("handles receipts, earlier adjustments and notices without preview data", async (details, body) => {
     await deliver(when, details);
     expect(JSON.parse(dbFixture.send.mock.calls[0]![1]).body).toBe(body);
+  });
+  it("retries just the failed registration after a partial delivery", async () => {
+    dbFixture.query.mockResolvedValue({ docs: [{ id: "a" }, { id: "b" }] });
+    dbFixture.send.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("temporarily offline"));
+    await expect(deliver()).rejects.toThrow("temporarily");
+    const checkpoint = dbFixture.saveCheckpoint.mock.calls[0]![0];
+    expect(checkpoint.pending[channel]).toEqual(["b"]);
+    dbFixture.checkpoint.mockResolvedValue({ exists: true, get: (key: string) => checkpoint[key] });
+    await deliver();
+    expect(dbFixture.query).toHaveBeenCalledTimes(1);
+    expect(dbFixture.send).toHaveBeenCalledTimes(3);
   });
   it("rejects untrusted push URLs and a different employee channel", async () => {
     await expect(

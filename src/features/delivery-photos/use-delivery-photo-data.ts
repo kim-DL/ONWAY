@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AuthenticatedSession } from "@/features/auth/auth-context";
 
@@ -13,16 +13,21 @@ import { deliveryPhotoErrorKind, deliveryPhotoRepository } from "./delivery-phot
 
 const FRESH_MS = 60_000;
 
-export function useDeliveryPhotoData(session: AuthenticatedSession) {
+export function useDeliveryPhotoData(session: AuthenticatedSession, galleryOpen = false) {
   const dateKey = deliveryPhotoDateKey();
   const key = `${session.uid}:${session.claims.sessionVersion}:${session.claims.permissionsVersion}:${dateKey}`;
   const [state, setState] = useState<{ key: string; snapshot: DeliveryPhotoSnapshot | null; loading: boolean; error: string; authBlocked?: boolean }>(() => ({
     key, snapshot: readDeliveryPhotoSnapshot(key), loading: true, error: "",
   }));
+  const photosOnly = useRef(false);
+  const gallery = useRef(galleryOpen);
+  useEffect(() => { gallery.current = galleryOpen; }, [galleryOpen]);
   const [attempt, setAttempt] = useState(0);
   const current = state.key === key ? state : { key, snapshot: readDeliveryPhotoSnapshot(key), loading: true, error: "" };
 
   useEffect(() => {
+    const onlyPhotos = photosOnly.current;
+    photosOnly.current = false;
     let active = true;
     let pending = false;
     const publish = (snapshot: DeliveryPhotoSnapshot | null, error = "", loading = false, denied = false) => {
@@ -37,10 +42,10 @@ export function useDeliveryPhotoData(session: AuthenticatedSession) {
       if (!pending) return;
       const generation = beginDeliveryPhotoRead(key);
       try {
-        const [route, day, today] = await Promise.all([deliveryPhotoRepository.getRoute(), deliveryPhotoRepository.getDay(), deliveryPhotoRepository.listToday()]);
+        const [route, day, today] = await Promise.all([onlyPhotos && cached ? cached.route : deliveryPhotoRepository.getRoute(), onlyPhotos && cached ? cached.day : deliveryPhotoRepository.getDay(), deliveryPhotoRepository.listToday(cached?.today ?? null)]);
         if (!active) return;
         if (day.deliveryDateKey !== today.deliveryDateKey || day.deliveryDateKey !== dateKey || dateKey !== deliveryPhotoDateKey()) throw new Error("Delivery photo date changed.");
-        publish(commitDeliveryPhotoRead(key, generation, { route, day, today, refreshedAt: Date.now() }));
+        publish(commitDeliveryPhotoRead(key, generation, { route, day, today, refreshedAt: onlyPhotos && cached ? cached.refreshedAt : Date.now() }));
       } catch (error) {
         if (!active) return;
         const auth = deliveryPhotoErrorKind(error) === "auth";
@@ -53,7 +58,7 @@ export function useDeliveryPhotoData(session: AuthenticatedSession) {
     const resume = () => {
       if (document.visibilityState !== "visible" || navigator.onLine === false) return;
       if (dateKey !== deliveryPhotoDateKey()) setAttempt((value) => value + 1);
-      else void load();
+      else if (!gallery.current) void load();
     };
     void load(attempt > 0);
     window.addEventListener("focus", resume);
@@ -72,7 +77,13 @@ export function useDeliveryPhotoData(session: AuthenticatedSession) {
     };
   }, [key, dateKey, attempt]);
 
-  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
+  const refresh = useCallback(() => { photosOnly.current = false; setAttempt(value => value + 1); }, []);
+  const refreshPhotos = useCallback(() => { photosOnly.current = true; setAttempt(value => value + 1); }, []);
+  const wasGallery = useRef(galleryOpen);
+  useEffect(() => {
+    if (wasGallery.current && !galleryOpen) refresh();
+    wasGallery.current = galleryOpen;
+  }, [galleryOpen, refresh]);
   const accept = useCallback((update: (current: DeliveryPhotoSnapshot) => DeliveryPhotoSnapshot) => {
     const snapshot = acceptDeliveryPhotoWrite(key, update);
     if (snapshot) setState({ key, snapshot, loading: false, error: "" });
@@ -81,5 +92,5 @@ export function useDeliveryPhotoData(session: AuthenticatedSession) {
     clearDeliveryPhotoSnapshot(key);
     setState({ key, snapshot: null, loading: false, error: "", authBlocked: true });
   }, [key]);
-  return { ...current, refresh, accept, clear };
+  return { ...current, refresh, refreshPhotos, accept, clear };
 }

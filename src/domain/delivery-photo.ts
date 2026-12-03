@@ -21,7 +21,7 @@ export {
   getDeliveryPhotoInputSchema,
   getDeliveryPhotoRouteInputSchema,
   listDeliveryPhotosInputSchema,
-  listDeliveryPhotosResultSchema,
+  listDeliveryPhotosResultSchema, unchangedPhotoDaySchema,
   saveDeliveryPhotoDayInputSchema,
   saveDeliveryPhotoRouteInputSchema,
 } from "../../functions/src/delivery-photo/delivery-photo-contract";

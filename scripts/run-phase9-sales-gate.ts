@@ -1,3 +1,7 @@
+import assert from "node:assert/strict";
+import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
+import { collection, getDocs, onSnapshot } from "firebase/firestore";
+import { keepSalesTarget, retainSalesTargets, clearSalesTargets } from "../src/features/sales-cycle/sales-query-session";
 import { randomUUID } from "node:crypto";
 
 import { getApps, initializeApp } from "firebase-admin/app";
@@ -205,6 +209,44 @@ for (const document of copiedAssignments.docs) {
 if (settings.get("currentSalesCycleId") !== "2026-08") throw new Error("Draft copy changed the active cycle.");
 if (audits.size !== 7) throw new Error(`Expected seven audit logs, received ${audits.size}.`);
 
+// Exercise the modular SDK used by both sales screens on the emulator.
+const testEnv = await initializeTestEnvironment({ projectId });
+try {
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const ref = database.doc("costSalesFixture/first");
+    await ref.set({ revision: 1 });
+    const target = collection(context.firestore(), "costSalesFixture");
+    let watches = 0;
+    let initialDocuments = 0;
+    let changedDocuments = 0;
+    let seen!: () => void;
+    const changed = new Promise<void>(resolve => { seen = resolve; });
+    const read = () => {
+      keepSalesTarget("staff-a", target.path, onError => {
+        watches++;
+        return onSnapshot(target, snapshot => {
+          if (snapshot.metadata.fromCache) return;
+          for (const change of snapshot.docChanges()) {
+            if (change.type === "added") initialDocuments++;
+            if (change.type === "modified") { changedDocuments++; seen(); }
+          }
+        }, onError);
+      });
+      return getDocs(target);
+    };
+    let leave = retainSalesTargets("staff-a");
+    assert.equal((await read()).size, 1);
+    leave();
+    leave = retainSalesTargets("staff-a");
+    assert.equal((await read()).size, 1);
+    await ref.update({ revision: 2 });
+    await changed;
+    assert.equal((await read()).docs[0]?.get("revision"), 2);
+    assert.deepEqual([watches, initialDocuments, changedDocuments], [1, 1, 1]);
+    leave();
+    clearSalesTargets();
+  });
+} finally { clearSalesTargets(); await testEnv.cleanup(); }
 console.log(JSON.stringify({
   status: "phase9-sales-gate-passed",
   currentCycleId: settings.get("currentSalesCycleId"),

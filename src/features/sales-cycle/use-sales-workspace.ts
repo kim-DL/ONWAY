@@ -14,6 +14,8 @@ import {
   SalesWorkspaceSetupRequiredError,
 } from "./sales-workspace-repository";
 
+import { retainSalesTargets } from "./sales-query-session";
+
 export type SalesWorkspaceIssue = "setup-required" | "unavailable";
 
 type SalesWorkspaceState = {
@@ -36,6 +38,7 @@ export function useSalesWorkspace(session: AuthenticatedSession, cycleId?: strin
   });
 
   useEffect(() => {
+    const release = retainSalesTargets(sessionNamespace);
     let cancelled = false;
 
     const run = async () => {
@@ -66,7 +69,7 @@ export function useSalesWorkspace(session: AuthenticatedSession, cycleId?: strin
     };
 
     void run();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; release(); };
   }, [attempt, cycleId, sessionNamespace]);
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);

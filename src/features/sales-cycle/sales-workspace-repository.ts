@@ -7,7 +7,7 @@ import {
   doc,
   documentId,
   getDoc,
-  getDocs,
+  getDocs, onSnapshot, type Query, type DocumentData,
   limit,
   orderBy,
   query,
@@ -32,6 +32,13 @@ import {
   type CachedSalesWorkspace,
 } from "./sales-workspace-cache";
 
+import { keepSalesTarget, pruneSalesTargets } from "./sales-query-session";
+
+function readSalesQuery<T, D extends DocumentData>(session: string, key: string, target: Query<T, D>) {
+  keepSalesTarget(session, key, onError => onSnapshot(target, () => {}, onError));
+  return getDocs(target);
+}
+
 export class SalesWorkspaceSetupRequiredError extends Error {
   constructor() {
     super("An active sales cycle has not been prepared.");
@@ -40,10 +47,10 @@ export class SalesWorkspaceSetupRequiredError extends Error {
 }
 
 export function createSalesSessionNamespace(session: AuthenticatedSession) {
-  return `onnuriway:${session.claims.employeeId}:sales:${session.claims.sessionVersion}`;
+  return `onnuriway:${session.claims.employeeId}:sales:${session.claims.sessionVersion}:${session.claims.permissionsVersion}`;
 }
 
-export async function loadSalesWorkspaceSchools(schoolIds: readonly string[]) {
+export async function loadSalesWorkspaceSchools(schoolIds: readonly string[], namespace = "") {
   const services = getFirebaseClientServices();
   if (!services) throw new Error("Firebase is not configured.");
   const schools = new Map<string, School>();
@@ -54,7 +61,7 @@ export async function loadSalesWorkspaceSchools(schoolIds: readonly string[]) {
   }
   for (let offset = 0; offset < groups.length; offset += 4) {
     await Promise.all(groups.slice(offset, offset + 4).map(async ids => {
-      const result = await getDocs(query(reference, where(documentId(), "in", ids)));
+      const result = await readSalesQuery(namespace, JSON.stringify(ids), query(reference, where(documentId(), "in", ids)));
       for (const school of result.docs) schools.set(school.id, school.data());
       recordFirestoreReads("sales", Math.max(1, result.size));
       // An offline query can omit an uncached school. Preserve the individual
@@ -111,14 +118,17 @@ export async function loadSalesWorkspace(
     throw new Error("Selected sales cycle is unavailable.");
   }
 
-  const assignmentsSnapshot = await getDocs(
+  const assignmentsSnapshot = await readSalesQuery(sessionNamespace, "assignments/" + selectedCycleId,
     collection(services.firestore, "salesCycles", selectedCycleId, "assignments")
       .withConverter(salesAssignmentConverter),
   );
   recordFirestoreReads("sales", assignmentsSnapshot.size);
   const assignments = assignmentsSnapshot.docs.map((snapshot) => snapshot.data());
   const schoolIds = [...new Set(assignments.map((assignment) => assignment.schoolId))];
-  const schools = await loadSalesWorkspaceSchools(schoolIds);
+  const schools = await loadSalesWorkspaceSchools(schoolIds, sessionNamespace);
+  const activeKeys = new Set(["assignments/" + selectedCycleId]);
+  for (let offset = 0; offset < schoolIds.length; offset += 30) activeKeys.add(JSON.stringify(schoolIds.slice(offset, offset + 30)));
+  pruneSalesTargets(sessionNamespace, activeKeys);
 
   return cachedSalesWorkspaceSchema.parse({
     cacheKey: createSalesWorkspaceCacheKey(sessionNamespace, selectedCycleId),

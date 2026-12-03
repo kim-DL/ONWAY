@@ -47,7 +47,7 @@ function GalleryWindow({ session, catalog, data, today, anchors }: Omit<Props, "
   const [finding, setFinding] = useState(false);
   const [viewer, setViewer] = useState<{ photo: DeliveryPhotoMetadata; origin: HTMLElement } | null>(null);
   const [revision, setRevision] = useState(0);
-  const { refresh: refreshWorkspace, clear: deny } = data;
+  const { refreshPhotos: refreshWorkspace = data.refresh, clear: deny } = data;
   const refresh = useCallback(() => { refreshWorkspace(); setRevision((n) => n + 1); }, [refreshWorkspace]);
   useEffect(() => {
     let last = 0;

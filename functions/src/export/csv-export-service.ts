@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { Timestamp, type Firestore } from "firebase-admin/firestore";
+import { Timestamp, type Firestore, type Query } from "firebase-admin/firestore";
 import { z } from "zod";
 
 import { getAdminFirestore, getAdminPhotoBucket } from "../shared/firebase-admin.js";
@@ -196,8 +196,8 @@ export class CsvExportService {
 
   async preview(selection: CsvExportSelection, actor: CsvExportActor) {
     assertScope(selection, actor);
-    const dataset = await this.buildDataset(selection, actor);
-    return { rowCount: dataset.rows.length - 1, filterSummary: dataset.summary, teamExportAllowed: actor.canExportTeam || actor.roleScopes.includes("admin") };
+    const dataset = await this.buildDataset(selection, actor, true);
+    return { rowCount: dataset.rowCount, filterSummary: dataset.summary, teamExportAllowed: actor.canExportTeam || actor.roleScopes.includes("admin") };
   }
 
   async generate(input: ExportCsvInput, actor: CsvExportActor, now = new Date()) {
@@ -274,7 +274,7 @@ export class CsvExportService {
 
   async expireCompleted(now = new Date(), batchSize = 100) {
     const expiredAt = Timestamp.fromDate(now);
-    const snapshots = await this.db.collection("exportJobs").where("expiresAt", "<=", expiredAt).limit(Math.min(400, Math.max(1, batchSize))).get();
+    const snapshots = await this.db.collection("exportJobs").where("status", "==", "completed").where("expiresAt", "<=", expiredAt).limit(Math.min(400, Math.max(1, batchSize))).get();
     const expired = snapshots.docs.map((snapshot) => ({ ref: snapshot.ref, job: exportJobSchema.parse(snapshot.data()) }))
       .filter(({ job }) => job.status === "completed" && job.storagePath !== null);
     await Promise.all(expired.map(({ job }) => this.bucket.file(job.storagePath as string).delete({ ignoreNotFound: true })));
@@ -284,57 +284,79 @@ export class CsvExportService {
     return { expiredCount: expired.length };
   }
 
-  private async buildDataset(selection: CsvExportSelection, actor: CsvExportActor) {
-    const definitionsPromise = Promise.all([
-      this.db.collection("zones").limit(100).get(), this.db.collection("employeeDirectory").limit(500).get(),
-      this.db.collection("communicationTags").limit(500).get(), this.db.collection("activityTags").limit(500).get(), this.db.collection("products").limit(500).get(),
-    ]);
-    const source = selection.kind === "assignments"
-      ? await this.db.collection(`salesCycles/${selection.filter.cycleId}/assignments`).limit(MAX_EXPORT_ROWS + 1).get()
-      : selection.filter.cycleId
-        ? await this.db.collection("salesVisits").where("cycleId", "==", selection.filter.cycleId).orderBy("visitedAt", "desc").limit(MAX_EXPORT_ROWS + 1).get()
-        : await this.db.collection("salesVisits").orderBy("visitedAt", "desc").limit(MAX_EXPORT_ROWS + 1).get();
+  private async buildDataset(selection: CsvExportSelection, actor: CsvExportActor, preview = false) {
+    const { filter } = selection;
+    const assignee = selection.scope === "own" ? actor.employeeId : filter.assigneeId;
+    let query: Query;
+    if (selection.kind === "assignments") {
+      query = this.db.collection(`salesCycles/${filter.cycleId}/assignments`);
+      if (assignee) query = query.where("assigneeIds", "array-contains", assignee);
+      else if (filter.zoneId) query = query.where("zoneId", "==", filter.zoneId);
+      else if (filter.monthlyStatus) query = query.where("monthlyStatus", "==", filter.monthlyStatus);
+    } else {
+      query = this.db.collection("salesVisits");
+      if (filter.cycleId) query = query.where("cycleId", "==", filter.cycleId);
+      if (assignee) query = query.where("assignmentSnapshot.assigneeIds", "array-contains", assignee);
+      const midnight = (date: string) => Date.parse(date + "T00:00:00+09:00");
+      if (filter.visitedFrom) query = query.where("visitedAt", ">=", Timestamp.fromMillis(midnight(filter.visitedFrom)));
+      if (filter.visitedTo) query = query.where("visitedAt", "<", Timestamp.fromMillis(midnight(filter.visitedTo) + 86_400_000));
+      query = query.orderBy("visitedAt", "desc");
+    }
+    const source = await query.limit(MAX_EXPORT_ROWS + 1).get();
     if (source.size > MAX_EXPORT_ROWS) throw new CsvExportTooLargeError("내보낼 행이 5,000건을 초과했습니다. 기간이나 필터를 좁혀주세요.");
 
     const sourceItems = selection.kind === "assignments"
       ? source.docs.map((item) => assignmentSchema.parse(item.data()))
       : source.docs.map((item) => visitSchema.parse(item.data())).filter((item) => !item.deleted);
+    const definitionsFor = async (name: string, id: string | null, limit: number) => {
+      const collection = this.db.collection(name);
+      if (!preview) return (await collection.limit(limit).get()).docs;
+      if (!id) return [];
+      const item = await collection.doc(id).get();
+      return item.exists ? [item] : [];
+    };
+    const definitions = await Promise.all([
+      definitionsFor("zones", filter.zoneId, 100), definitionsFor("employeeDirectory", filter.assigneeId, 500),
+      definitionsFor("communicationTags", selection.kind === "assignments" ? filter.tagId : null, 500),
+      definitionsFor("activityTags", selection.kind === "visits" ? filter.tagId : null, 500), definitionsFor("products", null, 500),
+    ]);
     const schoolIds = [...new Set(sourceItems.map((item) => item.schoolId))];
-    const [schoolSnapshots, profileSnapshots, definitions] = await Promise.all([
-      getAllChunked(this.db, schoolIds.map((id) => `schools/${id}`)),
-      selection.kind === "assignments" ? getAllChunked(this.db, schoolIds.map((id) => `salesProfiles/${id}`)) : Promise.resolve([]),
-      definitionsPromise,
+    const [schoolSnapshots, profileSnapshots] = await Promise.all([
+      !preview || filter.district || filter.schoolType ? getAllChunked(this.db, schoolIds.map((id) => `schools/${id}`)) : [],
+      selection.kind === "assignments" && (!preview || filter.interestScore !== null || filter.followUpOnly || filter.tagId) ? getAllChunked(this.db, schoolIds.map((id) => `salesProfiles/${id}`)) : Promise.resolve([]),
     ]);
     const schools = new Map(schoolSnapshots.filter((item) => item.exists).map((item) => { const value = schoolSchema.parse(item.data()); return [value.schoolId, value] as const; }));
     const profiles = new Map(profileSnapshots.filter((item) => item.exists).map((item) => { const value = profileSchema.parse(item.data()); return [value.schoolId, value] as const; }));
     const [zoneSnapshots, employeeSnapshots, communicationTagSnapshots, activityTagSnapshots, productSnapshots] = definitions;
-    const zones = new Map(zoneSnapshots.docs.map((item) => { const value = zoneSchema.parse(item.data()); return [value.zoneId, value.name] as const; }));
-    const employees = new Map(employeeSnapshots.docs.map((item) => { const value = directorySchema.parse(item.data()); return [value.employeeId, value.displayName] as const; }));
-    const communicationTags = new Map(communicationTagSnapshots.docs.map((item) => { const value = tagSchema.parse(item.data()); return [value.tagId, value.label] as const; }));
-    const activityTags = new Map(activityTagSnapshots.docs.map((item) => { const value = tagSchema.parse(item.data()); return [value.tagId, value.label] as const; }));
-    const products = new Map(productSnapshots.docs.map((item) => { const value = productSchema.parse(item.data()); return [value.productId, value.shortName ?? value.name] as const; }));
+    const zones = new Map((zoneSnapshots ?? []).map((item) => { const value = zoneSchema.parse(item.data()); return [value.zoneId, value.name] as const; }));
+    const employees = new Map((employeeSnapshots ?? []).map((item) => { const value = directorySchema.parse(item.data()); return [value.employeeId, value.displayName] as const; }));
+    const communicationTags = new Map((communicationTagSnapshots ?? []).map((item) => { const value = tagSchema.parse(item.data()); return [value.tagId, value.label] as const; }));
+    const activityTags = new Map((activityTagSnapshots ?? []).map((item) => { const value = tagSchema.parse(item.data()); return [value.tagId, value.label] as const; }));
+    const products = new Map((productSnapshots ?? []).map((item) => { const value = productSchema.parse(item.data()); return [value.productId, value.shortName ?? value.name] as const; }));
     const tags = selection.kind === "assignments" ? communicationTags : activityTags;
     const names = { zones, employees, tags };
 
     if (selection.kind === "assignments") {
       const assignments = sourceItems as Assignment[];
       const filtered = assignments.filter((assignment) => this.matchesAssignment(assignment, schools.get(assignment.schoolId), profiles.get(assignment.schoolId), selection.filter, selection.scope, actor));
+      if (preview) return { rows: [], rowCount: filtered.length, summary: selectionSummary(selection, names) };
       const header = ["월", "학교명", "학교코드", "행정구", "학교급", "구역", "주 담당자", "공동 담당자", "방문 상태", "최근 방문일", "홍보지", "샘플", "관심도", "후속 여부", "후속일", "다음 행동", "커뮤니케이션 태그", "수정시각"];
       const rows = filtered.sort((a, b) => (schools.get(a.schoolId)?.name ?? a.schoolId).localeCompare(schools.get(b.schoolId)?.name ?? b.schoolId, "ko")).map((assignment) => {
         const school = schools.get(assignment.schoolId); const profile = profiles.get(assignment.schoolId);
         return [assignment.cycleId, school?.name ?? assignment.schoolId, school?.source.schoolCode ?? "", school ? DISTRICT_LABELS[school.district] : "", school ? SCHOOL_TYPE_LABELS[school.schoolType] : "", assignment.zoneId ? zones.get(assignment.zoneId) ?? assignment.zoneId : "", employees.get(assignment.primaryAssigneeId) ?? assignment.primaryAssigneeId, assignment.assigneeIds.filter((id) => id !== assignment.primaryAssigneeId).map((id) => employees.get(id) ?? id).join(" · "), MONTHLY_STATUS_LABELS[assignment.monthlyStatus], seoulDate(assignment.latestVisitedAt), DELIVERY_LABELS[assignment.brochureStatus] ?? assignment.brochureStatus, DELIVERY_LABELS[assignment.sampleStatus] ?? assignment.sampleStatus, profile?.interestEvaluated ? profile.interestScore : "미평가", profile?.followUp.required ? "필요" : "없음", profile?.followUp.dueDate ?? "", profile?.nextAction.summary ?? "", profile?.communicationTagIds.map((id) => communicationTags.get(id) ?? id).join(" · ") ?? "", seoulDateTime(assignment.updatedAt)];
       });
-      return { rows: [header, ...rows], summary: selectionSummary(selection, names) };
+      return { rows: [header, ...rows], rowCount: rows.length, summary: selectionSummary(selection, names) };
     }
 
     const visits = sourceItems as Visit[];
     const filtered = visits.filter((visit) => this.matchesVisit(visit, schools.get(visit.schoolId), selection.filter, selection.scope, actor));
+    if (preview) return { rows: [], rowCount: filtered.length, summary: selectionSummary(selection, names) };
     const header = ["방문일", "월", "학교명", "학교코드", "행정구", "학교급", "구역", "당시 주 담당자", "실제 방문자", "기록자", "홍보지", "샘플", "샘플 내역", "관심도", "후속 여부", "후속일", "활동 태그", "방문 결과", "수정시각"];
     const rows = filtered.map((visit) => {
       const school = schools.get(visit.schoolId);
       return [seoulDate(visit.visitedAt), visit.cycleId, school?.name ?? visit.schoolId, school?.source.schoolCode ?? "", school ? DISTRICT_LABELS[school.district] : "", school ? SCHOOL_TYPE_LABELS[school.schoolType] : "", visit.assignmentSnapshot.zoneId ? zones.get(visit.assignmentSnapshot.zoneId) ?? visit.assignmentSnapshot.zoneId : "", visit.assignmentSnapshot.primaryAssigneeId ? employees.get(visit.assignmentSnapshot.primaryAssigneeId) ?? visit.assignmentSnapshot.primaryAssigneeId : "", employees.get(visit.visitedBy) ?? visit.visitedBy, employees.get(visit.recordedBy) ?? visit.recordedBy, DELIVERY_LABELS[visit.brochure.status] ?? visit.brochure.status, DELIVERY_LABELS[visit.sample.status] ?? visit.sample.status, visit.sample.items.map((item) => "productName" in item ? item.productName : `${products.get(item.productId) ?? item.productId} ${item.quantity}개`).join(" · "), visit.interest.score, visit.followUp.required ? "필요" : "없음", visit.followUp.dueDate ?? "", visit.activityTagIds.map((id) => activityTags.get(id) ?? id).join(" · "), visit.summary, seoulDateTime(visit.updatedAt)];
     });
-    return { rows: [header, ...rows], summary: selectionSummary(selection, names) };
+    return { rows: [header, ...rows], rowCount: rows.length, summary: selectionSummary(selection, names) };
   }
 
   private matchesAssignment(assignment: Assignment, school: School | undefined, profile: Profile | undefined, filter: CsvExportFilter, scope: CsvExportSelection["scope"], actor: CsvExportActor) {
