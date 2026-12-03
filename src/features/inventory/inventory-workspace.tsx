@@ -74,6 +74,21 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
   const workspaceRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const calendarWatcher = useRef<ReturnType<typeof watchInventoryCalendar> | null>(null);
+  // A return after midnight can wake both the calendar and catalog listeners.
+  // Share only pending work for the same day and live session generation.
+  const contextRead = useRef<{ promise: Promise<InventoryContext>; date: string; current: () => boolean } | null>(null);
+  const loadContext = useCallback((force = false) => {
+    const pending = contextRead.current;
+    const date = inventoryKoreaDate();
+    if (!force && pending?.date === date && pending.current()) {
+      return pending.promise;
+    }
+    const promise = inventoryRepository.context().finally(() => {
+      if (contextRead.current?.promise === promise) contextRead.current = null;
+    });
+    contextRead.current = { promise, date, current: workspaceSession.coordinator.guardCurrentGeneration() };
+    return promise;
+  }, [workspaceSession]);
   const catalogReady = useRef(Boolean(initialCatalog));
   const forcedRefresh = useRef(false);
   const hasCalendarContext = context !== null;
@@ -163,6 +178,7 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
       const run = coordinator.run(async () => {
         if (!reconciler.begin()) throw new Error("Inventory revalidation overlap");
         let acceptingProgress = true;
+        let contextRequest: Promise<InventoryContext> | undefined;
         try {
           const baselineCatalog = workspaceSession.snapshot.catalog;
           const baselineProducts = baselineCatalog?.products ?? [];
@@ -178,7 +194,8 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
               freshness: "refreshing", complete: coordinator.hasSuccessfulRead(),
             }, reconciler);
           };
-          const contextPromise = inventoryRepository.context().then((nextContext) => {
+          contextRequest = loadContext(force);
+          const contextPromise = contextRequest.then((nextContext) => {
             progressiveContext = nextContext; publishProgress(); return nextContext;
           });
           const listPromise = inventoryRepository.list((nextProducts, progress) => {
@@ -194,6 +211,8 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
           return { nextContext, mergedProducts, observedDate };
         } finally {
           acceptingProgress = false;
+          // A failed list must not lend its late context to the next catalog walk.
+          if (contextRead.current?.promise === contextRequest) contextRead.current = null;
           if (requestIsCurrent()) reconciler.finish();
         }
       }, { force, hasData: catalogReady.current });
@@ -242,12 +261,12 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
     window.addEventListener("online", onOnline); window.addEventListener("focus", firstVisible); window.addEventListener("offline", clear);
     document.addEventListener("visibilitychange", firstVisible);
     return () => { cancelled = true; unsubscribeCatalog(); unsubscribeAccess(); window.removeEventListener("online", onOnline); window.removeEventListener("focus", firstVisible); window.removeEventListener("offline", clear); document.removeEventListener("visibilitychange", firstVisible); };
-  }, [refreshKey, sessionKey, session.uid, acceptContext, acceptCatalog, workspaceSession]);
+  }, [refreshKey, sessionKey, session.uid, acceptContext, acceptCatalog, workspaceSession, loadContext]);
   useEffect(() => {
     if (!hasCalendarContext || !calendarObservedDate) return;
     const watcher = watchInventoryCalendar({
       observedDate: calendarObservedDate,
-      load: inventoryRepository.context,
+      load: loadContext,
       onRefreshing: setCalendarRefreshing,
       onContext: (nextContext) => {
         acceptContext(nextContext); updateInventorySnapshotContext(sessionKey, nextContext, inventoryKoreaDate());
@@ -264,7 +283,7 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
     });
     calendarWatcher.current = watcher;
     return () => { watcher.dispose(); if (calendarWatcher.current === watcher) calendarWatcher.current = null; };
-  }, [hasCalendarContext, calendarObservedDate, session.uid, sessionKey, showNotice, acceptContext]);
+  }, [hasCalendarContext, calendarObservedDate, session.uid, sessionKey, showNotice, acceptContext, loadContext]);
   useEffect(() => {
     updateInventoryWorkspaceUi(sessionKey, { location, query, urgentOnly, showInactive, limit });
   }, [sessionKey, location, query, urgentOnly, showInactive, limit]);
@@ -348,7 +367,7 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
   const freshnessText = revalidationFreshnessText(freshness);
   const optionsActive = showInactive || urgentOnly || countMode;
   return <section ref={workspaceRef} className={admin ? styles.workspace : `shell-page ${styles.workspace}`} data-admin={admin || undefined} data-write-actions={context?.canWrite || undefined} aria-label="재고 관리">
-    {online && context && <InventoryNoticeStockSync key={sessionKey} products={products} catalogComplete={catalogComplete} applyProduct={applyProduct} refreshList={refresh} />}
+    {online && context && <InventoryNoticeStockSync key={sessionKey} products={products} catalogComplete={catalogComplete} applyProduct={applyProduct} />}
     <h1 className={styles.hiddenInput}>재고 관리</h1>
     <div style={{ display: "grid", gap: 8, minWidth: 0, alignSelf: "start", position: admin ? "static" : "sticky", top: 0, zIndex: 2, paddingBottom: admin ? 0 : 4 }} data-inventory-toolbar data-sticky={!admin || undefined}>
     {!admin ? <InventoryGreeting displayName={session.displayName} /> : null}

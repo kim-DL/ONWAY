@@ -33,6 +33,17 @@ function safeCustomerError(error: unknown): HttpsError {
   return new HttpsError("internal", "거래처 요청을 처리하지 못했습니다.");
 }
 
+export const getCustomerCatalogVersion = onCall(options, async (request) => {
+  setPrivateCallableResponse(request);
+  try {
+    await requireCustomerActor(request);
+    if (!z.object({}).strict().safeParse(request.data).success) throw new HttpsError("invalid-argument", "목록 요청을 확인해주세요.");
+    const version = await new CustomerService().catalogVersion();
+    await requireCustomerActor(request);
+    return version;
+  } catch (error) { throw safeCustomerError(error); }
+});
+
 export const listCustomers = onCall(options, async (request) => {
   setPrivateCallableResponse(request);
   try {

@@ -126,9 +126,13 @@ describe("customer atomic storage", () => {
     const staff: CustomerActor = { ...actor, uid: "uid-staff", employeeId: "EMP-STAFF", isAdmin: false, roleScopes: [role] };
     const fixture = database(staff); const service = new CustomerService(fixture.db);
     const created = await service.save(input, staff);
+    const markerPath = "companies/onnuri/metadata/customerMap";
+    const before = fixture.values.get(markerPath);
+    expect(before).toBeDefined();
     const saved = await service.save({ ...input, requestId: "d1af5f25-a023-4ec0-a01f-0a416c7f08cf", customerId: created.customerId, expectedRevision: 1,
       draft: { ...draft, deliveryLocationDescription: "직원이 확인한 창고" } }, staff);
     expect(saved).toMatchObject({ createdBy: staff.employeeId, updatedBy: staff.employeeId, revision: 2 });
+    expect(fixture.values.get(markerPath)).toBe(before);
     const logs = [...fixture.values.entries()].filter(([path]) => path.startsWith("auditLogs/")).map(([, value]) => value);
     expect(logs).toHaveLength(2);
     expect(logs[1]).toMatchObject({ actorUid: staff.uid, actorEmployeeId: staff.employeeId, changedFields: ["deliveryLocationDescription", "noticeType"] });
@@ -138,14 +142,26 @@ describe("customer atomic storage", () => {
     const fixture = database();
     const service = new CustomerService(fixture.db);
     const first = await service.save(input, actor);
+    const markerPath = "companies/onnuri/metadata/customerMap";
+    const marker = fixture.values.get(markerPath);
+    const catalogPath = "companies/onnuri/metadata/customerCatalog";
+    const catalogVersion = fixture.values.get(catalogPath);
+    expect(catalogVersion).toEqual({ version: expect.any(String) });
     const repeated = await service.save(input, actor);
+    expect(fixture.values.get(catalogPath)).toEqual(catalogVersion);
     expect(repeated).toEqual(first);
-    expect([...fixture.values.keys()].filter((path) => path.startsWith("companies/"))).toHaveLength(1);
+    expect([...fixture.values.keys()].filter((path) => path.startsWith("companies/onnuri/customers/"))).toHaveLength(1);
+    expect(Object.keys(marker ?? {})).toEqual(["updatedAt"]);
+    expect(fixture.values.get(markerPath)).toBe(marker);
     expect([...fixture.values.keys()].filter((path) => path.startsWith("auditLogs/"))).toHaveLength(1);
     expect(fixture.values.get("companies/onnuri/customers/created-customer")?.createdAt).toBeInstanceOf(Timestamp);
     expect(fixture.values.get("companies/onnuri/customers/created-customer")?.contacts).toEqual([{ ...draft.contacts[0]!, phoneNumber: "010-1234-5678" }]);
     const log = [...fixture.values.entries()].find(([path]) => path.startsWith("auditLogs/"))?.[1];
     for (const value of [draft.accessPassword, draft.contacts[0]!.phoneNumber, draft.deliveryAddress, draft.changeNote]) expect(JSON.stringify(log)).not.toContain(value);
+    await service.save({ ...input, requestId: "d1af5f25-a023-4ec0-a01f-0a416c7f08cf",
+      customerId: first.customerId, expectedRevision: first.revision, draft: { ...draft, status: "closed" } }, actor);
+    expect(fixture.values.get(markerPath)).not.toBe(marker);
+    expect(fixture.values.get(catalogPath)).not.toEqual(catalogVersion);
   });
   it("rejects request collisions and stale revisions without overwriting current data", async () => {
     const fixture = database(); const service = new CustomerService(fixture.db);

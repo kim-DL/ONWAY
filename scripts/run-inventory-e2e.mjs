@@ -72,6 +72,11 @@ try {
     'export { activateAdminSession, getAdminWorkspace } from "./admin/callables.js";',
     // Staff first enter the customer workspace before switching to inventory.
     'export { listCustomers } from "./customer/callables.js";',
+    // Historical benchmark sources may predate the two lightweight readers.
+    'import * as customers from "./customer/callables.js";',
+    'import * as inventory from "./inventory/callables.js";',
+    'export const { getCustomerCatalogVersion } = customers;',
+    'export const { getInventoryProductSummary } = inventory;',
     'export { acknowledgeInventoryInbox } from "./inventory/notice-delivery.js";',
     'export { analyzeInventoryProductLabel, lookupInventoryBarcode, bindInventoryProductBarcode, searchInventoryFoodProducts, recordInventoryRegistrationOutcome } from "./inventory/scan-callables.js";',
     'export { assignInventoryNoticeRecipient, setInventoryNoticePreference } from "./inventory/callables.js";',

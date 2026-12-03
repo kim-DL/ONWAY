@@ -550,6 +550,24 @@ describe("inventory in-memory draft lifecycle", () => {
     documentEvents.get("visibilitychange")!(); await settle();
     expect(harness.list).toHaveBeenCalledTimes(2); cleanup(); now.mockRestore();
   });
+  it("shares the context read when returning after Korean midnight with a stale catalog", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T14:58:00Z"));
+    render();
+    const stopCatalog = harness.effects[0]!() as () => void;
+    await settle();
+    const refreshCatalog = windowEvents.get("focus")!;
+    render();
+    const stopCalendar = harness.effects[1]!() as () => void;
+    await settle();
+    now.mockReturnValue(Date.parse("2026-12-01T15:01:00Z"));
+    windowEvents.get("focus")!(); // calendar listener first, then the catalog listener
+    refreshCatalog();
+    await settle();
+    expect(harness.context).toHaveBeenCalledTimes(2); // cold and one return
+    expect(harness.list).toHaveBeenCalledTimes(2);
+    stopCalendar(); stopCatalog(); now.mockRestore();
+  });
+
   it("coalesces focus, visibility, and online bursts after one stale refresh", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
     const cleanup = await openEditor();

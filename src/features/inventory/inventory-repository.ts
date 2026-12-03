@@ -68,6 +68,7 @@ async function list(onProgress?: (products: contract.InventoryProduct[], progres
 export const inventoryRepository = {
   list,
   context: () => call("getInventoryContext", { includeAssignedLocations: true }, contract.inventoryContextSchema),
+  productSummary: (productId: string) => call("getInventoryProductSummary", contract.getInventoryProductInputSchema.parse({ productId, includeSummary: true, includePackaging: true }), contract.inventoryProductSchema.nullable()),
   detail: (productId: string) => call("getInventoryProduct", contract.getInventoryProductInputSchema.parse({ productId, includeSummary: true, includePackaging: true }), contract.inventoryProductDetailSchema),
   save: ({ scanBarcodes, ...input }: contract.SaveInventoryProductInput) => {
     const product = contract.saveInventoryProductInputSchema.parse({ ...input, includeSummary: true, includePackaging: true });

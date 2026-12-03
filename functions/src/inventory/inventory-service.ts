@@ -135,6 +135,18 @@ export class InventoryService {
     return { products: docs.map((doc) => inventoryProductFromDocument(doc.data())).filter((product) => product.status !== "deleted"),
       nextCursor: snapshot.docs.length > 100 ? docs.at(-1)!.id : null };
   }
+  async productSummary(productId: string, actor: InventoryActor) {
+    return this.db.runTransaction(async (transaction) => {
+      await verifyInventoryTransactionActor(this.db, transaction, actor, "read");
+      const snapshot = await transaction.get(this.productRef(productId));
+      if (!snapshot.exists || snapshot.get("status") === "deleted") return null;
+      const product = inventoryProductFromDocument(snapshot.data()!);
+      if (product.lotSummary) return product;
+      // Pre-summary documents still need their own lots to produce the same card.
+      const lots = await transaction.get(this.lotsQuery(productId));
+      return { ...product, lotSummary: summarizeInventoryLotGroups(this.parseLots(lots.docs)) };
+    });
+  }
   async detail(productId: string, actor: InventoryActor) {
     return this.db.runTransaction(async (transaction) => {
       await verifyInventoryTransactionActor(this.db, transaction, actor, "read");

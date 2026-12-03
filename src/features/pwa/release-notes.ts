@@ -8,9 +8,9 @@ export interface AppReleaseNotes {
 // arrive before a device reopens the app.
 export const releaseNotesRequest = "ONNURIWAY_RELEASE_NOTES";
 export const appRelease: AppReleaseNotes = {
-  id: "2026-12-03.2",
+  id: "2026-12-03.3",
   date: "2026-12-03",
   changes: [
-    { title: "재고를 변경한 직원이 보여요", text: "새 재고 알림과 재고 알림함에서 입고·출고·조정을 한 직원 이름을 확인할 수 있어요." },
+    { title: "거래처 목록을 가볍게 갱신해요", text: "거래처와 납품사진 화면은 변경이 있을 때만 거래처 목록을 다시 받아요. 재고 알림도 변경된 품목만 확인해요." },
   ],
 };

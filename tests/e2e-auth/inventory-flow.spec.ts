@@ -533,7 +533,12 @@ test("inventory notices follow assignment, live adjustments and silent reconnect
     let allowStockRead!: () => void;
     const heldRead = new Promise<void>(resolve => { allowStockRead = resolve; });
     const holdStock = async (route: Route) => { await heldRead; await route.fallback(); };
-    await page.route("**/getInventoryProduct", holdStock);
+    const stockReads: string[] = [];
+    page.on("request", request => {
+      const name = new URL(request.url()).pathname.split("/").at(-1)!;
+      if (request.method() === "POST" && ["getInventoryProductSummary", "getInventoryProduct", "listInventoryProducts"].includes(name)) stockReads.push(name);
+    });
+    await page.route("**/getInventoryProductSummary", holdStock);
     const first = await submitMutation(coworker, form, "출고 기록", "recordInventoryMovement");
     revision = inventoryProductSchema.parse(first.result?.product).stockRevision;
     try {
@@ -541,9 +546,15 @@ test("inventory notices follow assignment, live adjustments and silent reconnect
       await expect(card).toContainText("냉동1 · 출고");
       await expect(card).toContainText(`변경한 직원: ${actorName}`);
       await expect(stockRow).toHaveAccessibleName(name + ", 580 봉, 상세 보기");
-    } finally { allowStockRead(); }
+    } finally {
+      const confirmed = page.waitForResponse(response => response.request().method() === "POST"
+        && new URL(response.url()).pathname.endsWith("/getInventoryProductSummary"));
+      allowStockRead();
+      expect((await confirmed).status()).toBe(200);
+    }
     await expect(stockRow).toHaveAccessibleName(name + ", 579 봉, 상세 보기");
-    await page.unroute("**/getInventoryProduct", holdStock);
+    expect(stockReads).toEqual(["getInventoryProductSummary"]);
+    await page.unroute("**/getInventoryProductSummary", holdStock);
     await expect(search).toBeFocused();
     const addButton = page.getByRole("group", { name: "새 품목 등록 방식" });
     const checkActionPosition = async () => {
@@ -618,6 +629,7 @@ test("inventory notices follow assignment, live adjustments and silent reconnect
     await expect(detail.getByRole("combobox", { name: "상세 보관 장소" })).toHaveValue("freezer1");
     const quantity = detail.getByText("현재 재고", { exact: true }).locator("../..").locator("strong").first();
     await expect(quantity).toHaveText("19봉");
+    const detailReadsBeforeNotice = stockReads.filter(name => name === "getInventoryProduct").length;
     await move("adjust", 15);
     const refresh = detail.getByRole("button", { name: "최신 수량 보기" });
     await expect(detail.getByRole("status").filter({ hasText: "냉동1 수량 조정 · −4봉" })).toBeVisible();
@@ -630,6 +642,7 @@ test("inventory notices follow assignment, live adjustments and silent reconnect
       await readerLogo.tap();
       await expect(reader.getByRole("dialog", { name: "재고 알림함" }).getByText("−4봉")).toBeVisible();
       await expect(page.locator("button[data-unread]")).toHaveAttribute("data-unread", "false");
+      expect(stockReads.filter(name => name === "getInventoryProduct")).toHaveLength(detailReadsBeforeNotice);
       await expect(quantity).toHaveText("19봉");
       await expect(refresh).toBeEnabled();
     } finally { await reader.close(); }

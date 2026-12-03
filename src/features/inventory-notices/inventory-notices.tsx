@@ -9,7 +9,8 @@ import { createNoticeSound } from "./notice-sound";
 import type { StockSyncProps } from "../inventory/inventory-notice-stock-sync";
 
 const NoticeInbox = dynamic(() => import("./notice-controls").then(module => module.NoticeInbox));
-const InlineNotice = dynamic(() => import("./notice-controls").then(module => module.InlineNotice));
+// Keep the open detail mounted while its first change notice loads.
+const InlineNotice = dynamic(() => import("./notice-controls").then(module => module.InlineNotice), { loading: () => null });
 // Keep the focused workspace mounted while its background reader first loads.
 const InventoryStockReads = dynamic(() => import("../inventory/inventory-notice-stock-sync").then(module => module.InventoryStockReads), { loading: () => null });
 const DeviceSetting = dynamic(() => import("./device-setting").then(module => module.DeviceSetting));

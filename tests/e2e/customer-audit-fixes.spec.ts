@@ -26,7 +26,7 @@ test.beforeAll(async () => {
   } }]);
 });
 
-async function open(page: Page, admin = false) {
+async function open(page: Page, admin = false, catalog?: string) {
   const errors: string[] = [], external: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -37,8 +37,9 @@ async function open(page: Page, admin = false) {
     if (url.pathname !== "/") return route.abort();
     return route.fulfill({ contentType: "text/html", body: `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>거래처 회귀 확인</title><style>${fixture.css}</style></head><body><div id="root"></div><script>${fixture.script.replaceAll("</script>", "<\\/script>")}</script></body></html>` });
   });
-  await page.goto(`http://customer-audit.test/${admin ? "?admin=1" : ""}`);
-  await expect(page.getByRole("button", { name: admin ? "합성감사 거래처 수정" : "전체보기", exact: true })).toBeEnabled();
+  await page.goto(`http://customer-audit.test/${catalog ? `?catalog=${catalog}` : admin ? "?admin=1" : ""}`);
+  if (catalog) await expect(page.getByLabel(catalog)).toHaveText("228/1");
+  else await expect(page.getByRole("button", { name: admin ? "합성감사 거래처 수정" : "전체보기", exact: true })).toBeEnabled();
   await expect(page.locator("[data-freshness]")).toHaveCount(0);
   return { errors, external };
 }
@@ -79,6 +80,7 @@ test("a removed district no longer hides refreshed customers", async ({ page }) 
   await page.evaluate(() => {
     const audit = window.customerAudit;
     audit.resolveRegions();
+    audit.catalogVersion = "f1af5f25-a023-4ec0-a01f-0a416c7f08cf";
     audit.customers = audit.customers.map((customer) => ({ ...customer, district: "유성구", administrativeDong: "온천1동", deliveryAddress: "대전광역시 유성구 합성로 2" }));
     audit.nowOffset = 61_000;
     window.dispatchEvent(new Event("focus"));
@@ -120,6 +122,39 @@ for (const admin of [false, true]) test(`${admin ? "admin" : "workspace"} retain
   await expect(page.locator("[data-freshness]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: admin ? "합성감사 거래처 수정" : "합성감사 거래처 상세 정보", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "다시 불러오기", exact: true })).toHaveCount(0);
-  expect(await page.evaluate(() => window.customerAudit.calls.every((call) => ["listCustomers", "reverseCustomerLocation"].includes(call.name)))).toBe(true);
+  expect(await page.evaluate(() => window.customerAudit.calls.every((call) => ["getCustomerCatalogVersion", "listCustomers", "reverseCustomerLocation"].includes(call.name)))).toBe(true);
+  expect(diagnostics).toEqual({ errors: [], external: [] });
+});
+
+for (const start of ["directory", "photos"]) test(`shared catalog reads with ${start} open first`, async ({ page }) => {
+  await page.clock.install();
+  const diagnostics = await open(page, false, start);
+  const counts = () => page.evaluate(() => {
+    const names = window.customerAudit.calls.map(call => call.name);
+    return [names.filter(name => name === "listCustomers").length, names.filter(name => name === "getCustomerCatalogVersion").length];
+  });
+  await page.clock.runFor(180_000);
+  await expect.poll(counts).toEqual([1, 5]);
+  await page.getByRole("button", { name: "Switch" }).click();
+  await expect(page.getByLabel(start === "directory" ? "photos" : "directory")).toHaveText("228/1");
+  await page.clock.runFor(120_000);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(counts).toEqual([1, 8]);
+
+  await page.getByRole("button", { name: "Both" }).click();
+  await page.evaluate(() => {
+    const audit = window.customerAudit;
+    audit.customers = audit.customers.map((row, i) => i ? row : { ...row, revision: 2 });
+    audit.catalogVersion = "f1af5f25-a023-4ec0-a01f-0a416c7f08cf";
+  });
+  await page.clock.runFor(60_000);
+  await expect(page.getByLabel("directory")).toHaveText("228/2");
+  await expect(page.getByLabel("photos")).toHaveText("228/2");
+  expect(await counts()).toEqual([2, 10]);
   expect(diagnostics).toEqual({ errors: [], external: [] });
 });

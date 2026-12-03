@@ -12,7 +12,7 @@ import { setGlobalOptions } from "firebase-functions/v2/options";
 export { employeeLogin, employeeLogout } from "./auth/callables.js";
 export { changeEmployeePin } from "./auth/employee-pin-callables.js";
 export { listGoogleAdminAccess, registerGoogleAdminAccess, disableGoogleAdminAccess } from "./admin/google-admin-access-callables.js";
-export { listCustomers, saveCustomer, searchCustomerLocations, reverseCustomerLocation } from "./customer/callables.js";
+export { getCustomerCatalogVersion, listCustomers, saveCustomer, searchCustomerLocations, reverseCustomerLocation } from "./customer/callables.js";
 export { uploadCustomerPhoto, getCustomerPhoto, expireCustomerPhotos } from "./customer/customer-photo-callables.js";
 export {
   createDeliveryPhoto,
@@ -28,7 +28,7 @@ export {
 export { analyzeInventoryProductLabel, lookupInventoryBarcode, bindInventoryProductBarcode, searchInventoryFoodProducts, recordInventoryRegistrationOutcome } from "./inventory/scan-callables.js";
 export { acknowledgeInventoryInbox, configureInventoryPush, deliverInventoryPush } from "./inventory/notice-delivery.js";
 export {
-  getInventoryContext, getInventoryLocationAssignments, setInventoryLocationAssignments, listInventoryProducts, getInventoryProduct, saveInventoryProduct,
+  getInventoryContext, getInventoryLocationAssignments, setInventoryLocationAssignments, listInventoryProducts, getInventoryProductSummary, getInventoryProduct, saveInventoryProduct,
   recordInventoryMovement, recordInventoryCount, updateInventoryLot,
   assignInventoryNoticeRecipient, setInventoryNoticePreference,
   setInventoryProductStatus, deleteInventoryProduct, updateInventorySettings,

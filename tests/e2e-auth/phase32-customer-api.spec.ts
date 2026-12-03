@@ -124,13 +124,22 @@ test("verified admin creates, revises, clears notices and closes a retained cust
   const customer = customerSchema.parse(creation.result); createdCustomers.add(customer.customerId);
   expect(customer).toMatchObject({ revision: 1, noticeType: "new", companyId: "onnuri", accessPassword: "001234*" });
   expect(creation.cacheControl).toContain("no-store");
+  const readVersion = () => call("getCustomerCatalogVersion", staffToken, {});
+  const first = await readVersion();
+  expect(first.cacheControl).toContain("no-store");
+  expect(first.result).toEqual(expect.any(String));
   const repeated = await call("saveCustomer", adminToken, create);
+  expect((await readVersion()).result).toBe(first.result);
   expect(repeated.result).toEqual(customer);
   const changed = await call("saveCustomer", adminToken, request({ customerId: customer.customerId, expectedRevision: 1, draft: { ...draft, accessPassword: "000001#" } }));
   expect(changed.error).toBeUndefined();
+  const second = await readVersion();
+  expect(second.result).toEqual(expect.any(String));
+  expect(second.result).not.toBe(first.result);
   expect(customerSchema.parse(changed.result)).toMatchObject({ revision: 2, noticeType: "changed", accessPassword: "000001#" });
   const stale = await call("saveCustomer", adminToken, request({ customerId: customer.customerId, expectedRevision: 1 }));
   expect(stale.error?.status).toBe("ABORTED");
+  expect((await readVersion()).result).toBe(second.result);
   const closed = await call("saveCustomer", adminToken, request({ customerId: customer.customerId, expectedRevision: 2, clearNotice: true,
     draft: { ...draft, accessPassword: "000001#", status: "closed" },
   }));
@@ -172,6 +181,8 @@ test("active employees create and edit customers with immutable actor audit and 
 test("customer callables reject outsider and unauthenticated access and malformed tenant inputs", async () => {
   expect((await call("saveCustomer", outsiderToken, request())).error?.status).toBe("FAILED_PRECONDITION");
   expect((await call("saveCustomer", null, request())).error?.status).toBe("UNAUTHENTICATED");
+  expect((await call("getCustomerCatalogVersion", null, {})).error?.status).toBe("UNAUTHENTICATED");
+  expect((await call("getCustomerCatalogVersion", outsiderToken, {})).error?.status).toBe("FAILED_PRECONDITION");
   expect((await call("listCustomers", null, { afterId: null })).error?.status).toBe("UNAUTHENTICATED");
   expect((await call("listCustomers", outsiderToken, { afterId: null })).error?.status).toBe("FAILED_PRECONDITION");
   expect((await call("listCustomers", staffToken, { afterId: null, companyId: "another" })).error?.status).toBe("INVALID_ARGUMENT");

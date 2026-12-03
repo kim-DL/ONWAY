@@ -6,6 +6,7 @@ export type CustomerWorkspaceSnapshot = {
   catalog: null | {
     customers: Customer[];
     freshness: RevalidationFreshness;
+    version?: string;
   };
   ui: { query: string; searchOpen: boolean; scrollTop: number; limit: number };
 };
@@ -23,10 +24,9 @@ function emptySnapshot(): CustomerWorkspaceSnapshot {
   return { catalog: null, ui: { query: "", searchOpen: false, scrollTop: 0, limit: 32 } };
 }
 
-function sessionEntry(namespace: string) {
+export function getCustomerWorkspaceSession(namespace: string) {
   if (entry?.namespace !== namespace) {
-    entry?.coordinator.invalidate();
-    clearCustomerDirectoryRegionCache();
+    clearCustomerWorkspaceSnapshot();
     entry = {
       namespace,
       coordinator: new RevalidationCoordinator(namespace),
@@ -37,12 +37,12 @@ function sessionEntry(namespace: string) {
   return entry;
 }
 
-export function readCustomerWorkspaceSnapshot(namespace: string) {
-  return sessionEntry(namespace).snapshot;
+export function isCurrentCustomerWorkspaceSession(session: CustomerSessionEntry) {
+  return entry === session;
 }
 
-export function getCustomerRevalidationCoordinator(namespace: string) {
-  return sessionEntry(namespace).coordinator;
+export function readCustomerWorkspaceSnapshot(namespace: string) {
+  return getCustomerWorkspaceSession(namespace).snapshot;
 }
 
 export function updateCustomerWorkspaceUi(namespace: string, ui: Partial<CustomerWorkspaceSnapshot["ui"]>) {
@@ -55,11 +55,11 @@ export function beginCustomerCatalogRead(namespace: string) {
   return entry?.namespace === namespace ? entry.writeGeneration : null;
 }
 
-export function commitCustomerCatalogRead(namespace: string, customers: Customer[], expectedWriteGeneration: number | null) {
+export function commitCustomerCatalogRead(namespace: string, customers: Customer[], expectedWriteGeneration: number | null, version?: string) {
   const current = entry;
   if (!current || current.namespace !== namespace || expectedWriteGeneration === null) return null;
-  if (current.writeGeneration !== expectedWriteGeneration && current.snapshot.catalog) return current.snapshot.catalog.customers;
-  current.snapshot = { ...current.snapshot, catalog: { customers, freshness: "fresh" } };
+  if (current.writeGeneration !== expectedWriteGeneration) return current.snapshot.catalog?.customers ?? null;
+  current.snapshot = { ...current.snapshot, catalog: { customers, freshness: "fresh", ...(version && { version }) } };
   return customers;
 }
 
@@ -86,6 +86,7 @@ export function clearCustomerWorkspaceSnapshot(namespace?: string) {
   clearCustomerDirectoryRegionCache(namespace);
   if (!entry || namespace && entry.namespace !== namespace) return;
   entry.coordinator.invalidate();
+  entry.snapshot = emptySnapshot();
   entry = null;
 }
 

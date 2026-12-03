@@ -2,7 +2,7 @@
 export {
   CUSTOMER_COMPANY_ID, CUSTOMER_COLLECTION_PATH, customerContactSchema,
   customerDraftSchema, customerSchema, customerPointSchema,
-  customerListPageSchema, customerLocationCandidateSchema, customerRegionSchema,
+  customerCatalogVersionSchema, customerListPageSchema, customerLocationCandidateSchema, customerRegionSchema,
   saveCustomerInputSchema, normalizeCustomerName, getCustomerChoseong,
   CUSTOMER_PHOTO_MAX_BYTES, CUSTOMER_PHOTO_CONTENT_TYPES, customerOverviewPhotoSchema,
   customerPhotoUploadResultSchema, customerPhotoDownloadSchema, getCustomerPhotoInputSchema,
