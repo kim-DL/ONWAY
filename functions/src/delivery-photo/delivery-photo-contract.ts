@@ -129,10 +129,16 @@ const galleryCursorSchema = z.object({
 }).strict();
 export type DeliveryPhotoGalleryCursor = z.infer<typeof galleryCursorSchema>;
 
+const dayVersionSchema = z.string().regex(/^\d+:\d+$/);
+const validationFields = { checkVersion: z.boolean().optional(), knownVersion: dayVersionSchema.optional() };
+export const unchangedPhotoDaySchema = z.object({
+  scope: z.literal("unchanged"), deliveryDateKey: deliveryDateKeySchema, version: dayVersionSchema,
+}).strict();
+
 export const listDeliveryPhotosInputSchema = z.discriminatedUnion("scope", [
-  z.object({ scope: z.literal("today") }).strict(),
+  z.object({ scope: z.literal("today"), ...validationFields }).strict(),
   z.object({ scope: z.literal("gallery"), deliveryDateKey: deliveryDateKeySchema,
-    customerId: idSchema.optional(), cursor: galleryCursorSchema.optional() }).strict(),
+    ...validationFields, customerId: idSchema.optional(), cursor: galleryCursorSchema.optional() }).strict(),
   z.object({ scope: z.literal("customer"), customerId: idSchema, deliveryDateKey: deliveryDateKeySchema.optional(),
     limit: z.number().int().min(1).max(100).default(30) }).strict(),
 ]);
@@ -144,14 +150,14 @@ export const deliveryPhotoCustomerSummarySchema = z.object({
 export const deliveryPhotoTodayResultSchema = z.object({
   scope: z.literal("today"),
   deliveryDateKey: deliveryDateKeySchema,
-  truncated: z.boolean(),
+  version: dayVersionSchema.optional(), truncated: z.boolean(),
   photos: z.array(deliveryPhotoMetadataSchema).max(500),
   customers: z.array(deliveryPhotoCustomerSummarySchema).max(500),
 }).strict();
 export const listDeliveryPhotosResultSchema = z.discriminatedUnion("scope", [
-  deliveryPhotoTodayResultSchema,
+  deliveryPhotoTodayResultSchema, unchangedPhotoDaySchema,
   z.object({
-    scope: z.literal("gallery"), deliveryDateKey: deliveryDateKeySchema, customerId: idSchema.nullable(),
+    scope: z.literal("gallery"), deliveryDateKey: deliveryDateKeySchema, customerId: idSchema.nullable(), version: dayVersionSchema.optional(),
     photos: z.array(deliveryPhotoMetadataSchema).max(DELIVERY_PHOTO_GALLERY_PAGE_SIZE), nextCursor: galleryCursorSchema.nullable(),
   }).strict(),
   z.object({

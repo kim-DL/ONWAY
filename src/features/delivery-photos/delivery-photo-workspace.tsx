@@ -39,7 +39,7 @@ export function DeliveryPhotoWorkspace({ session, onOpenCustomerDetail, requeste
   galleryOpen?: boolean;
   onOpenGallery?: () => void;
 }) {
-  const data = useDeliveryPhotoData(session);
+  const data = useDeliveryPhotoData(session, galleryOpen);
   const snapshot = data.snapshot;
   const catalog = useDeliveryPhotoCatalog(session, data.clear);
   const inputs = useRef<DeliveryPhotoInputControllerHandle>(null);

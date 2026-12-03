@@ -39,7 +39,7 @@ describe("delivery photo authenticated repository", () => {
     const signal = new AbortController().signal;
     mock.call.mockResolvedValue({ data: { scope: "gallery", deliveryDateKey: date, customerId: null, photos: [latest], nextCursor: null } });
     await readGalleryPage(session, date, undefined, null, signal);
-    expect(Object.keys(mock.call.mock.calls[0]![1])).toEqual(["scope", "deliveryDateKey"]);
+    expect(Object.keys(mock.call.mock.calls[0]![1])).toEqual(["scope", "deliveryDateKey", "checkVersion"]);
     await expect(readGalleryPage(session, date, "different", null, signal)).rejects.toMatchObject({ code: "delivery-photo/invalid-response" });
     await expect(readGalleryPage(session, "2026-09-22", undefined, null, signal)).rejects.toMatchObject({ code: "delivery-photo/invalid-response" });
   });

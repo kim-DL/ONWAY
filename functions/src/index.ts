@@ -9,6 +9,7 @@ export {
 } from "./export/callables.js";
 import { setGlobalOptions } from "firebase-functions/v2/options";
 
+export { expireSchoolPhotoVersions } from "./photo/retired-versions.js";
 export { employeeLogin, employeeLogout } from "./auth/callables.js";
 export { changeEmployeePin } from "./auth/employee-pin-callables.js";
 export { listGoogleAdminAccess, registerGoogleAdminAccess, disableGoogleAdminAccess } from "./admin/google-admin-access-callables.js";

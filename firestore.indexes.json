@@ -1,5 +1,8 @@
 {
   "indexes": [
+    {"collectionGroup": "salesVisits", "queryScope": "COLLECTION", "fields": [{"fieldPath": "assignmentSnapshot.assigneeIds", "arrayConfig": "CONTAINS"}, {"fieldPath": "cycleId", "order": "ASCENDING"}, {"fieldPath": "visitedAt", "order": "DESCENDING"}]},
+    {"collectionGroup": "salesVisits", "queryScope": "COLLECTION", "fields": [{"fieldPath": "assignmentSnapshot.assigneeIds", "arrayConfig": "CONTAINS"}, {"fieldPath": "visitedAt", "order": "DESCENDING"}]},
+    {"collectionGroup": "exportJobs", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "expiresAt", "order": "ASCENDING"}]},
     {
       "collectionGroup": "inventoryNotices",
       "queryScope": "COLLECTION",
@@ -67,6 +70,7 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "inventoryPushRetries", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "customers", "fieldPath": "*", "indexes": [] },
     { "collectionGroup": "inventoryScanRequests", "fieldPath": "reading", "indexes": [] },
     { "collectionGroup": "inventoryScanRequests", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },

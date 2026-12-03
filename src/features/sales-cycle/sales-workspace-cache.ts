@@ -9,6 +9,8 @@ import { employeeDirectorySchema } from "@/domain/identity";
 import { salesAssignmentSchema, salesCycleSchema, salesZoneSchema } from "@/domain/sales";
 import { schoolSchema } from "@/domain/school";
 
+import { clearSalesTargets } from "./sales-query-session";
+
 const DATABASE_NAME = "onnuriway-sales-workspace-v1";
 const DATABASE_VERSION = 1;
 const MAX_CYCLES_PER_SESSION = 18;
@@ -101,6 +103,7 @@ export async function invalidateCachedSalesWorkspace(sessionNamespace: string, c
 }
 
 export async function clearSalesWorkspaceClientState() {
+  clearSalesTargets();
   memoryCache.clear();
   if (typeof indexedDB === "undefined") return;
   const database = await getDatabase();

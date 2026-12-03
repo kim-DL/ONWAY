@@ -88,7 +88,11 @@ if (today.scope !== "today" || today.photos.length !== 1 || today.customers[0]?.
 const recent = await service.list({ scope: "customer", customerId: "delivery-photo-a", limit: 30 }, actor, now);
 if (recent.scope !== "customer" || recent.photos.length !== 1) throw new Error("Recent customer list failed.");
 const daily = await service.list({ scope: "customer", customerId: photo.customerId, limit: 30, deliveryDateKey: photo.deliveryDateKey }, actor, now);
-if (daily.photos.length !== 1 || daily.photos[0]?.photoId !== photo.photoId) throw new Error("Seoul day query failed.");
+if (daily.scope !== "customer" || daily.photos.length !== 1 || daily.photos[0]?.photoId !== photo.photoId) throw new Error("Seoul day query failed.");
+const initialVersion = await service.list({ scope: "today", checkVersion: true }, actor, now);
+assert.ok(initialVersion.scope === "today" && initialVersion.version);
+const sameDay = await service.list({ scope: "today", checkVersion: true, knownVersion: initialVersion.version }, actor, now);
+assert.equal(sameDay.scope, "unchanged");
 const download = await service.get({ photoId: photo.photoId, variant: "evidence" }, actor, now, () => now);
 if (!download.fileBase64 || download.contentType !== "image/webp") throw new Error("Private relay failed.");
 
@@ -111,6 +115,10 @@ try { await service.delete({ requestId: randomUUID(), photoId: photo.photoId }, 
 if (!deniedLateOwner) throw new Error("The owner deleted a photo after its Seoul calendar day.");
 const adminRequestId = randomUUID();
 const adminDelete = await service.delete({ requestId: adminRequestId, photoId: photo.photoId }, adminActor, nextDay);
+const changedDay = await service.list({ scope: "gallery", deliveryDateKey: photo.deliveryDateKey,
+  checkVersion: true, knownVersion: initialVersion.version }, actor, nextDay);
+assert.ok(changedDay.scope === "gallery" && !changedDay.photos.some(item => item.photoId === photo.photoId));
+
 if ((await service.delete({ requestId: adminRequestId, photoId: photo.photoId }, adminActor, nextDay)).deletedAt !== adminDelete.deletedAt) {
   throw new Error("Admin delete replay was not stable.");
 }

@@ -1,3 +1,4 @@
+import { expireRetiredVersions } from "../functions/src/photo/retired-versions.js";
 import { randomUUID } from "node:crypto";
 
 import { getApps, initializeApp } from "firebase-admin/app";
@@ -106,6 +107,13 @@ if (audit.size !== 4) throw new Error(`Expected 4 photo audit events, received $
 if (photoFiles.length !== 6) throw new Error("Immutable photo versions were not preserved.");
 if (temporaryFiles.length !== 0) throw new Error("Temporary upload objects were not cleaned.");
 
+const dayMs = 86_400_000;
+await expireRetiredVersions(database, bucket, Date.now() + 89 * dayMs);
+if ((await bucket.getFiles({ prefix: metadata.ref.path + "/" }))[0].length !== 6) throw new Error("Premature version expiration");
+await expireRetiredVersions(database, bucket, Date.now() + 91 * dayMs);
+const retained = (await bucket.getFiles({ prefix: metadata.ref.path + "/" }))[0];
+if (retained.length !== 3 || retained.some(file => !file.name.includes("/" + replaced.versionId + "/"))) throw new Error("Incorrect retained school photo");
+if (await expireRetiredVersions(database, bucket, Date.now() + 92 * dayMs)) throw new Error("Retention did not resume after its cursor");
 console.log(JSON.stringify({
   status: "phase8-photo-gate-passed",
   revision: metadata.get("photoRevision"),

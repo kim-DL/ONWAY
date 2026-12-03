@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { Timestamp, getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
 import { exportCsvInputSchema } from "../functions/src/export/csv-export-contract.js";
@@ -57,6 +57,11 @@ const [jobs, audits, files] = await Promise.all([
 if (jobs.size !== 1 || audits.size !== 1 || files[0].length !== 1) throw new Error(`Expected one job/audit/file, received ${jobs.size}/${audits.size}/${files[0].length}.`);
 if (audits.docs[0]?.get("rowCount") !== 1 || audits.docs[0]?.get("scope") !== "own") throw new Error("CSV audit context is incomplete.");
 
+const oldJobs = database.batch();
+for (let i = 0; i < 101; i++) oldJobs.set(database.doc("exportJobs/old-expired-" + i), {
+  status: "expired", storagePath: null, expiresAt: Timestamp.fromMillis(1),
+});
+await oldJobs.commit();
 const expiration = await service.expireCompleted(new Date("2026-08-25T04:00:00.000Z"));
 const [expiredJob, expiredFiles] = await Promise.all([
   database.doc(`exportJobs/${result.jobId}`).get(), bucket.getFiles({ prefix: `exports/${ownActor.employeeId}/${result.jobId}/` }),

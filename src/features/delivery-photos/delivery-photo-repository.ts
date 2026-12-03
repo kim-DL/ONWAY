@@ -8,7 +8,7 @@ import { z } from "zod";
 import {
   deliveryPhotoDayResultSchema,
   deliveryPhotoRouteSchema,
-  deliveryPhotoTodayResultSchema,
+  deliveryPhotoTodayResultSchema, unchangedPhotoDaySchema,
   getDeliveryPhotoDayInputSchema,
   getDeliveryPhotoRouteInputSchema,
   saveDeliveryPhotoDayInputSchema,
@@ -40,7 +40,14 @@ export function deliveryPhotoErrorKind(error: unknown): "auth" | "conflict" | "t
 export const deliveryPhotoRepository = {
   getRoute: () => call("getDeliveryPhotoRoute", getDeliveryPhotoRouteInputSchema.parse({}), deliveryPhotoRouteSchema.nullable()),
   getDay: () => call("getDeliveryPhotoDay", getDeliveryPhotoDayInputSchema.parse({}), deliveryPhotoDayResultSchema),
-  listToday: () => call("listDeliveryPhotos", { scope: "today" }, deliveryPhotoTodayResultSchema),
+  async listToday(cached?: DeliveryPhotoTodayResult | null) {
+    const knownVersion = cached?.photos.some(photo => Date.parse(photo.expiresAt) <= Date.now()) ? undefined : cached?.version;
+    const input = { scope: "today", ...(cached !== undefined && { checkVersion: true, ...(knownVersion && { knownVersion }) }) };
+    const result = await call("listDeliveryPhotos", input, deliveryPhotoTodayResultSchema.or(unchangedPhotoDaySchema));
+    if (result.scope === "today") return result;
+    if (cached?.version === result.version && cached.deliveryDateKey === result.deliveryDateKey) return cached;
+    throw new Error("Unexpected photo day version");
+  },
   saveRoute: (input: SaveInput) => call("saveDeliveryPhotoRoute", saveDeliveryPhotoRouteInputSchema.parse(input), deliveryPhotoRouteSchema),
   saveDay: (input: SaveInput) => call("saveDeliveryPhotoDay", saveDeliveryPhotoDayInputSchema.parse(input), deliveryPhotoDayResultSchema),
 };
