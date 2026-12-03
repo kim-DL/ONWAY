@@ -28,6 +28,7 @@ type SalesWorkspaceState = {
 
 export function useSalesWorkspace(session: AuthenticatedSession, cycleId?: string | null) {
   const sessionNamespace = useMemo(() => createSalesSessionNamespace(session), [session]);
+  const identity = JSON.stringify([session.uid, session.claims.permissionsVersion]);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<SalesWorkspaceState>({
     status: "loading",
@@ -38,7 +39,7 @@ export function useSalesWorkspace(session: AuthenticatedSession, cycleId?: strin
   });
 
   useEffect(() => {
-    const release = retainSalesTargets(sessionNamespace);
+    const release = retainSalesTargets(sessionNamespace, identity);
     let cancelled = false;
 
     const run = async () => {
@@ -70,7 +71,7 @@ export function useSalesWorkspace(session: AuthenticatedSession, cycleId?: strin
 
     void run();
     return () => { cancelled = true; release(); };
-  }, [attempt, cycleId, sessionNamespace]);
+  }, [attempt, cycleId, sessionNamespace, identity]);
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   return { ...state, retry };

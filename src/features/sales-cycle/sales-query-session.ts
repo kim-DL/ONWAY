@@ -2,6 +2,7 @@
 // across screen transitions lets Firestore deliver changes instead of a new scan.
 const targets = new Map<string, () => void>();
 let owner = "";
+let ownerIdentity = "";
 let users = 0;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
@@ -10,16 +11,18 @@ export function clearSalesTargets() {
   for (const stop of targets.values()) stop();
   targets.clear();
   owner = "";
+  ownerIdentity = "";
   users = 0;
 }
 
-export function retainSalesTargets(session: string) {
-  if (owner !== session) clearSalesTargets();
+export function retainSalesTargets(session: string, identity = session) {
+  if (owner !== session || ownerIdentity !== identity) clearSalesTargets();
   owner = session;
+  ownerIdentity = identity;
   users++;
   clearTimeout(expiry);
   return () => {
-    if (owner === session && --users === 0) expiry = setTimeout(clearSalesTargets, 60_000);
+    if (owner === session && ownerIdentity === identity && --users === 0) expiry = setTimeout(clearSalesTargets, 60_000);
   };
 }
 

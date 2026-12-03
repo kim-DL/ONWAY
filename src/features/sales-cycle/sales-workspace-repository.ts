@@ -47,7 +47,7 @@ export class SalesWorkspaceSetupRequiredError extends Error {
 }
 
 export function createSalesSessionNamespace(session: AuthenticatedSession) {
-  return `onnuriway:${session.claims.employeeId}:sales:${session.claims.sessionVersion}:${session.claims.permissionsVersion}`;
+  return `onnuriway:${session.claims.employeeId}:sales:${session.claims.sessionVersion}`;
 }
 
 export async function loadSalesWorkspaceSchools(schoolIds: readonly string[], namespace = "") {
