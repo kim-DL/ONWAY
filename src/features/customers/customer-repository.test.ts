@@ -11,6 +11,7 @@ vi.mock("firebase/auth", () => ({ onAuthStateChanged: (_auth: unknown, callback:
 } }));
 
 import { customerDraftSchema, customerSchema, getCustomerChoseong, normalizeCustomerName, type SaveCustomerInput } from "@/domain/customer";
+import { subscribe as subscribeCatalog } from "./customer-catalog-watcher";
 import { customerErrorMessage, customerRepository } from "./customer-repository";
 import { acceptCustomerWorkspaceWrite, clearCustomerWorkspaceSnapshot, readCustomerWorkspaceSnapshot } from "./customer-workspace-snapshot";
 
@@ -76,18 +77,30 @@ describe("sensitive customer repository lifecycle", () => {
     resolve({ data: saved });
     await expect(pending).rejects.toMatchObject({ code: "unauthenticated" });
   });
+  it("does not start a deferred subscription under a different signed-in employee", async () => {
+    vi.resetModules();
+    const { customerRepository: coldRepository } = await import("./customer-repository");
+    const receive = vi.fn(), error = vi.fn();
+    cleanups.push(coldRepository.subscribe("one:1:1", receive, error));
+    auth.currentUser = { uid: "someone-else" };
+    await vi.dynamicImportSettled();
+    expect(receive).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ code: "unauthenticated" }), false);
+    expect(reads()).toEqual({ pages: 0, checks: 0 });
+  });
   it("does not deliver a late response after unsubscribe", async () => {
     let resolve!: (value: unknown) => void;
     sdk.call.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
     const receive = vi.fn(); const error = vi.fn();
     const stop = customerRepository.subscribe("one:1:1", receive, error); stop();
+    await vi.dynamicImportSettled();
     resolve({ data: "initial" });
     await vi.advanceTimersByTimeAsync(0);
     expect(receive).not.toHaveBeenCalled(); expect(error).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(0);
   });
   it("retains the authenticated list offline, refreshes on recovery, and clears it on sign-out", async () => {
     const receive = vi.fn(); const error = vi.fn();
-    cleanups.push(customerRepository.subscribe("one:1:1", receive, error));
+    cleanups.push(subscribeCatalog("one:1:1", receive, error));
     await vi.advanceTimersByTimeAsync(0);
     expect(receive).toHaveBeenLastCalledWith([customer]);
     connection.onLine = false; viewport.dispatchEvent(new Event("offline"));
@@ -108,7 +121,7 @@ describe("sensitive customer repository lifecycle", () => {
     expect(sdk.call).not.toHaveBeenCalled();
   });
   it("revalidates on focus while avoiding overlapping and hidden-page polling", async () => {
-    cleanups.push(customerRepository.subscribe("one:1:1", vi.fn(), vi.fn()));
+    cleanups.push(subscribeCatalog("one:1:1", vi.fn(), vi.fn()));
     await vi.advanceTimersByTimeAsync(0);
     page.visibilityState = "hidden";
     await vi.advanceTimersByTimeAsync(60_000);
@@ -119,7 +132,7 @@ describe("sensitive customer repository lifecycle", () => {
   });
   it("coalesces focus, visibility, and online bursts inside the last-success TTL", async () => {
     const freshness = vi.fn();
-    cleanups.push(customerRepository.subscribe("one:1:1", vi.fn(), vi.fn(), freshness));
+    cleanups.push(subscribeCatalog("one:1:1", vi.fn(), vi.fn(), freshness));
     await vi.advanceTimersByTimeAsync(0);
     expect(reads()).toEqual({ pages: 1, checks: 2 });
 
@@ -135,7 +148,7 @@ describe("sensitive customer repository lifecycle", () => {
   });
   it("keeps the successful list visible when a background refresh fails", async () => {
     const receive = vi.fn(); const error = vi.fn(); const freshness = vi.fn();
-    cleanups.push(customerRepository.subscribe("one:1:1", receive, error, freshness));
+    cleanups.push(subscribeCatalog("one:1:1", receive, error, freshness));
     await vi.advanceTimersByTimeAsync(0);
     sdk.call.mockRejectedValueOnce({ code: "functions/unavailable" });
     await vi.advanceTimersByTimeAsync(60_000);
@@ -147,7 +160,7 @@ describe("sensitive customer repository lifecycle", () => {
   it("deduplicates an in-flight refresh across lifecycle events", async () => {
     let resolve!: (value: unknown) => void;
     sdk.call.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
-    cleanups.push(customerRepository.subscribe("one:1:1", vi.fn(), vi.fn()));
+    cleanups.push(subscribeCatalog("one:1:1", vi.fn(), vi.fn()));
     page.dispatchEvent(new Event("visibilitychange")); viewport.dispatchEvent(new Event("focus")); viewport.dispatchEvent(new Event("online"));
     expect(reads()).toEqual({ pages: 0, checks: 1 });
     resolve({ data: "initial" });
@@ -155,12 +168,12 @@ describe("sensitive customer repository lifecycle", () => {
     expect(reads()).toEqual({ pages: 1, checks: 2 });
   });
   it("reuses a warm snapshot inside TTL and revalidates it after TTL", async () => {
-    const first = customerRepository.subscribe("one:1:1", vi.fn(), vi.fn());
+    const first = subscribeCatalog("one:1:1", vi.fn(), vi.fn());
     await vi.advanceTimersByTimeAsync(0);
     first();
 
     const warmReceive = vi.fn();
-    const warm = customerRepository.subscribe("one:1:1", warmReceive, vi.fn(), vi.fn(), { hasData: true });
+    const warm = subscribeCatalog("one:1:1", warmReceive, vi.fn(), vi.fn(), { hasData: true });
     await vi.advanceTimersByTimeAsync(0);
     expect(reads()).toEqual({ pages: 1, checks: 2 });
     expect(warmReceive).not.toHaveBeenCalled();
@@ -168,7 +181,7 @@ describe("sensitive customer repository lifecycle", () => {
 
     await vi.advanceTimersByTimeAsync(60_001);
     const staleReceive = vi.fn();
-    cleanups.push(customerRepository.subscribe("one:1:1", staleReceive, vi.fn(), vi.fn(), { hasData: true }));
+    cleanups.push(subscribeCatalog("one:1:1", staleReceive, vi.fn(), vi.fn(), { hasData: true }));
     await vi.advanceTimersByTimeAsync(0);
     expect(reads()).toEqual({ pages: 1, checks: 3 });
     expect(staleReceive).toHaveBeenCalledWith([customer]);
@@ -179,7 +192,7 @@ describe("sensitive customer repository lifecycle", () => {
     sdk.call.mockImplementation(async (name) => ({ data: name === "getCustomerCatalogVersion"
       ? version : { customers: rows, nextCursor: null } }));
     const directory = vi.fn(), photos = vi.fn();
-    const open = (receive: typeof directory) => customerRepository.subscribe("one:1:1", receive, vi.fn(), vi.fn(), {
+    const open = (receive: typeof directory) => subscribeCatalog("one:1:1", receive, vi.fn(), vi.fn(), {
       hasData: readCustomerWorkspaceSnapshot("one:1:1").catalog !== null,
     });
     const stop = open(directory);
@@ -219,7 +232,7 @@ describe("sensitive customer repository lifecycle", () => {
       return { data: { customers: [{ ...customer, customerId: "c-250" }], nextCursor: null } };
     });
     const receive = vi.fn();
-    cleanups.push(customerRepository.subscribe("one:1:1", receive, vi.fn()));
+    cleanups.push(subscribeCatalog("one:1:1", receive, vi.fn()));
     await vi.advanceTimersByTimeAsync(0);
     expect(reads()).toEqual({ pages: 4, checks: 3 });
     expect(receive).toHaveBeenCalledTimes(1);
@@ -237,7 +250,7 @@ describe("sensitive customer repository lifecycle", () => {
       return { data: checks <= 2 ? "initial" : "9572cffe-cccc-4ede-8f89-ea6628d36940" };
     });
     const receive = vi.fn();
-    cleanups.push(customerRepository.subscribe("one:1:1", receive, vi.fn()));
+    cleanups.push(subscribeCatalog("one:1:1", receive, vi.fn()));
     await vi.advanceTimersByTimeAsync(0);
     expect(reads()).toEqual({ pages: 2, checks: 4 });
     expect(receive).toHaveBeenCalledTimes(1);
@@ -245,7 +258,7 @@ describe("sensitive customer repository lifecycle", () => {
   });
   it("clears both screens and session memory when a version check loses permission", async () => {
     const a = vi.fn(), b = vi.fn(), denied = vi.fn();
-    cleanups.push(customerRepository.subscribe("one:1:1", a, denied), customerRepository.subscribe("one:1:1", b, denied));
+    cleanups.push(subscribeCatalog("one:1:1", a, denied), subscribeCatalog("one:1:1", b, denied));
     await vi.advanceTimersByTimeAsync(0);
     sdk.call.mockRejectedValueOnce({ code: "functions/permission-denied" });
     await vi.advanceTimersByTimeAsync(180_000);
@@ -262,7 +275,7 @@ describe("sensitive customer repository lifecycle", () => {
   it("reports an initial offline connection rather than leaving the UI loading", async () => {
     connection.onLine = false;
     const receive = vi.fn(); const error = vi.fn();
-    cleanups.push(customerRepository.subscribe("one:1:1", receive, error));
+    cleanups.push(subscribeCatalog("one:1:1", receive, error));
     await vi.advanceTimersByTimeAsync(0);
     expect(receive).toHaveBeenCalledWith([]); expect(error).toHaveBeenCalledTimes(1); expect(sdk.call).not.toHaveBeenCalled();
   });
@@ -270,7 +283,7 @@ describe("sensitive customer repository lifecycle", () => {
     let resolve!: (value: unknown) => void;
     sdk.call.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
     const receive = vi.fn();
-    cleanups.push(customerRepository.subscribe("one:1:1", receive, vi.fn()));
+    cleanups.push(subscribeCatalog("one:1:1", receive, vi.fn()));
     connection.onLine = false; viewport.dispatchEvent(new Event("offline"));
     connection.onLine = true; viewport.dispatchEvent(new Event("online"));
     resolve({ data: "initial" });
