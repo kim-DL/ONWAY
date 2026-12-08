@@ -20,7 +20,9 @@ import { inventoryPhotoInput, inventoryPhotoResult, galleryInput } from "./contr
 import { mcpError } from "./errors.js";
 import { observeResult, observeRetry, observeTool, observeToolError } from "./telemetry.js";
 import { customerDetailsInput } from "./customer-details.js";
-import { customerDetailsResult } from "./contracts.js";
+import { CUSTOMER_MAP_VIEW_HTML, CUSTOMER_MAP_VIEW_META, CUSTOMER_MAP_VIEW_URI } from "./customer-map-view.js";
+import { customerDetailsResult, customerMapPageResult } from "./contracts.js";
+import { customerMapPageInput } from "../customer/customer-map-locations.js";
 import { CUSTOMER_VIEW_HTML, CUSTOMER_VIEW_META, CUSTOMER_VIEW_URI, PREVIOUS_CUSTOMER_VIEW_URI, LEGACY_CUSTOMER_VIEW_URI } from "./customer-view.js";
 import { photoImages, photoImagesInput, photoImagesResult } from "./photo-images.js";
 
@@ -128,6 +130,21 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
         _meta: { error: detail, ...(["AUTH_REQUIRED", "WRITE_CONSENT_REQUIRED"].includes(detail.code) ? { "mcp/www_authenticate": [`Bearer error="${detail.code === "WRITE_CONSENT_REQUIRED" ? "insufficient_scope" : "invalid_token"}", scope="${challengeScopes}"${writeContext?.resourceMetadata ? `, resource_metadata="${writeContext.resourceMetadata}"` : ""}`] } : {}) } };
     } finally { if (timer) clearTimeout(timer); }
   };
+  server.registerResource("customer-map", CUSTOMER_MAP_VIEW_URI, { mimeType: "text/html;profile=mcp-app" }, async () => {
+    await measureStage("authorization", reauthorize);
+    return { contents: [{ uri: CUSTOMER_MAP_VIEW_URI, mimeType: "text/html;profile=mcp-app", text: CUSTOMER_MAP_VIEW_HTML, _meta: CUSTOMER_MAP_VIEW_META }] };
+  });
+  server.registerTool("show_customer_map", {
+    title: "급식길 거래처 지도 열기",
+    description: "전체 거래처 지도를 열 때 호출하세요. 지도를 열거나 새로고침을 누르면 로그인한 직원의 최신 목록을 읽습니다. 좌표 미등록 거래처도 목록에서 확인할 수 있습니다. 폐업 거래처까지 보려면 폐업 포함을 선택한 뒤 새로고침하세요.",
+    inputSchema: z.object({}).strict(),
+    outputSchema: z.object({ status: z.literal("ok") }).strict(),
+    annotations,
+    _meta: { ...security, ui: { resourceUri: CUSTOMER_MAP_VIEW_URI, visibility: ["model", "app"] },
+      "openai/outputTemplate": CUSTOMER_MAP_VIEW_URI, "openai/widgetAccessible": true },
+  }, () => safely("show_customer_map", async () => ({
+    structuredContent: { status: "ok" }, content: [{ type: "text", text: "급식길 지도에서 거래처 목록을 조회합니다." }],
+  })));
   server.registerResource("inventory-approval", INVENTORY_WRITE_VIEW_URI, { mimeType: "text/html;profile=mcp-app" }, async () => {
     await measureStage("authorization", reauthorize);
     return { contents: [{ uri: INVENTORY_WRITE_VIEW_URI, mimeType: "text/html;profile=mcp-app", text: INVENTORY_WRITE_VIEW_HTML, _meta: INVENTORY_WRITE_VIEW_META }] };
@@ -208,6 +225,20 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
     if (input.responseFormat === "compact") result.content = [{ type: "text", text: JSON.stringify({ status: "ok",
       resolution: details.resolution, dataLocation: "structuredContent", returnedCount: count,
       complete: details.searchPage?.complete ?? true, note: details.note }) }];
+    return result;
+  }));
+  server.registerTool("list_customer_map_locations", {
+    title: "거래처 지도 목록",
+    description: "거래처 지도를 열려면 show_customer_map을 사용하세요. 검색어 없이 등록명, 납품주소(없으면 공식주소), 지정 좌표를 문서 ID 순으로 읽습니다. 기본은 활성 거래처입니다. 폐업 포함 요청에 includeClosed를 사용하세요. 좌표 미등록도 목록에 포함됩니다. 빈 페이지여도 nextCursor가 있으면 같은 조건에 afterId=nextCursor와 expectedVersion=첫 페이지 version을 전달하세요. nextCursor가 null일 때 끝납니다. 전체를 다시 확인할 때 첫 요청에 knownVersion을 전달하면 unchanged=true인 경우 기존 전체 목록을 유지할 수 있습니다.",
+    inputSchema: customerMapPageInput, outputSchema: customerMapPageResult, annotations,
+    _meta: { ...security, ui: { visibility: ["model", "app"] }, "openai/widgetAccessible": true },
+  }, (input) => safely("list_customer_map_locations", async () => {
+    const page = await queries.customerMapLocations(input, actor);
+    const result = data(customerMapPageResult, page, true);
+    observeResult(page.customers.length, page.nextCursor === null);
+    result.content = [{ type: "text", text: page.unchanged ? "거래처 지도 목록이 마지막 조회와 같습니다." : page.nextCursor === null
+      ? `거래처 ${page.customers.length}곳을 반환했습니다. 마지막 페이지입니다.`
+      : `거래처 ${page.customers.length}곳을 반환했습니다. 다음 페이지는 structuredContent의 nextCursor로 조회하세요.` }];
     return result;
   }));
   server.registerTool("search_customers", { title: "거래처 검색", description: "일반 이름과 초성만 입력한 검색을 분리해 활성 거래처를 검색합니다. 후보별 match에 일치 필드·원문·유형·자동 확정 제한을 제공합니다. 목록/후보 검색용이며 상세·주소·연락처는 get_customer_details에 이름으로 바로 요청하세요. 서버가 여러 페이지를 검색합니다. 동명이면 후보를 확인하세요. page.complete=false면 nextCursor로 계속 조회하세요.",

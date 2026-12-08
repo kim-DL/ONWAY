@@ -11,6 +11,7 @@ import { createMcpServer } from "./server.js";
 import type { McpQueries } from "./queries.js";
 import { MCP_VERSION } from "./contracts.js";
 import { mcpTelemetry, type MetricSink } from "./telemetry.js";
+import { defaultCustomerMapBudget } from "./customer-map-budget.js";
 import { measureStage } from "../shared/read-observation.js";
 
 function loginPage(flow: string, scope: string, nonce: string) {
@@ -30,7 +31,8 @@ function authorizationErrorPage(status: number) {
   return `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>급식길 연결 확인</title><style>body{font:18px system-ui;max-width:440px;margin:12vh auto;padding:24px;color:#172033;line-height:1.6}</style><h1>연결을 다시 확인해 주세요</h1><p>${message}</p><p>이 화면을 새로고침하거나 PIN을 다시 제출하지 마세요.</p></html>`;
 }
 export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => string, queries?: McpQueries,
-  options: { metricSink?: MetricSink; toolTimeoutMs?: number; deliveryCommands?: McpDeliveryWrites } = {}) {
+  options: { metricSink?: MetricSink; toolTimeoutMs?: number; deliveryCommands?: McpDeliveryWrites;
+    mapRequestCooldown?: () => number } = {}) {
   const app = express();
   const { config } = oauth;
   const allowedOrigins = new Set([config.origin, ...config.allowedRedirectUris.map((uri) => new URL(uri).origin)]);
@@ -78,7 +80,15 @@ export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => str
     authorization_response_iss_parameter_supported: true,
   }); });
   app.get("/health", (_req, res) => { res.json({ service: "geupsikgil-mcp", version: MCP_VERSION, readOnly: false, writesRequireApproval: true }); });
-  app.use(async (req, _res, next) => {
+  app.use(async (req, res, next) => {
+    if (req.method === "POST" && req.path === "/mcp" && req.body?.method === "tools/call" &&
+        req.body.params?.name === "list_customer_map_locations") {
+      const retry = options.mapRequestCooldown?.() ?? defaultCustomerMapBudget().requestCooldownSeconds();
+      if (retry > 0) {
+        res.set("Retry-After", String(retry)).status(429).json({ error: "rate_limited" });
+        return;
+      }
+    }
     await measureStage("rateLimit", async () => {
       await oauth.rate("http-global", 600, 60_000);
       await oauth.rate(`http-${sourceKey(req.ip ?? "unknown")}`, 180, 60_000);

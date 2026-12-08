@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { FieldPath, Timestamp, type DocumentData, type Firestore } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, Timestamp, type DocumentData, type Firestore } from "firebase-admin/firestore";
+import { HttpsError } from "firebase-functions/v2/https";
 
 import { getAdminFirestore } from "../shared/firebase-admin.js";
 import { formatPhoneNumber } from "../shared/phone-number.js";
 import { z } from "zod";
 import { customerNameMatcher } from "./customer-name-search.js";
+import { customerMapLocationSchema, type CustomerMapPageInput } from "./customer-map-locations.js";
 import { verifyCustomerTransactionActor, type CustomerActor } from "./customer-authorization.js";
 import { resolveCustomerPhotoChange } from "./customer-photo-store.js";
 import { boundedScan, type ScanOptions } from "../shared/bounded-scan.js";
@@ -18,6 +20,8 @@ import {
 export class CustomerRevisionConflict extends Error {}
 export class CustomerRequestCollision extends Error {}
 export class CustomerNotFound extends Error {}
+
+const customerMapMarkerPath = `companies/${CUSTOMER_COMPANY_ID}/metadata/customerMap`;
 
 // Server-only metadata: preserve the strict PWA wire schema and frontend bundle.
 const storedCustomerSchema = customerSchema.safeExtend({ aliases: z.array(z.string().trim().min(1).max(120)).max(50).optional() });
@@ -111,6 +115,39 @@ export class CustomerService {
       nextCursor: snapshot.docs.length > 250 ? docs.at(-1)!.id : null };
   }
 
+  async listMapLocations({ afterId, limit, includeClosed, knownVersion, expectedVersion }: CustomerMapPageInput,
+    actor: CustomerActor, reserveDocuments?: () => Promise<void>) {
+    // Customer fields are exempt from indexing. Advance by source document even on a closed-only page.
+    let query = this.db.collection(CUSTOMER_COLLECTION_PATH).orderBy(FieldPath.documentId()).limit(limit + 1)
+      .select("name", "status", "deliveryAddress", "officialAddress", "deliveryPoint");
+    if (afterId) query = query.startAfter(afterId);
+    return this.db.runTransaction(async (tx) => {
+      await verifyCustomerTransactionActor(this.db, tx, actor);
+      const marker = await observeRead("firestore", () => tx.get(this.db.doc(customerMapMarkerPath)));
+      const stamp = marker.updateTime;
+      // Reconcile legacy writers even if they haven't started maintaining the marker.
+      const bucket = Math.floor(marker.readTime.seconds / (6 * 60 * 60));
+      const version = `${includeClosed ? "all" : "active"}-${bucket}-${stamp ? stamp.seconds + "." + stamp.nanoseconds : "legacy"}`;
+      if (expectedVersion && expectedVersion !== version) throw new HttpsError("failed-precondition", "Customer map changed");
+      if (knownVersion === version) return { version, unchanged: true, customers: [], nextCursor: null };
+      await reserveDocuments?.();
+      const snapshot = await observeRead("firestore", () => tx.get(query), (result) => result.size);
+      const docs = snapshot.docs.slice(0, limit);
+      const customers = docs.flatMap((doc) => {
+        const record = doc.data();
+        if (record.status === "closed" && !includeClosed) return [];
+        const delivery = customerSchema.shape.deliveryAddress.safeParse(record.deliveryAddress);
+        const official = customerSchema.shape.officialAddress.safeParse(record.officialAddress);
+        const point = customerSchema.shape.deliveryPoint.safeParse(record.deliveryPoint);
+        return [customerMapLocationSchema.parse({
+          customerId: doc.id, name: record.name, status: record.status,
+          address: delivery.data || official.data || null, deliveryPoint: point.data ?? null,
+        })];
+      });
+      return { version, unchanged: false, customers, nextCursor: snapshot.size > limit ? docs.at(-1)!.id : null };
+    }, { readOnly: true });
+  }
+
   async search(query: string, options: ScanOptions & { includeClosed?: boolean } = {}) {
     const matches = customerNameMatcher(query);
     return boundedScan(async (cursor) => {
@@ -172,6 +209,12 @@ export class CustomerService {
       const customer = nextCustomer(current, input, customerId, actor.employeeId, now.toDate().toISOString());
       if (photo.overviewPhoto !== undefined) customer.overviewPhoto = photo.overviewPhoto;
       transaction.set(ref, { ...customer, createdAt: current ? Timestamp.fromDate(new Date(current.createdAt)) : now, updatedAt: now });
+      if (!current || current.name !== customer.name || current.status !== customer.status
+        || (current.deliveryAddress || current.officialAddress) !== (customer.deliveryAddress || customer.officialAddress)
+        || current.deliveryPoint?.latitude !== customer.deliveryPoint?.latitude
+        || current.deliveryPoint?.longitude !== customer.deliveryPoint?.longitude) {
+        transaction.set(this.db.doc(customerMapMarkerPath), { updatedAt: FieldValue.serverTimestamp() });
+      }
       photo.commit(customerId);
       transaction.create(lockRef, {
         operation: "saveCustomer", actorUid: actor.uid, customerId,

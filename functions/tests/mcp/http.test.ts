@@ -7,10 +7,12 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { createMcpHttpApp } from "../../src/mcp/http.js";
 import { McpQueries } from "../../src/mcp/queries.js";
 import { CUSTOMER_DETAILS_BASIS } from "../../src/mcp/customer-details.js";
+import { MCP_TOOL_NAMES } from "../../src/mcp/contracts.js";
 import { CUSTOMER_VIEW_URI, PREVIOUS_CUSTOMER_VIEW_URI, LEGACY_CUSTOMER_VIEW_URI } from "../../src/mcp/customer-view.js";
 import { fixture } from "./fixture.js";
 import { PHOTO_VIEW_URI, PREVIOUS_PHOTO_VIEW_URI, LEGACY_PHOTO_VIEW_URI } from "../../src/mcp/photo-view.js";
 import { INVENTORY_WRITE_VIEW_URI } from "../../src/mcp/inventory-write-view.js";
+import { CUSTOMER_MAP_VIEW_URI } from "../../src/mcp/customer-map-view.js";
 import { DELIVERY_WRITE_VIEW_URI, LEGACY_DELIVERY_WRITE_VIEW_URI } from "../../src/mcp/delivery-write-view.js";
 import { HttpsError } from "firebase-functions/v2/https";
 import { observeRead } from "../../src/shared/read-observation.js";
@@ -24,7 +26,7 @@ const servers: Server[] = [];
 afterEach(async () => { for (const server of servers.splice(0)) { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); } });
 const emptyLowStock = { products: [], nextCursor: null, threshold: 0, basis: "test",
   page: { returnedCount: 0, hasMore: false, complete: true, startedFromBeginning: true, pagesScanned: 1, recordsScanned: 0, stoppedBecause: "complete" as const } };
-async function start(toolTimeoutMs = 20_000) {
+async function start(toolTimeoutMs = 20_000, mapRequestCooldown = () => 0) {
   const server = createServer(); servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -43,10 +45,62 @@ async function start(toolTimeoutMs = 20_000) {
     nextCursor: null, page: { ...emptyLowStock.page, returnedCount: 1, recordsScanned: 1 }, retentionHours: 168, evidence: "합성 기준",
   });
   const metrics: Record<string, unknown>[] = [];
-  server.on("request", createMcpHttpApp(f.oauth, (ip) => ip, queries, { metricSink: (value) => metrics.push(value), toolTimeoutMs }));
+  server.on("request", createMcpHttpApp(f.oauth, (ip) => ip, queries, { metricSink: (value) => metrics.push(value), toolTimeoutMs, mapRequestCooldown }));
   return { ...f, origin, low, gallery, metrics, queries };
 }
 describe("Remote MCP over real HTTP", () => {
+  it("stops map traffic before shared auth and rate counters when the daily allowance is exhausted", async () => {
+    const f = await start(20_000, () => 60);
+    const rate = vi.spyOn(f.oauth, "rate");
+    const response = await fetch(`${f.origin}/mcp`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_customer_map_locations", arguments: {} } }) });
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("60");
+    expect(rate).not.toHaveBeenCalled();
+    expect(f.identity.verify).not.toHaveBeenCalled();
+    expect((await fetch(`${f.origin}/health`)).status).toBe(200);
+  });
+  it("publishes a paged read-only map feed and withholds a page after revocation", async () => {
+    const f = await start(), { exchange } = await f.setup(), token = await f.oauth.token(exchange);
+    const row = { customerId: "map-fixture", name: "합성 지도업체", status: "active" as const,
+      address: "합성 지도주소", deliveryPoint: { latitude: 36.3, longitude: 127.4 } };
+    const version = "active-fixture";
+    const list = vi.spyOn(f.queries, "customerMapLocations").mockResolvedValue({ version, unchanged: false, customers: [row], nextCursor: row.customerId });
+    const client = new Client({ name: "customer-map", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${f.origin}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${token.access_token}` } },
+    }) as Transport);
+    try {
+      const name = "list_customer_map_locations";
+      const descriptor = (await client.listTools()).tools.find((tool) => tool.name === name);
+      expect(descriptor).toMatchObject({ annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+        _meta: { securitySchemes: [{ type: "oauth2", scopes: ["geupsikgil:read"] }],
+          ui: { visibility: ["model", "app"] }, "openai/widgetAccessible": true } });
+      expect(descriptor?._meta).not.toHaveProperty("openai/outputTemplate");
+      const first = await client.callTool({ name, arguments: {} });
+      expect(list).toHaveBeenCalledWith({ afterId: null, limit: 50, includeClosed: false }, principal);
+      expect(first.isError).not.toBe(true);
+      expect(first.structuredContent).toEqual({ version, unchanged: false, customers: [row], nextCursor: row.customerId,
+        status: "ok", retrievedAt: expect.any(String), timezone: "Asia/Seoul" });
+      expect(JSON.stringify(first.content)).not.toContain(row.address);
+      list.mockResolvedValueOnce({ version, unchanged: false, customers: [], nextCursor: null });
+      const last = await client.callTool({ name, arguments: { afterId: row.customerId, expectedVersion: version, limit: 1 } });
+      expect(list).toHaveBeenLastCalledWith({ afterId: row.customerId, expectedVersion: version, limit: 1, includeClosed: false }, principal);
+      expect(last.structuredContent).toMatchObject({ customers: [], nextCursor: null });
+      for (const invalid of [{ limit: 101 }, { afterId: "../invalid" }, { expectedVersion: version }, { knownVersion: version, afterId: row.customerId }]) {
+        expect((await client.callTool({ name, arguments: invalid })).isError).toBe(true);
+      }
+      expect(list).toHaveBeenCalledTimes(2);
+      list.mockImplementationOnce(async () => {
+        f.identity.verify.mockRejectedValueOnce(new Error("revoked"));
+        return { version, unchanged: false, customers: [row], nextCursor: null };
+      });
+      const denied = await client.callTool({ name, arguments: {} });
+      expect(denied.isError).toBe(true);
+      expect(denied.structuredContent).toBeUndefined();
+      expect(JSON.stringify(denied)).not.toContain(row.address);
+    } finally { await client.close(); }
+  });
   it("serves the current and existing delivery cards through the same authorization boundary", async () => {
     const f = await start(), { exchange } = await f.setup(), tokens = await f.oauth.token(exchange);
     const client = new Client({ name: "delivery-ui-resources", version: "1" });
@@ -314,7 +368,7 @@ describe("Remote MCP over real HTTP", () => {
       expect(client.getServerVersion()).toMatchObject({ title: "온누리종합식품",
         icons: [{ src: `${f.origin}/onnuri-icon-v1.png`, mimeType: "image/png", sizes: ["1254x1254"] }] });
       const listed = await client.listTools();
-      expect(listed.tools).toHaveLength(22);
+      expect(listed.tools.map((tool) => tool.name).sort()).toEqual([...MCP_TOOL_NAMES].sort());
       expect(listed.tools.every((tool) => tool.outputSchema?.type === "object")).toBe(true);
       expect(listed.tools.filter((tool) => !["preview_inventory_change", "commit_inventory_change", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"].includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint === false)).toBe(true);
       expect(listed.tools.find((tool) => tool.name === "get_delivery_photo")?._meta).toMatchObject({
@@ -324,6 +378,15 @@ describe("Remote MCP over real HTTP", () => {
         ui: { resourceUri: INVENTORY_WRITE_VIEW_URI, visibility: ["app"] },
         "openai/outputTemplate": INVENTORY_WRITE_VIEW_URI, "openai/widgetAccessible": true });
       const approvalView = await client.readResource({ uri: INVENTORY_WRITE_VIEW_URI });
+      expect(listed.tools.find((tool) => tool.name === "show_customer_map")?._meta).toMatchObject({
+        securitySchemes: [{ type: "oauth2", scopes: ["geupsikgil:read"] }],
+        ui: { resourceUri: CUSTOMER_MAP_VIEW_URI }, "openai/outputTemplate": CUSTOMER_MAP_VIEW_URI });
+      const mapOpen = await client.callTool({ name: "show_customer_map", arguments: {} });
+      expect(mapOpen.isError).not.toBe(true);
+      expect(mapOpen.structuredContent).toEqual({ status: "ok" });
+      const mapResource = (await client.readResource({ uri: CUSTOMER_MAP_VIEW_URI })).contents[0];
+      expect(mapResource).toMatchObject({ mimeType: "text/html;profile=mcp-app",
+        _meta: { ui: { csp: { connectDomains: [], resourceDomains: ["https://tile.openstreetmap.org"] } } } });
       expect(approvalView.contents[0]).toMatchObject({ mimeType: "text/html;profile=mcp-app" });
       const view = await client.readResource({ uri: PHOTO_VIEW_URI });
       expect((await client.readResource({ uri: LEGACY_PHOTO_VIEW_URI })).contents[0]).toMatchObject({ mimeType: "text/html;profile=mcp-app" });

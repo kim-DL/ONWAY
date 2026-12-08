@@ -1,5 +1,7 @@
 import { InventoryRecordSearch, type InventoryRecordInput } from "../inventory/inventory-record-search.js";
 import { CustomerService } from "../customer/customer-service.js";
+import type { CustomerMapPageInput } from "../customer/customer-map-locations.js";
+import { defaultCustomerMapBudget } from "./customer-map-budget.js";
 import type { Customer } from "../customer/customer-contract.js";
 import { InventoryService } from "../inventory/inventory-service.js";
 import type { InventoryProduct } from "../inventory/inventory-contract.js";
@@ -54,7 +56,8 @@ export interface DeliveryRecordSearch extends DeliveryRecordFilters {
 export class McpQueries {
   constructor(private readonly customers = new CustomerService(), private readonly inventory = new InventoryService(),
     private readonly delivery = new DeliveryPhotoService(), private readonly employees = new EmployeeDirectory(),
-    private readonly inventoryRecords = new InventoryRecordSearch(), private readonly inventoryPhotos = new InventoryPhotoService()) {}
+    private readonly inventoryRecords = new InventoryRecordSearch(), private readonly inventoryPhotos = new InventoryPhotoService(),
+    private readonly mapBudget = defaultCustomerMapBudget()) {}
   async inventoryPhoto(input: z.infer<typeof inventoryPhotoInput>, actor: McpPrincipal) {
     const base = { searchPage: null, searchNextCursor: null, candidates: [], product: null, image: null };
     let productId = input.productId;
@@ -125,6 +128,10 @@ export class McpQueries {
     const result = await this.customers.search(query, { afterId, limit });
     return { customers: result.items.map((customer) => customerCandidate(query, customer)), query, nextCursor: result.nextCursor, page: result.page,
       note: "일반 이름과 초성 전용 입력을 분리해 검색했습니다. 후보별 match는 근거이며 eligibleForAutoSelection만으로 유일성을 보장하지 않습니다. 상세 조회는 같은 검색어로 get_customer_details 한 번을 사용하세요. page.complete가 false면 검색이 끝나지 않았습니다." };
+  }
+  async customerMapLocations(input: CustomerMapPageInput, actor: McpPrincipal) {
+    await this.mapBudget.reserveRequest();
+    return this.customers.listMapLocations(input, actor, () => this.mapBudget.reserveDocuments(input.limit + 1));
   }
   async customerDetails(input: z.infer<typeof customerDetailsInput>, actor: McpPrincipal) {
     const search = input.query ? await this.customers.search(input.query,

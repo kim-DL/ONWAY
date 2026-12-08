@@ -16,15 +16,37 @@ import { deliveryPhotoPath } from "../../src/delivery-photo/delivery-photo-store
 import { McpQueries } from "../../src/mcp/queries.js";
 import { InventoryService } from "../../src/inventory/inventory-service.js";
 import { CustomerService } from "../../src/customer/customer-service.js";
-import { normalizeCustomerName, getCustomerChoseong } from "../../src/customer/customer-contract.js";
+import { normalizeCustomerName, getCustomerChoseong, type CustomerDraft } from "../../src/customer/customer-contract.js";
 import { DeliveryPhotoService, deliveryDateKeyInSeoul } from "../../src/delivery-photo/delivery-photo-service.js";
 import type { McpPrincipal } from "../../src/mcp/authorization.js";
 import { newReadObservation, withReadObservation } from "../../src/shared/read-observation.js";
 import { PHOTO_VIEW_URI } from "../../src/mcp/photo-view.js";
 import { InventoryPhotoService } from "../../src/inventory/inventory-photo-service.js";
 import { customerDetailsInput } from "../../src/mcp/customer-details.js";
+import { MCP_TOOL_NAMES } from "../../src/mcp/contracts.js";
+import { CustomerMapBudget, CUSTOMER_MAP_DAILY_LIMIT } from "../../src/mcp/customer-map-budget.js";
 
 const enabled = process.env.MCP_EMULATOR_TEST === "true";
+describe.skipIf(!enabled)("MCP map allowance in Firestore (demo only)", () => {
+  it("admits one concurrent reservation for the last 101 documents across independent instances", async () => {
+    if (process.env.GCLOUD_PROJECT !== "demo-onnuriway" || !process.env.FIRESTORE_EMULATOR_HOST) throw new Error("Demo Firestore required.");
+    const db = getAdminFirestore(), now = Date.parse("2040-01-01T00:00:00+09:00");
+    const day = Math.floor((now + 9 * 3_600_000) / 86_400_000);
+    const ref = db.collection("mcpPrivate").doc(`customer-map-budget-${day}-documents`);
+    const dailyLimit = CUSTOMER_MAP_DAILY_LIMIT.documents;
+    await ref.set({ used: dailyLimit - 101, expiresAt: now + 2 * 86_400_000 });
+    const newInstance = () => new CustomerMapBudget(new FirestoreMcpStore(db), () => now);
+    try {
+      const reservations = await Promise.allSettled([newInstance(), newInstance(), newInstance()].map((budget) => budget.reserveDocuments(101)));
+      expect(reservations.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      const rejected = reservations.filter((result) => result.status === "rejected");
+      expect(rejected).toHaveLength(2);
+      for (const result of rejected) expect(result.reason).toMatchObject({ code: "resource-exhausted" });
+      await expect(newInstance().reserveDocuments(1)).rejects.toMatchObject({ code: "resource-exhausted" });
+      expect((await ref.get()).get("used")).toBe(10_000);
+    } finally { await ref.delete(); }
+  }, 30_000);
+});
 describe.skipIf(!enabled)("MCP real Firebase boundaries (demo only)", () => {
   const suffix = randomUUID();
   const actor: McpPrincipal = { uid: `mcp-${suffix}`, employeeId: "MCP-INTEGRATION", roleScopes: ["delivery"],
@@ -142,6 +164,132 @@ describe.skipIf(!enabled)("MCP real Firebase boundaries (demo only)", () => {
     try { await expect(queries.customerDetails(customerDetailsInput.parse({ customerId }), actor)).rejects.toMatchObject({ code: "permission-denied" }); }
     finally { await employee.update({ roleScopes: actor.roleScopes }); }
   });
+  it("pages the map by document ID and keeps unlocated customers without exposing the full document", async () => {
+    const prefix = `zzzz-map-${suffix}`;
+    const collection = db.collection("companies/onnuri/customers");
+    const first = collection.doc(prefix + "1"), closed = collection.doc(prefix + "2"), last = collection.doc(prefix + "3");
+    const batch = db.batch();
+    batch.set(first, { customerId: "old-id", name: "합성 첫 업체", status: "active", officialAddress: "공식 주소",
+      deliveryAddress: "납품 주소", deliveryPoint: { latitude: 36.3, longitude: 127.4 }, accessPassword: "map-private-sentinel" });
+    batch.set(closed, { name: "합성 폐업", status: "closed", officialAddress: "공식 주소", deliveryPoint: { latitude: 100, longitude: 127 } });
+    batch.set(last, { name: "합성 마지막 업체", status: "active" });
+    await batch.commit();
+    try {
+      const observed = newReadObservation();
+      const service = new CustomerService();
+      const map = (afterId: string, limit = 1, includeClosed = false) =>
+        service.listMapLocations({ afterId, limit, includeClosed }, actor);
+      const page = await withReadObservation(observed, () => map(prefix));
+      expect(page).toEqual({ version: expect.any(String), unchanged: false, customers: [{ customerId: first.id, name: "합성 첫 업체", status: "active",
+        address: "납품 주소", deliveryPoint: { latitude: 36.3, longitude: 127.4 } }], nextCursor: first.id });
+      expect(observed.documentReads).toBe(5);
+      expect(observed.documentWrites).toBe(0);
+      expect(observed.operations.storage ?? 0).toBe(0);
+      expect(await map(first.id)).toMatchObject({ customers: [], nextCursor: closed.id });
+      expect(await map(first.id, 1, true)).toMatchObject({ customers: [{ customerId: closed.id, name: "합성 폐업",
+        status: "closed", address: "공식 주소", deliveryPoint: null }], nextCursor: closed.id });
+      expect(await map(closed.id)).toMatchObject({ customers: [{ customerId: last.id, name: "합성 마지막 업체",
+        status: "active", address: null, deliveryPoint: null }], nextCursor: null });
+      expect(await map(last.id)).toMatchObject({ customers: [], nextCursor: null });
+      await last.update({ deliveryAddress: "바뀐 주소", deliveryPoint: { latitude: 36.4, longitude: 127.5 } });
+      expect((await map(prefix, 3)).customers.at(-1)).toMatchObject({
+        customerId: last.id, address: "바뀐 주소", deliveryPoint: { latitude: 36.4, longitude: 127.5 },
+      });
+      await expect(service.listMapLocations({ afterId: null, limit: 1, includeClosed: true },
+        { ...actor, permissionsVersion: actor.permissionsVersion + 1 })).rejects.toMatchObject({ code: "permission-denied" });
+    } finally {
+      const cleanup = db.batch();
+      for (const ref of [first, closed, last]) cleanup.delete(ref);
+      await cleanup.commit();
+    }
+  });
+  it("invalidates map versions on committed changes and checks an unchanged version without a catalog query", async () => {
+    const service = new CustomerService(), marker = db.doc("companies/onnuri/metadata/customerMap");
+    const reserve = vi.fn(async () => {});
+    const firstPage = { afterId: null, limit: 1, includeClosed: false };
+    await marker.delete();
+    const legacy = await service.listMapLocations(firstPage, actor);
+    expect(legacy.version).toMatch(/^active-\d+-legacy$/);
+    const draft: CustomerDraft = { name: "합성 지도 버전", status: "active", officialAddress: "합성 주소", deliveryAddress: "",
+      deliveryPoint: null, district: "", administrativeDong: "", accessPassword: "", accessPasswordState: "none",
+      deliveryLocationDescription: "", contacts: [], noticeType: "none", changeNote: "" };
+    const create = { requestId: randomUUID(), customerId: null, expectedRevision: null, clearNotice: false, draft };
+    const added = await service.save(create, actor);
+    try {
+      const page = await service.listMapLocations({ ...firstPage, knownVersion: legacy.version }, actor, reserve);
+      expect(page.version).not.toBe(legacy.version);
+      expect(page.unchanged).toBe(false);
+      expect(reserve).toHaveBeenCalledTimes(1);
+      await service.save(create, actor);
+      const save = { requestId: randomUUID(), customerId: added.customerId, expectedRevision: added.revision, clearNotice: false };
+      const updated = await service.save({ ...save, draft: { ...draft, deliveryLocationDescription: "지도에 표시하지 않는 안내" } }, actor);
+      const observed = newReadObservation();
+      const unchanged = await withReadObservation(observed, () =>
+        service.listMapLocations({ ...firstPage, knownVersion: page.version }, actor, reserve));
+      expect(unchanged).toEqual({ version: page.version, unchanged: true, customers: [], nextCursor: null });
+      expect(observed.documentReads).toBe(3);
+      expect(reserve).toHaveBeenCalledTimes(1);
+      const closed = await service.listMapLocations({ ...firstPage, includeClosed: true, knownVersion: page.version }, actor);
+      expect(closed.unchanged).toBe(false);
+      await service.save({ ...save, requestId: randomUUID(), expectedRevision: updated.revision,
+        draft: { ...draft, deliveryAddress: "합성 새 주소" } }, actor);
+      await expect(service.listMapLocations({ ...firstPage, afterId: added.customerId, expectedVersion: page.version },
+        actor, reserve)).rejects.toMatchObject({ code: "failed-precondition" });
+      expect(reserve).toHaveBeenCalledTimes(1);
+      const fresh = await service.listMapLocations({ ...firstPage, knownVersion: page.version }, actor, reserve);
+      expect(fresh.unchanged).toBe(false);
+      expect(fresh.version).not.toBe(page.version);
+      expect(reserve).toHaveBeenCalledTimes(2);
+    } finally { await db.doc(`companies/onnuri/customers/${added.customerId}`).delete(); }
+  });
+  it("skips contact-only edits and reflects coordinates, closure and reopening in the map list", async () => {
+    const service = new CustomerService();
+    const draft: CustomerDraft = { name: "합성 지도 상태", status: "active", officialAddress: "", deliveryAddress: "",
+      deliveryPoint: null, district: "", administrativeDong: "", accessPassword: "", accessPasswordState: "none",
+      deliveryLocationDescription: "", contacts: [], noticeType: "none", changeNote: "" };
+    const save = { customerId: null, expectedRevision: null, clearNotice: false, requestId: randomUUID(), draft };
+    const created = await service.save(save, actor);
+    let revision = created.revision;
+    async function edit(next: CustomerDraft) {
+      const saved = await service.save({ ...save, customerId: created.customerId, expectedRevision: revision,
+        requestId: randomUUID(), draft: next }, actor);
+      revision = saved.revision;
+    }
+    const first = { afterId: null, limit: 100, includeClosed: false };
+    const reserve = vi.fn(async () => {});
+    try {
+      const initial = await service.listMapLocations(first, actor);
+      expect(initial.customers.find((row) => row.customerId === created.customerId)).toMatchObject({ status: "active", deliveryPoint: null });
+      const withContact: CustomerDraft = { ...draft, contacts: [{ id: "map-contact", name: "합성 담당", role: "합성 역할",
+        phoneNumber: "01012345678", isPrimary: true }] };
+      await edit(withContact);
+      const observed = newReadObservation();
+      const unchanged = await withReadObservation(observed, () =>
+        service.listMapLocations({ ...first, knownVersion: initial.version }, actor, reserve));
+      expect(unchanged).toEqual({ version: initial.version, unchanged: true, customers: [], nextCursor: null });
+      expect(observed.documentReads).toBe(3);
+      expect(reserve).not.toHaveBeenCalled();
+      const located: CustomerDraft = { ...withContact, deliveryPoint: { latitude: 36.31, longitude: 127.41 } };
+      await edit(located);
+      const moved = await service.listMapLocations({ ...first, knownVersion: initial.version }, actor, reserve);
+      expect(moved.version).not.toBe(initial.version);
+      expect(moved.unchanged).toBe(false);
+      expect(moved.customers.find((row) => row.customerId === created.customerId)).toEqual({
+        customerId: created.customerId, name: draft.name, status: "active", address: null, deliveryPoint: located.deliveryPoint,
+      });
+      await edit({ ...located, status: "closed" });
+      const closed = await service.listMapLocations({ ...first, knownVersion: moved.version }, actor, reserve);
+      expect(closed.version).not.toBe(moved.version);
+      expect(closed.customers.some((row) => row.customerId === created.customerId)).toBe(false);
+      const all = await service.listMapLocations({ ...first, includeClosed: true }, actor);
+      expect(all.customers.find((row) => row.customerId === created.customerId)).toMatchObject({ status: "closed", deliveryPoint: located.deliveryPoint });
+      await edit(located);
+      const reopened = await service.listMapLocations({ ...first, knownVersion: closed.version }, actor, reserve);
+      expect(reopened.version).not.toBe(closed.version);
+      expect(reopened.customers.find((row) => row.customerId === created.customerId)).toMatchObject({ status: "active", deliveryPoint: located.deliveryPoint });
+      expect(reserve).toHaveBeenCalledTimes(3);
+    } finally { await db.doc(`companies/onnuri/customers/${created.customerId}`).delete(); }
+  });
   it("reads the existing inventory attachment through one thumbnail download with no source changes", async () => {
     const ref = db.doc(`companies/onnuri/inventoryProducts/${productId}`), before = await ref.get();
     const observed = newReadObservation();
@@ -209,7 +357,13 @@ describe.skipIf(!enabled)("MCP real Firebase boundaries (demo only)", () => {
     }) as Transport);
     try {
       const tools = (await client.listTools()).tools;
-      expect(tools).toHaveLength(22);
+      expect(tools.map((tool) => tool.name).sort()).toEqual([...MCP_TOOL_NAMES].sort());
+      const map = await client.callTool({ name: "list_customer_map_locations", arguments: {} });
+      expect(map.isError).not.toBe(true);
+      expect(map.structuredContent).toMatchObject({ customers: expect.arrayContaining([expect.objectContaining({
+        customerId, status: "active", address: "합성 하차 주소",
+      })]) });
+      expect(JSON.stringify(map)).not.toContain("never-export-this-field");
       const detail = await client.callTool({ name: "get_customer_details", arguments: { query: "합성 한빛초", sections: ["addresses", "contacts"] } });
       expect(detail.isError).not.toBe(true);
       expect(detail.structuredContent).toMatchObject({ resolution: "resolved", customer: { customerId,

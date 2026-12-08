@@ -5,9 +5,10 @@ import { deliveryDateKeySchema, deliveryPhotoMetadataSchema } from "../delivery-
 import { inventoryQuantityMatchSchema } from "../inventory/inventory-quantity-match.js";
 import { customerNameMatchSchema } from "../customer/customer-name-search.js";
 import { customerDetailsSchema, customerSections } from "./customer-details.js";
+import { customerMapLocationSchema, customerMapVersionSchema } from "../customer/customer-map-locations.js";
 
-export const MCP_VERSION = "1.15.2";
-export const MCP_TOOL_NAMES = ["search_customers", "get_customer_details", "search_inventory_products", "get_inventory_product", "list_low_stock",
+export const MCP_VERSION = "1.16.0";
+export const MCP_TOOL_NAMES = ["search_customers", "get_customer_details", "list_customer_map_locations", "show_customer_map", "search_inventory_products", "get_inventory_product", "list_low_stock",
   "list_delivery_records", "get_delivery_photo", "get_inventory_photo", "get_photo_images", "get_inventory_products", "list_inventory_alerts", "get_customer_delivery_summary", "get_delivery_gallery", "search_delivery_records", "get_latest_employee_delivery_gallery", "get_inventory_overview", "search_inventory_records", "preview_inventory_change", "commit_inventory_change", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"] as const;
 export type McpToolName = typeof MCP_TOOL_NAMES[number];
 export const pageSchema = z.object({ returnedCount: z.number().int().nonnegative(), hasMore: z.boolean(), complete: z.boolean(),
@@ -30,6 +31,10 @@ export const customerSchema = z.object({ customerId: inventoryIdSchema, name: z.
   match: customerNameMatchSchema.nullable().optional() }).strict();
 export const photoCursorSchema = z.object({ createdAt: z.iso.datetime(), photoId: z.uuid() }).strict();
 const envelope = { status: z.literal("ok"), retrievedAt: z.iso.datetime(), timezone: z.literal("Asia/Seoul") };
+export const customerMapPageResult = z.object({
+  ...envelope, version: customerMapVersionSchema, unchanged: z.boolean(),
+  customers: z.array(customerMapLocationSchema).max(100), nextCursor: customerMapLocationSchema.shape.customerId.nullable(),
+}).strict();
 export const inventoryPhotoInput = z.object({ productId: inventoryIdSchema.optional(),
   imageResponse: z.enum(["compatible", "ui_only"]).optional().describe("기본 compatible은 표준 image와 UI 둘 다 제공. ui_only는 사진 보기 UI에만 바이트를 한 번 전달해 전송량 절감. 모델의 이미지 분석에는 compatible을 사용."),
   query: z.string().trim().min(1).max(120).optional().describe("상품명·제조사·초성. 하나로 확정되는 경우 사진까지 한 번에 조회."),

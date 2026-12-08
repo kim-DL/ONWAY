@@ -5,6 +5,14 @@ import { InventoryPhotoDependencyError } from "../inventory/inventory-photo-serv
 
 /** Allowlisted messages only: SDK/Firestore errors may contain paths and source data. */
 export function mcpError(error: unknown): McpErrorDetail {
+  if (error instanceof HttpsError && error.code === "resource-exhausted") {
+    const details = error.details as { reason?: string; retryAfterSeconds?: number } | null;
+    if (details?.reason === "mcp-map-budget" && typeof details.retryAfterSeconds === "number" &&
+        Number.isInteger(details.retryAfterSeconds) && details.retryAfterSeconds > 0 && details.retryAfterSeconds <= 86_400) {
+      return { code: "RATE_LIMITED", message: "오늘의 지도 조회 한도에 도달했습니다. 한국 시간 자정 이후 다시 열어 주세요.",
+        retryable: true, retryAfterSeconds: details.retryAfterSeconds };
+    }
+  }
   const code = error instanceof InventoryPhotoDependencyError && error.stage === "storage-read"
     ? error.upstreamCode === 404 ? "not-found" : [429, 8].includes(error.upstreamCode ?? 0) ? "resource-exhausted"
       : [500, 502, 503, 504, 4, 14].includes(error.upstreamCode ?? 0) ? "unavailable" : null
