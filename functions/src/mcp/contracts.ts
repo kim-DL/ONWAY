@@ -7,7 +7,7 @@ import { customerNameMatchSchema } from "../customer/customer-name-search.js";
 import { customerDetailsSchema, customerSections } from "./customer-details.js";
 import { customerMapLocationSchema, customerMapVersionSchema } from "../customer/customer-map-locations.js";
 
-export const MCP_VERSION = "1.16.0";
+export const MCP_VERSION = "1.16.1";
 export const MCP_TOOL_NAMES = ["search_customers", "get_customer_details", "list_customer_map_locations", "show_customer_map", "search_inventory_products", "get_inventory_product", "list_low_stock",
   "list_delivery_records", "get_delivery_photo", "get_inventory_photo", "get_photo_images", "get_inventory_products", "list_inventory_alerts", "get_customer_delivery_summary", "get_delivery_gallery", "search_delivery_records", "get_latest_employee_delivery_gallery", "get_inventory_overview", "search_inventory_records", "preview_inventory_change", "commit_inventory_change", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"] as const;
 export type McpToolName = typeof MCP_TOOL_NAMES[number];
@@ -138,7 +138,7 @@ export const recordSearchInput = z.object({ ...staffFilter,
   .refine((input) => !(input.customerName && input.customerId), "거래처 이름과 ID 중 하나만 지정해주세요.");
 export const latestEmployeeGalleryInput = recordSearchInput.refine((input) => Boolean(input.employeeId || input.employeeName), "직원 이름 또는 ID를 지정해주세요.");
 export const errorSchema = z.object({ code: z.enum(["AUTH_REQUIRED", "FORBIDDEN", "NOT_FOUND", "INVALID_INPUT", "INVALID_DATA",
-  "RATE_LIMITED", "TEMPORARY_UNAVAILABLE", "TIMEOUT", "INTERNAL_ERROR", "PREVIEW_STALE", "PREVIEW_EXPIRED", "WRITE_CONSENT_REQUIRED", "WRITE_RESULT_UNKNOWN"]), message: z.string(), retryable: z.boolean(),
+  "RATE_LIMITED", "TEMPORARY_UNAVAILABLE", "TIMEOUT", "INTERNAL_ERROR", "PREVIEW_STALE", "PREVIEW_EXPIRED", "WRITE_CONSENT_REQUIRED", "WRITE_RESULT_UNKNOWN"]), requestId: z.uuid().optional(), message: z.string(), retryable: z.boolean(),
   retryAfterSeconds: z.number().int().nonnegative().nullable() }).strict();
 export type McpErrorDetail = z.infer<typeof errorSchema>;
 

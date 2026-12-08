@@ -49,6 +49,24 @@ async function start(toolTimeoutMs = 20_000, mapRequestCooldown = () => 0) {
   return { ...f, origin, low, gallery, metrics, queries };
 }
 describe("Remote MCP over real HTTP", () => {
+  it("matches the request header, safe message and log for inventory failures before SDK dispatch", async () => {
+    const f = await start();
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+      name: "preview_inventory_change", arguments: { reason: "PRIVATE-REASON" },
+    } });
+    for (const status of [401, 500]) {
+      if (status === 500) vi.spyOn(f.oauth, "authenticate").mockRejectedValueOnce(new Error("PRIVATE-SERVER-DATA"));
+      const response = await fetch(`${f.origin}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body });
+      expect(response.status).toBe(status);
+      const requestId = response.headers.get("x-request-id");
+      expect(requestId).toBeTruthy();
+      const result = await response.json();
+      expect(result).toMatchObject({ requestId, error_description: expect.stringContaining(requestId!) });
+      expect(f.metrics.find(metric => metric.requestId === requestId)).toMatchObject({ failureStage: "authorization",
+        error: status === 401 ? "AUTH_REQUIRED" : "INTERNAL_ERROR" });
+      expect(JSON.stringify([result, f.metrics])).not.toContain("PRIVATE-");
+    }
+  });
   it("stops map traffic before shared auth and rate counters when the daily allowance is exhausted", async () => {
     const f = await start(20_000, () => 60);
     const rate = vi.spyOn(f.oauth, "rate");

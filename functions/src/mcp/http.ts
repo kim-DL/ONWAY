@@ -1,3 +1,4 @@
+import { mcpError } from "./errors.js";
 import { serveMcpLanding } from "./landing.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import express, { type ErrorRequestHandler } from "express";
@@ -10,7 +11,7 @@ import { McpOAuth, OAuthError } from "./oauth.js";
 import { createMcpServer } from "./server.js";
 import type { McpQueries } from "./queries.js";
 import { MCP_VERSION } from "./contracts.js";
-import { mcpTelemetry, type MetricSink } from "./telemetry.js";
+import { hasEnteredTool, identifiedInventoryError, inventoryErrorTool, mcpTelemetry, observeTool, observeToolStage, type MetricSink } from "./telemetry.js";
 import { defaultCustomerMapBudget } from "./customer-map-budget.js";
 import { measureStage } from "../shared/read-observation.js";
 
@@ -89,6 +90,7 @@ export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => str
         return;
       }
     }
+    observeToolStage("rate_limit");
     await measureStage("rateLimit", async () => {
       await oauth.rate("http-global", 600, 60_000);
       await oauth.rate(`http-${sourceKey(req.ip ?? "unknown")}`, 180, 60_000);
@@ -124,16 +126,40 @@ export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => str
   app.all("/mcp", async (req, res) => {
     const header = req.get("authorization") ?? "";
     const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(header)?.[1] ?? "";
+    observeToolStage("authorization");
     const actor = await measureStage("authorization", () => oauth.authenticate(token));
+    observeToolStage("rate_limit");
     await measureStage("rateLimit", () => oauth.rate(`actor-${actor.uid}`, 120, 60_000));
     if (req.method !== "POST") { res.set("Allow", "POST").status(405).end(); return; }
     // Stateless Streamable HTTP: no affinity, in-memory session or long SSE connection required.
+    observeToolStage("input_validation");
     const server = createMcpServer(actor, () => oauth.authenticate(token), queries, options.toolTimeoutMs, true, { publicOrigin: config.origin,
       resourceMetadata: `${config.origin}/.well-known/oauth-protected-resource/mcp`, authorization: () => oauth.writeAuthorization(token),
       deliveryAuthorization: () => oauth.writeAuthorization(token, MCP_DELIVERY_SCOPE),
       consentScopes: async (scope) => (await oauth.writeAuthorization(token, scope)).consentScopes,
       ...(options.deliveryCommands ? { deliveryCommands: options.deliveryCommands } : {}) });
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+    const tool = req.body?.method === "tools/call" && inventoryErrorTool(req.body.params?.name);
+    if (tool) {
+      // The SDK turns its own validation failures into text which can contain the original arguments.
+      // Preserve negotiation and protocol handling, replacing only its unhandled tool error result.
+      const send = transport.send.bind(transport);
+      transport.send = (message, options) => {
+        if ("result" in message && message.result.isError === true && !message.result._meta) {
+          const entered = hasEnteredTool();
+          observeTool(tool);
+          observeToolStage(entered ? "response" : "input_validation");
+          const unknownCommit = entered && tool === "commit_inventory_change";
+          const error = identifiedInventoryError({ code: unknownCommit ? "WRITE_RESULT_UNKNOWN" : entered ? "INTERNAL_ERROR" : "INVALID_INPUT",
+            message: unknownCommit ? "저장 결과를 확인하지 못했습니다. 같은 승인 카드에서 결과를 다시 확인해주세요."
+              : entered ? "처리 결과를 확인할 수 없습니다." : "상품과 입력 조건을 확인해주세요.",
+            retryable: false, retryAfterSeconds: null });
+          return send({ ...message, result: { isError: true, content: [{ type: "text", text: JSON.stringify({ status: "error", error }) }],
+            _meta: { error } } }, options);
+        }
+        return send(message, options);
+      };
+    }
     res.on("close", () => { void transport.close(); void server.close(); });
     // SDK 1.32 declares optional callbacks as unions with undefined; runtime conforms to Transport.
     await server.connect(transport as Transport);
@@ -149,8 +175,16 @@ export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => str
     if (!res.headersSent && req.path === "/authorize" && req.accepts(["html", "json"]) === "html") {
       res.status(status).type("html").send(authorizationErrorPage(status)); return;
     }
-    if (!res.headersSent) res.status(status).json({ error: error instanceof OAuthError ? error.code
-      : error instanceof LoginRejectedError ? "authentication_failed" : "server_error" });
+    if (!res.headersSent) {
+      const code = error instanceof OAuthError ? error.code : error instanceof LoginRejectedError ? "authentication_failed" : "server_error";
+      const tool = req.path === "/mcp" && req.body?.method === "tools/call" && inventoryErrorTool(req.body.params?.name);
+      if (tool) {
+        observeTool(tool);
+        const detail = identifiedInventoryError(mcpError({ code: status === 401 ? "unauthenticated"
+          : status === 403 ? "permission-denied" : status === 429 ? "resource-exhausted" : "internal" }));
+        res.status(status).json({ error: code, error_description: detail.message, requestId: detail.requestId });
+      } else res.status(status).json({ error: code });
+    }
     // Deliberately do not log error objects, request URLs/bodies, PINs, tokens or business data.
   };
   app.use(errors);

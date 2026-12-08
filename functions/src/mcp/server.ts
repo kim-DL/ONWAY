@@ -18,7 +18,7 @@ import { MCP_VERSION, alertsResult, customerSearchResult, deliveryResult, delive
   inventoryRecordsResult, photoCursorSchema, photoResult, productResult, productSearchResult, productsResult, inventoryOverviewResult, type McpToolName } from "./contracts.js";
 import { inventoryPhotoInput, inventoryPhotoResult, galleryInput } from "./contracts.js";
 import { mcpError } from "./errors.js";
-import { observeResult, observeRetry, observeTool, observeToolError } from "./telemetry.js";
+import { identifiedInventoryError, inventoryErrorTool, observeResult, observeRetry, observeTool, observeToolError, observeToolStage } from "./telemetry.js";
 import { customerDetailsInput } from "./customer-details.js";
 import { CUSTOMER_MAP_VIEW_HTML, CUSTOMER_MAP_VIEW_META, CUSTOMER_MAP_VIEW_URI } from "./customer-map-view.js";
 import { customerDetailsResult, customerMapPageResult } from "./contracts.js";
@@ -77,6 +77,7 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
   });
   const safely = async (name: McpToolName, action: () => Promise<CallToolResult>, mutation = false): Promise<CallToolResult> => {
     observeTool(name);
+    observeToolStage("authorization");
     let expired = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -86,6 +87,7 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
           else await measureStage("authorization", reauthorize);
           if (expired) throw new HttpsError("deadline-exceeded", "timeout");
           let result: CallToolResult;
+          observeToolStage("query");
           try { result = await measureStage("query", action); }
           catch (error) {
             // Only transient read failures retry, once, inside the same total deadline.
@@ -93,13 +95,17 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
             observeRetry();
             await new Promise((resolve) => setTimeout(resolve, 250));
             if (expired) throw new HttpsError("deadline-exceeded", "timeout");
+            observeToolStage("authorization");
             await measureStage("authorization", reauthorize);
             if (expired) throw new HttpsError("deadline-exceeded", "timeout");
+            observeToolStage("query");
             result = await measureStage("query", action);
           }
           if (expired) throw new HttpsError("deadline-exceeded", "timeout");
+          observeToolStage("authorization");
           await measureStage("authorization", reauthorize); // Never release data read while authority was revoked.
           if (expired) throw new HttpsError("deadline-exceeded", "timeout");
+          observeToolStage("response");
           if (Buffer.byteLength(JSON.stringify(result)) > 28 * 1024 * 1024) throw new HttpsError("resource-exhausted", "response limit");
           return result;
         })(),
@@ -117,7 +123,14 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
       if (reason === "mcp-delivery-consent") detail = { code: "WRITE_CONSENT_REQUIRED", message: "기존 직원 PIN으로 납품처 등록 권한에 추가 동의해주세요.", retryable: false, retryAfterSeconds: null };
       if ((name === "commit_inventory_change" || name === "commit_delivery_registration") && ["TIMEOUT", "TEMPORARY_UNAVAILABLE", "INTERNAL_ERROR"].includes(detail.code)) detail = {
         code: "WRITE_RESULT_UNKNOWN", message: "저장 결과를 확인하지 못했습니다. 같은 미리보기의 승인 버튼으로 결과를 재확인하세요. 새 변경을 만들면 중복 처리될 수 있습니다.", retryable: false, retryAfterSeconds: null };
-      observeToolError(detail.code);
+      if ((name === "commit_inventory_change" || name === "preview_inventory_change") && detail.code === "FORBIDDEN") {
+        detail = { ...detail, message: "재고 변경을 승인할 권한을 확인할 수 없습니다. 직원 권한과 승인 카드를 확인해주세요." };
+      }
+      if (inventoryErrorTool(name)) {
+        if (detail.code === "INVALID_INPUT") observeToolStage("input_validation");
+        if (detail.code === "WRITE_CONSENT_REQUIRED" || detail.code === "FORBIDDEN") observeToolStage("authorization");
+        detail = identifiedInventoryError(detail);
+      } else observeToolError(detail.code);
       let challengeScopes = MCP_SCOPE;
       if (detail.code === "WRITE_CONSENT_REQUIRED") {
         const required = reason === "mcp-delivery-consent" ? MCP_DELIVERY_SCOPE : MCP_WRITE_SCOPE;
@@ -191,7 +204,7 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
     inputSchema: inventoryRecordInput, outputSchema: inventoryRecordsResult, annotations, _meta: security },
   (input) => safely("search_inventory_records", async () => data(inventoryRecordsResult, await queries.searchInventoryRecords(input, actor), true)));
   server.registerTool("preview_inventory_change", { title: "재고 변경 미리보기",
-    description: "수량일치(count_match), 실사조정(count_adjust), 입고(receive), 출고(issue), 수량설정(adjust), 창고이동(transfer), 유통기한/묶음수정(update_lot)의 변경 전후를 보여줍니다. 업무 자료는 아직 변경하지 않으며 사용자가 카드에서 승인해야 저장됩니다. 실제 변경 요청은 requireWriteAccess=true로 쓰기 scope를 먼저 확인하며 미동의면 PIN 추가 동의 화면으로 안내합니다. 단순 미리보기는 false. 수량은 기본 낱개 단위. 상품은 검색으로 확인한 ID. 출고/이동/조정의 묶음이 하나일 때만 lotId 생략 가능. 입고 새 묶음은 newLot 필요. 실사 조정은 해당 창고의 모든 양수 묶음과 실측수량을 counts로 지정. 원본 묶음 유통기한 수정은 모든 창고의 같은 묶음에 적용. 이름/날짜/단위가 모호하면 먼저 확인. 승인정보를 본문에 노출하거나 모델이 저장하지 마세요.",
+    description: "수량일치(count_match), 실사조정(count_adjust), 입고(receive), 출고(issue), 수량설정(adjust), 창고이동(transfer), 유통기한/묶음수정(update_lot)의 변경 전후를 보여줍니다. 업무 자료는 아직 변경하지 않으며 사용자가 카드에서 승인해야 저장됩니다. 실제 변경 요청은 requireWriteAccess=true로 쓰기 scope를 먼저 확인하며 미동의면 PIN 추가 동의 화면으로 안내합니다. 단순 미리보기는 false. 수량은 기본 낱개 단위. 상품은 검색으로 확인한 ID. 출고/이동/조정의 묶음이 하나일 때만 lotId 생략 가능. 입고 새 묶음은 newLot 필요. 실제 기한을 모르면 expiryState=unknown, expiryDate=null로 두고 사용자가 지정한 관리용 날짜는 reason에 관리용이라고 표시하세요. 실사 조정은 해당 창고의 모든 양수 묶음과 실측수량을 counts로 지정. 원본 묶음 유통기한 수정은 모든 창고의 같은 묶음에 적용. 이름/날짜/단위가 모호하면 먼저 확인. 승인정보를 본문에 노출하거나 모델이 저장하지 마세요.",
     inputSchema: inventoryChangeInput, outputSchema: inventoryPreviewResult,
     annotations: { ...annotations, readOnlyHint: false, idempotentHint: false },
     _meta: { ...security, ui: { resourceUri: INVENTORY_WRITE_VIEW_URI, visibility: ["model", "app"] },
@@ -199,6 +212,7 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
   (input) => safely("preview_inventory_change", async () => {
     if (!writeContext) throw new HttpsError("failed-precondition", "Writes unavailable");
     const result = await (writeContext.commands ?? new McpInventoryWrites()).preview(input, actor, await writeContext.authorization());
+    observeToolStage("response");
     return { content: [{ type: "text", text: "미리보기만 준비했습니다. 사용자가 카드에서 확인하고 승인해야 저장됩니다." }],
       structuredContent: inventoryPreviewResult.parse(result.summary), _meta: { inventoryApproval: result.approval } };
   }, true));

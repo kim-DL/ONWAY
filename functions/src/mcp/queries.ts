@@ -1,3 +1,4 @@
+import { observeToolStage } from "./telemetry.js";
 import { InventoryRecordSearch, type InventoryRecordInput } from "../inventory/inventory-record-search.js";
 import { CustomerService } from "../customer/customer-service.js";
 import type { CustomerMapPageInput } from "../customer/customer-map-locations.js";
@@ -174,6 +175,7 @@ export class McpQueries {
     return { products: await this.projectStock(result.items), nextCursor: result.nextCursor, page: result.page, threshold, basis: STOCK_BASIS };
   }
   async product(productId: string, actor: McpPrincipal, includeLots = true) {
+    observeToolStage("product_read");
     if (!includeLots) {
       const result = await this.inventory.readProducts([productId], actor);
       const product = result.products[0];

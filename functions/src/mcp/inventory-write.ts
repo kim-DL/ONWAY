@@ -4,11 +4,12 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { InventoryService, type InventoryStockCommand } from "../inventory/inventory-service.js";
 import { assertInventoryAccess } from "../inventory/inventory-authorization.js";
-import { INVENTORY_PRODUCT_PATH, INVENTORY_SETTINGS_PATH, inventoryEventSchema, inventoryIdSchema, inventoryLocationSchema, inventoryLotDraftSchema,
+import { INVENTORY_PRODUCT_PATH, INVENTORY_SETTINGS_PATH, inventoryCountInputSchema, inventoryEventSchema, inventoryIdSchema, inventoryLocationSchema, inventoryLotDraftSchema,
   inventoryQuantitySchema, type InventoryMutationResult } from "../inventory/inventory-contract.js";
 import { getAdminFirestore } from "../shared/firebase-admin.js";
 import { observeRead, observeWrite } from "../shared/read-observation.js";
 import type { McpPrincipal } from "./authorization.js";
+import { observeToolStage } from "./telemetry.js";
 import { hash } from "./oauth.js";
 
 const common = { requireWriteAccess: z.boolean().default(false).describe("실제 변경 요청은 true로 먼저 쓰기 권한 동의를 확인. 단순 미리보기는 false이며 저장하지 않음."), productId: inventoryIdSchema, locationId: inventoryLocationSchema,
@@ -16,12 +17,12 @@ const common = { requireWriteAccess: z.boolean().default(false).describe("실제
 export const inventoryChangeInput = z.discriminatedUnion("action", [
   z.object({ ...common, action: z.literal("count_match") }).strict(),
   z.object({ ...common, action: z.literal("count_adjust"), reason: z.string().trim().min(1).max(500),
-    counts: z.array(z.object({ lotId: inventoryIdSchema, quantity: inventoryQuantitySchema }).strict()).max(200) }).strict(),
+    counts: inventoryCountInputSchema.shape.counts }).strict(),
   z.object({ ...common, action: z.literal("receive"), quantity: inventoryQuantitySchema.positive(),
-    lotId: inventoryIdSchema.optional(), newLot: inventoryLotDraftSchema.optional() }).strict(),
+    lotId: inventoryIdSchema.optional(), newLot: inventoryLotDraftSchema.optional() }).strict().refine(input => Boolean(input.lotId) !== Boolean(input.newLot), "입고할 묶음을 하나 지정해주세요."),
   z.object({ ...common, action: z.literal("issue"), quantity: inventoryQuantitySchema.positive(), lotId: inventoryIdSchema.optional() }).strict(),
   z.object({ ...common, action: z.literal("adjust"), quantity: inventoryQuantitySchema, lotId: inventoryIdSchema.optional(), reason: z.string().trim().min(1).max(500) }).strict(),
-  z.object({ ...common, action: z.literal("transfer"), quantity: inventoryQuantitySchema.positive(), lotId: inventoryIdSchema.optional(), toLocationId: inventoryLocationSchema }).strict(),
+  z.object({ ...common, action: z.literal("transfer"), quantity: inventoryQuantitySchema.positive(), lotId: inventoryIdSchema.optional(), toLocationId: inventoryLocationSchema }).strict().refine(input => input.locationId !== input.toLocationId, "서로 다른 보관 장소를 지정해주세요."),
   z.object({ ...common, action: z.literal("update_lot"), lotId: inventoryIdSchema, draft: inventoryLotDraftSchema, reason: z.string().trim().min(1).max(500) }).strict(),
 ]);
 export const approvalInput = z.object({ planId: z.uuid(), approvalToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
@@ -62,6 +63,7 @@ export class McpInventoryWrites {
       throw new HttpsError("permission-denied", "Write consent required", { reason: "mcp-write-consent" });
     }
     // Capture versions before reading the working set; preview validates these inside its transaction.
+    observeToolStage("product_read");
     const snapshots = await observeRead("firestore", () => this.db.getAll(this.db.doc(`${INVENTORY_PRODUCT_PATH}/${input.productId}`),
       this.db.doc(INVENTORY_SETTINGS_PATH)), (value) => value.length);
     const productVersion = version(snapshots[0]!); const settingsVersion = version(snapshots[1]!);
@@ -84,6 +86,7 @@ export class McpInventoryWrites {
         quantity: input.quantity, ...(input.action === "receive" && input.newLot ? { newLot: input.newLot } : {}),
         ...(input.action === "transfer" ? { toLocationId: input.toLocationId } : {}) } };
     }
+    observeToolStage("preview_calculation");
     const result = await this.inventory.stockCommand(command, actor, { preview: true, before: async (tx) => {
       await this.checkVersions(tx, input.productId, productVersion, settingsVersion);
     } });
@@ -91,6 +94,7 @@ export class McpInventoryWrites {
     const validUntil = this.now() + PLAN_MS;
     const plan: Plan = { actor, binding: authorization.binding, approvalHash: hash(approvalToken), command,
       productVersion, settingsVersion, validUntil, expiresAtTTL: Timestamp.fromMillis(this.now() + RETENTION_MS) };
+    observeToolStage("plan_create");
     observeWrite(); await this.db.doc(`mcpPrivate/inventory-plan-${requestId}`).create(plan);
     const summary = { status: "ok" as const, state: "awaiting_approval" as const, planId: requestId,
       action: input.action, productName: detail.product.name, unitLabel: detail.product.unitLabel, locationId: input.locationId,

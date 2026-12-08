@@ -35,7 +35,11 @@ export const updateInventoryManufacturerInputSchema = z.object({
 
 // Server-only expanded product contracts. Existing clients continue using the
 // strict legacy schemas and receive this field only when they opt in.
-export const inventoryProductWithManufacturerSchema = inventoryProductSchema.safeExtend({ manufacturerId: inventoryIdSchema.optional() });
+export const inventoryProductWithManufacturerSchema = inventoryProductSchema.safeExtend({
+  manufacturerId: inventoryIdSchema.optional(),
+  // Current PWA documents may carry an editable pack hint, independent of historical unitsPerBox.
+  boxPackSize: z.number().int().positive().max(1_000_000).nullable().optional(),
+});
 export const inventoryProductDraftWithManufacturerSchema = inventoryProductDraftSchema.safeExtend({ manufacturerId: inventoryIdSchema.optional() });
 const includeManufacturerReference = z.boolean().optional();
 export const inventoryListWithManufacturerInputSchema = inventoryListInputSchema.extend({ includeManufacturerReference });

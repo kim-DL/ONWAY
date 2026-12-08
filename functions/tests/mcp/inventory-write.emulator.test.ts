@@ -23,6 +23,7 @@ describe.skipIf(!enabled)("MCP inventory approval and event search (demo only)",
     sessionVersion: 1, permissionsVersion: 1, isAdmin: false };
   let db: ReturnType<typeof getAdminFirestore>, service: InventoryService, writes: McpInventoryWrites, oauth: McpOAuth, server: Server, origin: string;
   const productIds: string[] = [];
+  const metrics: Record<string, unknown>[] = [];
   let clock = Date.now();
   beforeAll(async () => {
     if (process.env.GCLOUD_PROJECT !== "demo-onnuriway" || !process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST) throw new Error("Demo required");
@@ -35,7 +36,7 @@ describe.skipIf(!enabled)("MCP inventory approval and event search (demo only)",
     const identity = firebaseMcpIdentity("demo-lookup", "demo-pepper", [actor.employeeId]);
     oauth = new McpOAuth({ origin, resource: `${origin}/mcp`, allowedRedirectUris: ["https://chatgpt.com/connector_platform_oauth_redirect"], emulator: true },
       new FirestoreMcpStore(db), { login: async () => actor, verify: identity.verify });
-    server.on("request", createMcpHttpApp(oauth, () => "demo-source"));
+    server.on("request", createMcpHttpApp(oauth, () => "demo-source", undefined, { metricSink: metric => metrics.push(metric) }));
   });
   afterAll(async () => {
     // Exact synthetic roots created by this suite, in the asserted demo project only.
@@ -54,6 +55,14 @@ describe.skipIf(!enabled)("MCP inventory approval and event search (demo only)",
       redirect_uri: oauth.config.allowedRedirectUris[0], resource: oauth.config.resource, code_verifier: verifier });
     return { token, clientId: registered.client_id, authorization: await oauth.writeAuthorization(token.access_token) };
   }
+  async function connect(token: string) {
+    const client = new Client({ name: "synthetic-approval-ui", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }) as Transport);
+    await client.listTools();
+    return client;
+  }
   async function product(quantity = 19) {
     const product = await service.save({ requestId: randomUUID(), productId: null, expectedRevision: null,
       draft: { name: "합성 승인 상품", manufacturer: "합성", specification: "1kg", origin: "대한민국", unitLabel: "봉", unitsPerBox: 8,
@@ -63,6 +72,68 @@ describe.skipIf(!enabled)("MCP inventory approval and event search (demo only)",
     const detail = await service.detail(product.productId, actor);
     return { product, lot: detail.lots[0], ref: db.doc(`${INVENTORY_PRODUCT_PATH}/${product.productId}`) };
   }
+  it.each([5, null, undefined])("searches, reads both details and previews two sample bags with boxPackSize=%s", async (pack) => {
+    const p = await product(3);
+    const name = "봄단비 오징어김치전";
+    await p.ref.update({ name, unitsPerBox: 1, ...(pack === undefined ? {} : { boxPackSize: pack }) });
+    const before = await p.ref.get();
+    const versions = async (collection: string) => (await p.ref.collection(collection).get()).docs
+      .map(doc => [doc.id, doc.updateTime.valueOf()]);
+    const lots = await versions("lots"), events = await versions("events");
+    const s = await session(), client = await connect(s.token.access_token);
+    const productId = p.product.productId;
+    const expected = { productId, name, specification: "1kg", unitLabel: "봉", unitsPerBox: 1, quantityByLocation: { freezer1: 3, sample: 0 } };
+    try {
+      const search = await client.callTool({ name: "search_inventory_products", arguments: { query: name } });
+      expect(search.structuredContent?.products).toEqual(expect.arrayContaining([expect.objectContaining({ productId, name })]));
+      for (const includeLots of [true, false]) {
+        const detail = await client.callTool({ name: "get_inventory_product", arguments: { productId, includeLots } });
+        expect(detail.structuredContent).toMatchObject({ product: expected, lotsIncluded: includeLots,
+          lots: includeLots ? [{ locationId: "freezer1", quantity: 3 }] : null });
+      }
+      const preview = await client.callTool({ name: "preview_inventory_change", arguments: { action: "receive", productId,
+        locationId: "sample", quantity: 2, reason: "관리용 날짜 2027-06-08", newLot: { label: "샘플", expiryState: "unknown", expiryDate: null } } });
+      expect(preview.structuredContent).toMatchObject({ state: "awaiting_approval", productName: name, unitLabel: "봉",
+        before: { sample: 0, freezer1: 3 }, after: { sample: 2, freezer1: 3 }, reason: "관리용 날짜 2027-06-08",
+        lines: [{ locationId: "sample", before: 0, after: 2, expiryState: "unknown", expiryDate: null }] });
+      const planId = preview.structuredContent!.planId;
+      expect((await p.ref.get()).updateTime!.isEqual(before.updateTime!)).toBe(true);
+      expect(await versions("lots")).toEqual(lots);
+      expect(await versions("events")).toEqual(events);
+      expect((await db.doc(`companies/onnuri/inventoryRequests/${planId}`).get()).exists).toBe(false);
+      expect((await db.doc(`auditLogs/inventory-${planId}`).get()).exists).toBe(false);
+    } finally { await client.close(); }
+  }, 30_000);
+  it("correlates safe input, approval and stored-document failures on the MCP wire", async () => {
+    const p = await product(), s = await session(false), client = await connect(s.token.access_token);
+    const base = { action: "receive", productId: p.product.productId, locationId: "sample", quantity: 2,
+      newLot: { label: "PRIVATE-LOT", expiryState: "unknown", expiryDate: null } };
+    async function failure(tool: string, args: Record<string, unknown>, code: string, failureStage: string) {
+      const result = await client.callTool({ name: tool, arguments: args });
+      expect(result.isError).toBe(true);
+      const error = result._meta?.error as { requestId: string; message: string };
+      expect(error).toMatchObject({ code, requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+      expect(error.message).toContain(error.requestId);
+      expect(JSON.stringify(result.content)).toContain(error.requestId);
+      expect(metrics.find(metric => metric.requestId === error.requestId)).toMatchObject({ tool, error: code, failureStage });
+      expect(JSON.stringify([result, metrics])).not.toMatch(/PRIVATE-|synthetic-only/);
+      expect(JSON.stringify([result, metrics])).not.toContain(s.token.access_token);
+      return error.requestId;
+    }
+    try {
+      const invalid = await failure("preview_inventory_change", { ...base, quantity: 0, "PRIVATE-INPUT": "PRIVATE-VALUE" }, "INVALID_INPUT", "input_validation");
+      await failure("preview_inventory_change", { ...base, lotId: "already-selected" }, "INVALID_INPUT", "input_validation");
+      const consent = await failure("preview_inventory_change", { ...base, requireWriteAccess: true }, "WRITE_CONSENT_REQUIRED", "authorization");
+      expect(consent).not.toBe(invalid);
+      for (const invalidPack of [0, -1, 1.5, 1_000_001, "5"]) {
+        await p.ref.update({ boxPackSize: invalidPack });
+        await failure("get_inventory_product", { productId: p.product.productId }, "INTERNAL_ERROR", "product_read");
+      }
+      await p.ref.update({ boxPackSize: 5, "PRIVATE-DOCUMENT-FIELD": "PRIVATE-VALUE" });
+      await failure("get_inventory_product", { productId: p.product.productId, includeLots: false }, "INTERNAL_ERROR", "product_read");
+      await failure("preview_inventory_change", base, "INTERNAL_ERROR", "product_read");
+    } finally { await client.close(); }
+  }, 30_000);
   it.each(["count_match", "count_adjust", "receive", "issue", "adjust", "transfer", "update_lot"] as const)("previews %s without business writes and commits via the canonical service", async (action) => {
     const s = await session(), p = await product();
     const base = { productId: p.product.productId, locationId: "freezer1", reason: "합성 검증", action };
@@ -131,11 +202,6 @@ describe.skipIf(!enabled)("MCP inventory approval and event search (demo only)",
   }, 30_000);
   it("uses official MCP HTTP contracts for read token preview, scope challenge and approved write", async () => {
     const p = await product(), s = await session(false);
-    const connect = async (token: string) => {
-      const client = new Client({ name: "synthetic-approval-ui", version: "1" });
-      await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }) as Transport);
-      await client.listTools(); return client;
-    };
     const readClient = await connect(s.token.access_token);
     try {
       const consent = await readClient.callTool({ name: "preview_inventory_change", arguments: { action: "count_match", productId: p.product.productId, locationId: "freezer1", requireWriteAccess: true } });
