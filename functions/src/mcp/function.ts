@@ -1,3 +1,5 @@
+import { SampleInvoices } from "./sample-invoice.js";
+import { sampleInvoiceReader } from "./sample-invoice-reader.js";
 import { defineSecret } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
 import { createOpaqueKey } from "../auth/pin-crypto.js";
@@ -35,7 +37,8 @@ export const employeeMcp = onRequest({ region: "asia-northeast3", memory: "1GiB"
         ...(process.env.OPENAI_PROJECT_ID ? { openaiProject: process.env.OPENAI_PROJECT_ID } : {}) });
       app = createMcpHttpApp(new McpOAuth(config, new FirestoreMcpStore(), identity),
         (ip) => createOpaqueKey(ip, lookup.value(), "onnuriway-mcp-network-v1"), undefined,
-        { deliveryCommands: new McpDeliveryWrites(new PlanningService(providers), undefined, assigners, hosts) });
+        { samples: new SampleInvoices(sampleInvoiceReader(hosts, () => openai.value(), process.env.INVOICE_OPENAI_MODEL || "gpt-6-luna", process.env.OPENAI_PROJECT_ID)),
+          deliveryCommands: new McpDeliveryWrites(new PlanningService(providers), undefined, assigners, hosts) });
     }
     app(req, res);
   } catch {

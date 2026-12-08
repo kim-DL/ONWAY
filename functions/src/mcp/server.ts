@@ -1,3 +1,6 @@
+import { samplePreviewInput, sampleCommitInput, samplePreviewResult, sampleCommitResult } from "./sample-invoice-model.js";
+import type { SampleInvoices } from "./sample-invoice.js";
+import { SAMPLE_VIEW_URI, SAMPLE_VIEW_HTML } from "./sample-invoice-view.js";
 import { inventoryRecordInput } from "../inventory/inventory-record-search.js";
 import { approvalInput, inventoryChangeInput, inventoryCommitResult, inventoryPreviewResult, McpInventoryWrites, type InventoryWriteAuthorization } from "./inventory-write.js";
 import { INVENTORY_WRITE_VIEW_HTML, INVENTORY_WRITE_VIEW_META, INVENTORY_WRITE_VIEW_URI } from "./inventory-write-view.js";
@@ -56,7 +59,7 @@ function photoMetadata(photo: Awaited<ReturnType<McpQueries["photo"]>>) {
 }
 export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<unknown>, queries = new McpQueries(), toolTimeoutMs = 20_000,
   requestAuthorized = false, writeContext?: { publicOrigin?: string; resourceMetadata?: string; authorization: () => Promise<InventoryWriteAuthorization>; commands?: McpInventoryWrites;
-    deliveryAuthorization?: () => Promise<InventoryWriteAuthorization>; deliveryCommands?: McpDeliveryWrites; consentScopes?: (scope: string) => Promise<string[]> }) {
+    samples?: SampleInvoices; deliveryAuthorization?: () => Promise<InventoryWriteAuthorization>; deliveryCommands?: McpDeliveryWrites; consentScopes?: (scope: string) => Promise<string[]> }) {
   // Only HTTP may supply its successful, same-request OAuth check. Consume it once;
   // retries, subsequent calls and the final release always perform a fresh check.
   let initialAuthorizationAvailable = requestAuthorized;
@@ -111,7 +114,7 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
         })(),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => {
           expired = true; cancelObservedReads(); reject(new HttpsError("deadline-exceeded", "timeout"));
-        }, name === "commit_inventory_change" || name === "preview_delivery_registration" || name === "continue_delivery_registration" ? 50_000 : toolTimeoutMs); timer.unref(); }),
+        }, name === "commit_inventory_change" || name === "preview_sample_invoice" || name === "commit_sample_invoice" || name === "preview_delivery_registration" || name === "continue_delivery_registration" ? 50_000 : toolTimeoutMs); timer.unref(); }),
       ]);
     } catch (error) {
       let detail = mcpError(error);
@@ -121,7 +124,7 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
       if (reason === "mcp-preview-expired") detail = { code: "PREVIEW_EXPIRED", message: "미리보기 승인 시간이 지났습니다. 새 미리보기를 만들어 주세요.", retryable: false, retryAfterSeconds: null };
       if (reason === "mcp-write-consent") detail = { code: "WRITE_CONSENT_REQUIRED", message: "기존 직원 PIN으로 재고 변경 권한에 추가 동의한 후 새 미리보기를 만들어 주세요.", retryable: false, retryAfterSeconds: null };
       if (reason === "mcp-delivery-consent") detail = { code: "WRITE_CONSENT_REQUIRED", message: "기존 직원 PIN으로 납품처 등록 권한에 추가 동의해주세요.", retryable: false, retryAfterSeconds: null };
-      if ((name === "commit_inventory_change" || name === "commit_delivery_registration") && ["TIMEOUT", "TEMPORARY_UNAVAILABLE", "INTERNAL_ERROR"].includes(detail.code)) detail = {
+      if ((name === "commit_inventory_change" || name === "commit_sample_invoice" || name === "commit_delivery_registration") && ["TIMEOUT", "TEMPORARY_UNAVAILABLE", "INTERNAL_ERROR"].includes(detail.code)) detail = {
         code: "WRITE_RESULT_UNKNOWN", message: "저장 결과를 확인하지 못했습니다. 같은 미리보기의 승인 버튼으로 결과를 재확인하세요. 새 변경을 만들면 중복 처리될 수 있습니다.", retryable: false, retryAfterSeconds: null };
       if ((name === "commit_inventory_change" || name === "preview_inventory_change") && detail.code === "FORBIDDEN") {
         detail = { ...detail, message: "재고 변경을 승인할 권한을 확인할 수 없습니다. 직원 권한과 승인 카드를 확인해주세요." };
@@ -166,6 +169,31 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
     await measureStage("authorization", reauthorize);
     return { contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: DELIVERY_WRITE_VIEW_HTML, _meta: DELIVERY_WRITE_VIEW_META }] };
   });
+  server.registerResource("sample-invoice", SAMPLE_VIEW_URI, { mimeType: "text/html;profile=mcp-app" }, async () => {
+    await measureStage("authorization", reauthorize);
+    return { contents: [{ uri: SAMPLE_VIEW_URI, mimeType: "text/html;profile=mcp-app", text: SAMPLE_VIEW_HTML,
+      _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } }, "openai/widgetPrefersBorder": true } }] };
+  });
+  const sampleMeta = { ...security, ui: { resourceUri: SAMPLE_VIEW_URI, visibility: ["model","app"] },
+    "openai/outputTemplate": SAMPLE_VIEW_URI, "openai/widgetAccessible": true };
+  server.registerTool("preview_sample_invoice", { title: "거래명세서 샘플 입고 준비",
+    description: "거래명세서 사진 한 장에서 사용자가 지정한 조건의 원본 행을 승인 카드에 표시합니다. 단가 공란만이면 selection=blank_price, 행 번호 지정이면 그 번호 배열. 관리용 날짜와 누락 원산지는 사용자 지정값만 사용합니다. 실입고 요청이면 requireWriteAccess=true. 승인 전 상품·재고 저장 없음.",
+    inputSchema: samplePreviewInput, outputSchema: samplePreviewResult, annotations: { ...annotations, readOnlyHint: false, openWorldHint: true, idempotentHint: false },
+    _meta: { ...sampleMeta, "openai/fileParams": ["files"] } }, input => safely("preview_sample_invoice", async () => {
+      if (!writeContext?.samples) throw new HttpsError("failed-precondition", "인식 서비스 설정을 확인해주세요.");
+      const result = await writeContext.samples.preview(input, actor, await writeContext.authorization());
+      return { content: [{ type: "text", text: "샘플 입고 카드에서 원본 행과 등록 내용을 확인하고 반영할 행만 선택해주세요." }],
+        structuredContent: result.summary, _meta: { sampleApproval: result.approval } };
+    }, true));
+  server.registerTool("commit_sample_invoice", { title: "선택한 명세서 행 승인",
+    description: "승인 카드 전용. 직접 선택한 행의 입고 결과를 반환합니다.",
+    inputSchema: sampleCommitInput, outputSchema: sampleCommitResult, annotations: { ...annotations, readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    _meta: { ...sampleMeta, securitySchemes: [{ type: "oauth2", scopes: [MCP_SCOPE,MCP_WRITE_SCOPE] }], ui: { resourceUri: SAMPLE_VIEW_URI, visibility: ["app"] } } },
+    input => safely("commit_sample_invoice", async () => {
+      if (!writeContext?.samples) throw new HttpsError("failed-precondition", "서비스 설정을 확인해주세요.");
+      const result = await writeContext.samples.commit(input, actor, await writeContext.authorization());
+      return { structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }] };
+    }, true));
   const deliveryData = (result: DeliveryResponse): CallToolResult => ({
     content: [{ type: "text", text: result.summary.state === "committed" ? result.summary.registeredCount ? "승인한 거래처를 등록했습니다." : "선택한 항목을 제외했습니다. 등록한 거래처는 없습니다." : "사진 등록 카드에서 대상과 연결 결과를 확인해주세요. 승인 전에는 납품처를 저장하지 않습니다." }],
     structuredContent: deliveryResultSchema.parse(result.summary), _meta: {
@@ -267,8 +295,8 @@ export function createMcpServer(actor: McpPrincipal, reauthorize: () => Promise<
     ? await queries.searchProductsBatch(input.queries, input.afterId, input.limit)
     : await queries.searchProducts(input.query!, input.afterId, input.limit), input.responseFormat)));
   server.registerTool("get_inventory_product", { title: "상품 재고 상세", description: "productId의 장소별 수량·단위·마지막 수량일치 확인 count_match 로그·기록자 이름(actorName)과 상품 수정시각을 조회합니다. 수량/실사 시각만 필요하면 includeLots=false로 보내 묶음 읽기를 생략하세요(lots=null은 생략이며 재고 없음이 아님). 날짜별 묶음 수량이 필요할 때만 true. 여러 상품 ID는 get_inventory_products 한 번으로 조회하세요.",
-    inputSchema: { productId: inventoryIdSchema, includeLots: z.boolean().default(true), responseFormat }, outputSchema: productResult, annotations, _meta: security },
-  (input) => safely("get_inventory_product", async () => inventoryData(productResult, await queries.product(input.productId, actor, input.includeLots), input.responseFormat)));
+    inputSchema: { productId: inventoryIdSchema, includeLots: z.boolean().default(true), includeManagementDates: z.boolean().optional().describe("묶음별 실제 기한과 별개인 관리용 날짜도 확인할 때 true"), responseFormat }, outputSchema: productResult, annotations, _meta: security },
+  (input) => safely("get_inventory_product", async () => inventoryData(productResult, await queries.product(input.productId, actor, input.includeLots, input.includeManagementDates), input.responseFormat)));
   server.registerTool("get_inventory_products", { title: "여러 상품 재고 비교", description: "검색으로 확인한 최대20개 상품을 한 번에 같은 transaction에서 조회합니다. 장소별 수량·단위·가장 가까운 유통기한을 반환하며 누락/삭제 상품은 missingProductIds로 구분합니다. 묶음별 상세는 개별 상세 도구를 사용하세요.",
     inputSchema: { productIds: z.array(inventoryIdSchema).min(1).max(20).refine((ids) => new Set(ids).size === ids.length, "중복 상품 ID는 제외해주세요."), responseFormat },
     outputSchema: productsResult, annotations, _meta: security },

@@ -33,7 +33,7 @@ export async function invoiceImage(base64: string, contentType: string) {
   } catch { throw new HttpsError("invalid-argument", "사진을 읽지 못했어요. 한 장씩 다시 촬영해주세요."); }
 }
 
-async function post(fetcher: ProviderFetch, url: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal) {
+export async function post(fetcher: ProviderFetch, url: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal) {
   try {
     const result = await fetcher(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000) });

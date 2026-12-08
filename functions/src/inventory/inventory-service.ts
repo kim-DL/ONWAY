@@ -7,7 +7,7 @@ import { inventoryCycle, inventoryToday, nextInventorySettings } from "./invento
 import {
   INVENTORY_COMPANY_ID, INVENTORY_CYCLE_PATH, INVENTORY_LOCATIONS, INVENTORY_MAX_LOTS,
   INVENTORY_PRODUCT_PATH, INVENTORY_SETTINGS_PATH, inventoryEventSchema, inventoryInitialStockSchema, inventoryLocationMap, inventoryLotSchema,
-  inventoryAuditReasonSchema, inventoryIdSchema, inventoryLotChangeSchema, inventoryStatusChangeSchema,
+  inventoryAuditReasonSchema, inventoryDateSchema, inventoryIdSchema, inventoryLotChangeSchema, inventoryStatusChangeSchema,
   type DeleteInventoryProductInput, type InventoryCountInput, type InventoryEvent, type InventoryLocation,
   type InventoryLot, type InventoryLotChange, type InventoryMovementInput, type InventoryMutationResult, type InventoryProduct, type InventoryStatusChange,
   type InventoryProductSaveResult, type InventorySettings, type SetInventoryProductStatusInput,
@@ -57,6 +57,8 @@ export interface InventoryMutationControl {
   /** Server-only policy. A preview executes the SAME validation/calculation with discarded writes. */
   preview?: boolean;
   before: (transaction: Transaction, replayed: boolean) => Promise<void>;
+  /** Related writes staged after all canonical reads, in the same transaction. */
+  after?: (transaction: Transaction) => void;
 }
 function discardedWrites(transaction: Transaction): Transaction {
   let staged = false;
@@ -135,6 +137,7 @@ export class InventoryService {
       }
       const now = this.now();
       const result = await action(transaction, now);
+      this.control?.after?.(transaction);
       // Permanent inventory receipt: never add TTL. Expiring retry protection
       // would allow an old, delayed stock command to be applied a second time.
       // Do not permanently duplicate up to 200 lots in every receipt, or replay
@@ -177,7 +180,7 @@ export class InventoryService {
     return { products: docs.map((doc) => inventoryProductFromDocument(doc.data())).filter((product) => product.status !== "deleted"),
       nextCursor: snapshot.docs.length > 100 ? docs.at(-1)!.id : null };
   }
-  async detail(productId: string, actor: InventoryActor) {
+  async detail(productId: string, actor: InventoryActor, includeManagementDates = false) {
     return this.db.runTransaction(async (transaction) => {
       await verifyInventoryTransactionActor(this.db, transaction, actor, "read");
       const [product, lotsSnapshot] = await Promise.all([
@@ -185,7 +188,15 @@ export class InventoryService {
       ]);
       if (product.status === "deleted") throw new HttpsError("not-found", "삭제된 상품입니다.");
       const lots = activeSortedLots(this.parseLots(lotsSnapshot.docs));
-      return { product: { ...inventoryProductWire(product), lotSummary: summarizeInventoryLotGroups(lots) }, lots };
+      const origins = [...new Set(lots.map(lot => lot.originLotId))];
+      const managementDates = new Map<string,string | null>();
+      if (includeManagementDates && origins.length) {
+        const docs = await observeRead("firestore", () => transaction.getAll(...origins.map(id =>
+          this.productRef(productId).collection("sampleLotManagement").doc(id))), records => records.length);
+        for (const doc of docs) managementDates.set(doc.id, doc.exists ? inventoryDateSchema.parse(doc.get("managementDate")) : null);
+      }
+      return { product: { ...inventoryProductWire(product), lotSummary: summarizeInventoryLotGroups(lots) }, lots,
+        ...(includeManagementDates ? { managementDates } : {}) };
     });
   }
 

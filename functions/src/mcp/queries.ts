@@ -174,7 +174,7 @@ export class McpQueries {
     const result = await this.inventory.lowStock(threshold, { afterId, limit });
     return { products: await this.projectStock(result.items), nextCursor: result.nextCursor, page: result.page, threshold, basis: STOCK_BASIS };
   }
-  async product(productId: string, actor: McpPrincipal, includeLots = true) {
+  async product(productId: string, actor: McpPrincipal, includeLots = true, includeManagementDates = false) {
     observeToolStage("product_read");
     if (!includeLots) {
       const result = await this.inventory.readProducts([productId], actor);
@@ -182,9 +182,10 @@ export class McpQueries {
       if (!product) throw new HttpsError("not-found", "상품을 찾을 수 없습니다.");
       return { product: (await this.projectStock([product]))[0]!, lotsIncluded: false, lots: null };
     }
-    const detail = await this.inventory.detail(productId, actor);
+    const detail = includeManagementDates ? await this.inventory.detail(productId, actor, true) : await this.inventory.detail(productId, actor);
     return { product: (await this.projectStock([detail.product]))[0]!, lotsIncluded: true, lots: detail.lots.map((lot) => ({ lotId: lot.lotId,
-      locationId: lot.locationId, quantity: lot.quantity, expiryDate: lot.expiryDate, expiryState: lot.expiryState })) };
+      locationId: lot.locationId, quantity: lot.quantity, expiryDate: lot.expiryDate, expiryState: lot.expiryState,
+      ...(includeManagementDates ? { managementDate: detail.managementDates?.get(lot.originLotId) ?? null } : {}) })) };
   }
   async products(productIds: string[], actor: McpPrincipal) {
     const result = await this.inventory.readProducts(productIds, actor);

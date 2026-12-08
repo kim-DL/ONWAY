@@ -7,9 +7,9 @@ import { customerNameMatchSchema } from "../customer/customer-name-search.js";
 import { customerDetailsSchema, customerSections } from "./customer-details.js";
 import { customerMapLocationSchema, customerMapVersionSchema } from "../customer/customer-map-locations.js";
 
-export const MCP_VERSION = "1.16.1";
+export const MCP_VERSION = "1.17.0";
 export const MCP_TOOL_NAMES = ["search_customers", "get_customer_details", "list_customer_map_locations", "show_customer_map", "search_inventory_products", "get_inventory_product", "list_low_stock",
-  "list_delivery_records", "get_delivery_photo", "get_inventory_photo", "get_photo_images", "get_inventory_products", "list_inventory_alerts", "get_customer_delivery_summary", "get_delivery_gallery", "search_delivery_records", "get_latest_employee_delivery_gallery", "get_inventory_overview", "search_inventory_records", "preview_inventory_change", "commit_inventory_change", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"] as const;
+  "list_delivery_records", "get_delivery_photo", "get_inventory_photo", "get_photo_images", "get_inventory_products", "list_inventory_alerts", "get_customer_delivery_summary", "get_delivery_gallery", "search_delivery_records", "get_latest_employee_delivery_gallery", "get_inventory_overview", "search_inventory_records", "preview_inventory_change", "commit_inventory_change", "preview_sample_invoice", "commit_sample_invoice", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"] as const;
 export type McpToolName = typeof MCP_TOOL_NAMES[number];
 export const pageSchema = z.object({ returnedCount: z.number().int().nonnegative(), hasMore: z.boolean(), complete: z.boolean(),
   startedFromBeginning: z.boolean(), pagesScanned: z.number().int().nonnegative(), recordsScanned: z.number().int().nonnegative(),
@@ -68,7 +68,8 @@ export const productSearchResult = z.object({ ...inventoryEnvelope, ...catalog, 
 export const lowStockResult = z.object({ ...inventoryEnvelope, ...catalog, products: z.array(stockSchema).max(100), threshold: z.number(), basis: z.string() }).strict();
 export const productResult = z.object({ ...inventoryEnvelope, product: stockSchema, lotsIncluded: z.boolean(),
   lots: z.array(z.object({ lotId: inventoryLotSchema.shape.lotId, locationId: inventoryLocationSchema,
-    quantity: inventoryLotSchema.shape.quantity, expiryDate: inventoryLotSchema.shape.expiryDate, expiryState: inventoryLotSchema.shape.expiryState }).strict()).max(200).nullable() }).strict();
+    quantity: inventoryLotSchema.shape.quantity, expiryDate: inventoryLotSchema.shape.expiryDate, expiryState: inventoryLotSchema.shape.expiryState,
+    managementDate: inventoryLotSchema.shape.expiryDate.optional() }).strict()).max(200).nullable() }).strict();
 export const productsResult = z.object({ ...inventoryEnvelope, products: z.array(stockSchema).max(20), missingProductIds: z.array(inventoryIdSchema).max(20),
   requestedCount: z.number().int(), returnedCount: z.number().int() }).strict();
 export const alertsResult = z.object({ ...inventoryEnvelope, ...catalog, alerts: z.array(z.object({ product: stockSchema, lowStock: z.boolean(),

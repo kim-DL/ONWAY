@@ -337,7 +337,7 @@ describe("Remote MCP over real HTTP", () => {
       expect(search).toHaveBeenCalledTimes(2);
       const summary = await client.callTool({ name: "get_inventory_product", arguments: { productId: product.productId, includeLots: false } });
       expect(summary.structuredContent).toMatchObject({ lots: null, lotsIncluded: false });
-      expect(detail).toHaveBeenCalledWith(product.productId, expect.objectContaining({ employeeId: "MCP-TEST" }), false);
+      expect(detail).toHaveBeenCalledWith(product.productId, expect.objectContaining({ employeeId: "MCP-TEST" }), false, undefined);
       search.mockImplementationOnce(async () => { f.identity.verify.mockRejectedValueOnce(new Error("revoked")); return { products: [product], query: null, matches: [], nextCursor: null, page: emptyLowStock.page }; });
       const revoked = await client.callTool({ name: "search_inventory_products", arguments: args });
       expect(revoked.isError).toBe(true); expect(JSON.stringify(revoked)).not.toContain(product.productId);
@@ -388,7 +388,7 @@ describe("Remote MCP over real HTTP", () => {
       const listed = await client.listTools();
       expect(listed.tools.map((tool) => tool.name).sort()).toEqual([...MCP_TOOL_NAMES].sort());
       expect(listed.tools.every((tool) => tool.outputSchema?.type === "object")).toBe(true);
-      expect(listed.tools.filter((tool) => !["preview_inventory_change", "commit_inventory_change", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"].includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint === false)).toBe(true);
+      expect(listed.tools.filter((tool) => !["preview_sample_invoice","commit_sample_invoice","preview_inventory_change", "commit_inventory_change", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"].includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint === false)).toBe(true);
       expect(listed.tools.find((tool) => tool.name === "get_delivery_photo")?._meta).toMatchObject({
         ui: { resourceUri: PHOTO_VIEW_URI, visibility: ["model", "app"] }, "openai/widgetAccessible": true });
       // ChatGPT rejects an app-only tool during connection unless its legacy output template is present.

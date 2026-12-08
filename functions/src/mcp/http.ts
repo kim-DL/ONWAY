@@ -1,4 +1,5 @@
 import { mcpError } from "./errors.js";
+import type { SampleInvoices } from "./sample-invoice.js";
 import { serveMcpLanding } from "./landing.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import express, { type ErrorRequestHandler } from "express";
@@ -32,7 +33,7 @@ function authorizationErrorPage(status: number) {
   return `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>급식길 연결 확인</title><style>body{font:18px system-ui;max-width:440px;margin:12vh auto;padding:24px;color:#172033;line-height:1.6}</style><h1>연결을 다시 확인해 주세요</h1><p>${message}</p><p>이 화면을 새로고침하거나 PIN을 다시 제출하지 마세요.</p></html>`;
 }
 export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => string, queries?: McpQueries,
-  options: { metricSink?: MetricSink; toolTimeoutMs?: number; deliveryCommands?: McpDeliveryWrites;
+  options: { metricSink?: MetricSink; toolTimeoutMs?: number; deliveryCommands?: McpDeliveryWrites; samples?: SampleInvoices;
     mapRequestCooldown?: () => number } = {}) {
   const app = express();
   const { config } = oauth;
@@ -64,7 +65,7 @@ export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => str
   app.use(express.json({ limit: "512kb" }));
   app.use((req, res, next) => {
     const fileTool = req.path === "/mcp" && req.body?.method === "tools/call"
-      && ["preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"].includes(req.body?.params?.name);
+      && ["preview_sample_invoice", "commit_sample_invoice", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"].includes(req.body?.params?.name);
     if (!fileTool && Buffer.byteLength(JSON.stringify(req.body ?? {})) > 16_384) { res.status(413).json({ error: "request_too_large" }); return; }
     next();
   });
@@ -137,6 +138,7 @@ export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => str
       resourceMetadata: `${config.origin}/.well-known/oauth-protected-resource/mcp`, authorization: () => oauth.writeAuthorization(token),
       deliveryAuthorization: () => oauth.writeAuthorization(token, MCP_DELIVERY_SCOPE),
       consentScopes: async (scope) => (await oauth.writeAuthorization(token, scope)).consentScopes,
+      ...(options.samples ? { samples: options.samples } : {}),
       ...(options.deliveryCommands ? { deliveryCommands: options.deliveryCommands } : {}) });
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     const tool = req.body?.method === "tools/call" && inventoryErrorTool(req.body.params?.name);
@@ -149,7 +151,7 @@ export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => str
           const entered = hasEnteredTool();
           observeTool(tool);
           observeToolStage(entered ? "response" : "input_validation");
-          const unknownCommit = entered && tool === "commit_inventory_change";
+          const unknownCommit = entered && (tool === "commit_inventory_change" || tool === "commit_sample_invoice");
           const error = identifiedInventoryError({ code: unknownCommit ? "WRITE_RESULT_UNKNOWN" : entered ? "INTERNAL_ERROR" : "INVALID_INPUT",
             message: unknownCommit ? "저장 결과를 확인하지 못했습니다. 같은 승인 카드에서 결과를 다시 확인해주세요."
               : entered ? "처리 결과를 확인할 수 없습니다." : "상품과 입력 조건을 확인해주세요.",

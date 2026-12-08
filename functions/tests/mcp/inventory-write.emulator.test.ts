@@ -15,6 +15,8 @@ import { McpOAuth } from "../../src/mcp/oauth.js";
 import { FirestoreMcpStore } from "../../src/mcp/store.js";
 import { firebaseMcpIdentity, type McpPrincipal } from "../../src/mcp/authorization.js";
 import { createMcpHttpApp } from "../../src/mcp/http.js";
+import { sampleFixture } from "./sample-invoice-fixture.js";
+import { SampleInvoices } from "../../src/mcp/sample-invoice.js";
 import { inventoryToday } from "../../src/inventory/inventory-calendar.js";
 
 const enabled = process.env.MCP_EMULATOR_TEST === "true";
@@ -23,6 +25,7 @@ describe.skipIf(!enabled)("MCP inventory approval and event search (demo only)",
     sessionVersion: 1, permissionsVersion: 1, isAdmin: false };
   let db: ReturnType<typeof getAdminFirestore>, service: InventoryService, writes: McpInventoryWrites, oauth: McpOAuth, server: Server, origin: string;
   const productIds: string[] = [];
+  let sampleDocument = sampleFixture();
   const metrics: Record<string, unknown>[] = [];
   let clock = Date.now();
   beforeAll(async () => {
@@ -36,7 +39,8 @@ describe.skipIf(!enabled)("MCP inventory approval and event search (demo only)",
     const identity = firebaseMcpIdentity("demo-lookup", "demo-pepper", [actor.employeeId]);
     oauth = new McpOAuth({ origin, resource: `${origin}/mcp`, allowedRedirectUris: ["https://chatgpt.com/connector_platform_oauth_redirect"], emulator: true },
       new FirestoreMcpStore(db), { login: async () => actor, verify: identity.verify });
-    server.on("request", createMcpHttpApp(oauth, () => "demo-source", undefined, { metricSink: metric => metrics.push(metric) }));
+    server.on("request", createMcpHttpApp(oauth, () => "demo-source", undefined, { metricSink: metric => metrics.push(metric),
+      samples: new SampleInvoices(async file => ({ contentHash: createHash("sha256").update(file.file_id).digest("hex"), document: sampleDocument }), db) }));
   });
   afterAll(async () => {
     // Exact synthetic roots created by this suite, in the asserted demo project only.
@@ -72,6 +76,97 @@ describe.skipIf(!enabled)("MCP inventory approval and event search (demo only)",
     const detail = await service.detail(product.productId, actor);
     return { product, lot: detail.lots[0], ref: db.doc(`${INVENTORY_PRODUCT_PATH}/${product.productId}`) };
   }
+  it("runs selected sample invoice rows through authenticated HTTP, recovers partial saves and deduplicates across photos", async () => {
+    const item = await product(0);
+    await item.ref.update({name:"오징어김치전 1kg",manufacturer:"사옹원",unitLabel:"봉",unitsPerBox:1,boxPackSize:5});
+    const s = await session(), c = await connect(s.token.access_token), read = await session(false), readClient = await connect(read.token.access_token);
+    const count = async () => (await db.collection(INVENTORY_PRODUCT_PATH).count().get()).data().count;
+    const start = await count(), ref = randomUUID();
+    const preview = async (file: string) => {
+      const result = await c.callTool({name:"preview_sample_invoice",arguments:{
+        files:[{file_id:file,download_url:"https://demo.invalid/photo"}],selection:"blank_price",managementDate:"2027-06-08",missingOrigin:"미확인"}});
+      expect(result.isError).not.toBe(true);
+      const cap=result._meta!.sampleApproval as Record<string,string>;
+      expect(JSON.stringify([result.content,result.structuredContent])).not.toContain(cap.approvalToken);
+      return { cap, saved:result.structuredContent!.savedRows as number[], rows:result.structuredContent!.rows as {rowNumber:number;kind:string;matchedId:string|null}[] };
+    };
+    const commit = (plan: Awaited<ReturnType<typeof preview>>, selected:number[], runRows=selected, client=c, reference=sampleDocument.reference) => client.callTool({
+      name:"commit_sample_invoice",arguments:{...plan.cap,supplier:"사옹원",reference,
+        decisions: plan.rows.filter(r=>selected.includes(r.rowNumber)).map(r=>({rowNumber:r.rowNumber,productId:r.matchedId,confirmedExpiry:null})),runRows}
+    });
+    try {
+      sampleDocument=sampleFixture(ref+"-partial");
+      const first=await preview(ref+"-photo1");
+      expect(first.rows.map(r=>r.rowNumber)).toEqual([1,4,6,8,9]);
+      expect(first.rows.map(r=>r.kind)).toEqual(["new","existing","new","new","new"]);
+      expect(await count()).toBe(start);
+      expect((await item.ref.get()).get("quantityByLocation.sample")).toBe(0);
+      const denied=await commit(first,[4],[4],readClient);
+      expect(denied.isError).toBe(true);
+      const results=await Promise.all([commit(first,[4]),commit(first,[4])]);
+      expect(results.map(r=>(r.structuredContent!.results as {state:string}[])[0]!.state).sort()).toEqual(["already_saved","saved"]);
+      expect(await count()).toBe(start);
+      expect((await item.ref.get()).get("quantityByLocation.sample")).toBe(2);
+      expect((await commit(first,[1])).isError).toBe(true);
+      const reupload=await preview(ref+"-different-photo1");
+      expect(reupload.saved).toEqual([4]);
+      expect((await commit(reupload,[4])).structuredContent).toMatchObject({results:[{state:"already_saved"}]});
+      const repeat=await preview(ref+"-photo1");
+      expect((await commit(repeat,[4],[4],c,"different reference")).isError).toBe(true);
+
+      sampleDocument.rows[3]!.quantity=3;
+      const conflicting=await preview(ref+"-conflicting-copy");
+      expect((await commit(conflicting,[1])).structuredContent).toMatchObject({results:[{state:"failed",code:"INVALID_DATA"}]});
+      expect(await count()).toBe(start);
+      sampleDocument=sampleFixture(ref+"-full");
+      const full=await preview(ref+"-photo2"), all=[1,4,6,8,9];
+      // Concurrent catalog edit invalidates only the existing row's preview.
+      await item.ref.update({revision:(await item.ref.get()).get("revision")+1});
+      const chunk=await commit(full,all,[1,4,6,8]);
+      expect(chunk.structuredContent).toMatchObject({results:[{state:"saved"},{state:"failed"},{state:"saved"},{state:"saved"}]});
+      expect((await commit(full,all,[9])).structuredContent).toMatchObject({results:[{state:"saved"}]});
+      const retry=await preview(ref+"-photo2");
+      expect((await commit(retry,[4])).structuredContent).toMatchObject({results:[{state:"saved"}]});
+      expect(await count()).toBe(start+4);
+      let total=0;
+      for(const row of sampleDocument.rows.filter(r=>r.priceState==="blank")){
+        const doc=row.rowNumber===4?await item.ref.get():(await db.collection(INVENTORY_PRODUCT_PATH).where("name","==",row.name).get()).docs[0]!;
+        if(row.rowNumber!==4)productIds.push(doc.id);
+        expect(doc.get("boxPackSize")).toBe(5);
+        if(row.rowNumber!==4)expect(doc.get("origin")).toBe("미확인");
+        total+=doc.get("quantityByLocation.sample")-(row.rowNumber===4?2:0);
+        const detail=await c.callTool({name:"get_inventory_product",arguments:{productId:doc.id,includeLots:true,includeManagementDates:true}});
+        const lots=detail.structuredContent!.lots as {expiryState:string;expiryDate:string|null;managementDate:string}[];
+        expect(lots.length).toBeGreaterThan(0);
+        expect(lots.every(l=>l.expiryState==="unknown"&&l.expiryDate===null&&l.managementDate==="2027-06-08")).toBe(true);
+        expect(doc.get("nearestExpiryByLocation.sample")).toBeNull();
+      }
+      expect(total).toBe(18);
+      const final=await preview(ref+"-different-photo2");
+      expect((await commit(final,all,[1,4,6,8])).structuredContent).toMatchObject({results:Array.from({length:4},()=>({state:"already_saved"}))});
+      expect((await commit(final,all,[9])).structuredContent).toMatchObject({results:[{state:"already_saved"}]});
+      expect(final.saved).toEqual(all);
+      expect(await count()).toBe(start+4);
+      expect((await item.ref.get()).get("quantityByLocation.sample")).toBe(4);
+      const plain = await c.callTool({name:"get_inventory_product",arguments:{productId:item.ref.id}});
+      const plainLots=plain.structuredContent!.lots as {lotId:string;managementDate?:string}[];
+      expect(plainLots.every(lot=>lot.managementDate===undefined)).toBe(true);
+      await service.move({requestId:randomUUID(),productId:item.ref.id,expectedStockRevision:(await item.ref.get()).get("stockRevision"),
+        kind:"transfer",locationId:"sample",toLocationId:"freezer1",lotId:plainLots[0]!.lotId,quantity:1,reason:"에뮬레이터 이동"},actor);
+      const moved=await c.callTool({name:"get_inventory_product",arguments:{productId:item.ref.id,includeManagementDates:true}});
+      expect(moved.structuredContent!.lots).toEqual(expect.arrayContaining([expect.objectContaining({
+        locationId:"freezer1",managementDate:"2027-06-08",expiryDate:null,expiryState:"unknown"})]));
+      sampleDocument=sampleFixture(ref+"-package");
+      const dated=await preview(ref+"-photo3");
+      const confirmed=await c.callTool({name:"commit_sample_invoice",arguments:{...dated.cap,supplier:"사옹원",reference:sampleDocument.reference,
+        decisions:[{rowNumber:4,productId:item.ref.id,confirmedExpiry:"2027-07-09"}],runRows:[4]}});
+      expect(confirmed.structuredContent).toMatchObject({results:[{state:"saved"}]});
+      expect((await item.ref.get()).get("nearestExpiryByLocation.sample")).toBe("2027-07-09");
+      const twoDates=await c.callTool({name:"get_inventory_product",arguments:{productId:item.ref.id,includeManagementDates:true}});
+      expect(twoDates.structuredContent!.lots).toEqual(expect.arrayContaining([expect.objectContaining({
+        expiryState:"dated",expiryDate:"2027-07-09",managementDate:"2027-06-08"})]));
+    } finally {await c.close();await readClient.close();}
+  },120_000);
   it.each([5, null, undefined])("searches, reads both details and previews two sample bags with boxPackSize=%s", async (pack) => {
     const p = await product(3);
     const name = "봄단비 오징어김치전";
