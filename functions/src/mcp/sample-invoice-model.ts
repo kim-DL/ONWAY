@@ -55,19 +55,45 @@ function similarName(a: string, b: string) {
   const left = grams(a), right = grams(b);
   return Array.from(left).filter(g => right.has(g)).length * 2 / (left.size + right.size) >= 0.65;
 }
+function productFields(row: Line, supplier: string): Line {
+  // This supplier prints its own maker and family in the item cell. Only
+  // resolve its known notation when the document and row corroborate it.
+  const supplierName = normalize(supplier).replace(/^(?:\(주\)|주식회사)/u, "");
+  if (supplierName !== "사옹원") return row;
+  const item = row.name.normalize("NFKC").match(/^(?:\(\s*냉동\s*\)\s*)?사옹원\s*\/\s*(.+)$/u);
+  if (!item && row.manufacturer !== "사옹원") return row;
+  if (row.manufacturer && normalize(row.manufacturer).replace(/^(?:\(주\)|주식회사)/u, "") !== supplierName) return row;
+  let label = (item?.[1] ?? row.name).trim();
+  let specification = row.specification;
+  // The printed suffix is net weight per base unit followed by box count.
+  const suffix = /\s*(\d+(?:\.\d+)?)\s*(kg|g|ml|l)\s*[*×x]\s*(\d+)\s*([^\s\d]+)$/iu.exec(label);
+  if (suffix && Number(suffix[3]) === row.boxPackSize && normalize(suffix[4]!) === normalize(row.unit)) {
+    specification = suffix[1] + suffix[2]!.toLowerCase();
+    label = label.slice(0, suffix.index).trim();
+  }
+  const family = /^봄단비\s*\/?\s*/u.exec(label);
+  if (family && (!row.brand || row.brand === "봄단비" || row.brand === "사옹원")) {
+    const product = label.slice(family[0].length).trim();
+    if (product) return { ...row, manufacturer: "사옹원", specification, brand: "봄단비", name: "봄단비 " + product };
+  }
+  return { ...row, manufacturer: "사옹원", specification, name: label };
+}
 export function prepareSampleRows(doc: Extraction, input: z.infer<typeof samplePreviewInput>, catalog: Sku[]) {
   if (!doc.complete || !unique(doc.rows.map(r => r.rowNumber)) || doc.rows.some(r => (r.priceState === "numeric") !== (r.unitPrice !== null))) {
     throw new Error("incomplete invoice");
   }
   const selected = input.selection;
   if (Array.isArray(selected) && selected.some(n => !doc.rows.some(r => r.rowNumber === n))) throw new Error("missing source row");
-  return doc.rows.filter(r => selected === "blank_price" ? r.priceState !== "numeric" : selected.includes(r.rowNumber)).map(row => {
+  return doc.rows.filter(r => selected === "blank_price" ? r.priceState !== "numeric" : selected.includes(r.rowNumber)).map(printed => {
+    const row = productFields(printed, doc.supplier);
     const qty = baseQuantity(row);
     const source = nameParts(row.name, row.specification);
     const candidates = catalog.filter(p => {
       if (p.status === "deleted") return false;
       const other = nameParts(p.name, row.specification);
-      return similarName(source.core, other.core) || source.whole === other.whole;
+      // OCR can insert spaces inside a name or leave packaging after it. Keep
+      // a contained catalog name as a review candidate even in that case.
+      return similarName(source.core, other.core) || similarName(source.whole, other.whole);
     });
     // A shared last word is only a review hint. Remove a prefix for automatic
     // matching only when the printed document independently identifies it as the brand.

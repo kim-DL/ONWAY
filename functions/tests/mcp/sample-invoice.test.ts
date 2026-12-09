@@ -9,7 +9,8 @@ describe("sample invoice extraction and matching",()=>{
   it("reads a single synthetic photo with a structured vision request and handles a refused response",async()=>{
     const doc=sampleFixture();
     const image=await sharp(Buffer.from('<svg width="550" height="550" xmlns="http://www.w3.org/2000/svg"><rect width="550" height="550" fill="white"/>'+doc.rows.map((r,i)=>'<text x="10" y="'+(30+i*45)+'">'+[r.rowNumber,r.name,r.quantity,r.unit,r.unitPrice??""].join("  ")+'</text>').join("")+'</svg>')).png().toBuffer();
-    const mock=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify(doc)}]}]})})
+    const printed = { ...doc, rows: doc.rows.map(({quantityUnit, ...row}) => ({...row, printedQuantityUnit: quantityUnit})) };
+    const mock=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify(printed)}]}]})})
       .mockResolvedValueOnce({ok:true,json:async()=>({status:"completed",output:[{type:"message",content:[{type:"refusal"}]}]})});
     const reader=sampleInvoiceReader(["demo.invalid"],()=>"synthetic", "demo",undefined,mock,async()=>image);
     const result=await reader(input.files[0]!);
@@ -36,6 +37,20 @@ describe("sample invoice extraction and matching",()=>{
     expect(prepareSampleRows(doc,input,[{...sku,manufacturer:"다른 제조사"}]).find(r=>r.rowNumber===4)?.kind).toBe("review");
     doc.rows[0]!.quantityUnit="박스";doc.rows[0]!.quantity=2;
     expect(prepareSampleRows(doc,{...input,selection:[1]},[])[0]?.baseQuantity).toBe(10);
+  });
+  it("resolves the maker and joined family printed on Saongwon rows without using the header alone", () => {
+    const doc = sampleFixture();
+    const row = doc.rows[3]!;
+    Object.assign(row, { name: "(냉동)사옹원/봄단비오징어김치전", manufacturer: "", brand: "" });
+    const one = () => prepareSampleRows(doc, { ...input, selection: [4] }, [sku])[0];
+    expect(one()).toMatchObject({ manufacturer: "사옹원", kind: "existing", baseQuantity: 2 });
+    Object.assign(row, { name: "(냉동)사옹원/봄단비오징어김치전1kg*5봉", specification: "1kg*5봉", brand: "사옹원" });
+    expect(one()).toMatchObject({ name: "봄단비 오징어김치전", specification: "1kg", kind: "existing", baseQuantity: 2 });
+    row.quantityUnit = "";
+    expect(one()?.kind).toBe("blocked");
+    row.quantityUnit = "봉";
+    row.name = "미등록 품목";
+    expect(one()).toMatchObject({ manufacturer: "", kind: "blocked" });
   });
   it("requires complete, consistently numbered evidence for each selected row",()=>{
     const doc=sampleFixture();expect(()=>prepareSampleRows({...doc,complete:false},input,[])).toThrow();
