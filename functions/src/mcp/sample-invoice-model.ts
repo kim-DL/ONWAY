@@ -18,6 +18,21 @@ export const sampleCommitInput = z.object({
   runRows: z.array(rowNumber).min(1).max(4).refine(unique),
   decisions: z.array(decision).min(1).max(60).refine(rows => unique(rows.map(r => r.rowNumber))),
 }).strict();
+export const sampleChatApprovalInput = z.object({
+  planId: z.uuid().describe("직전에 사용자에게 보여 준 카드의 chatApproval.planId"),
+  userMessage: z.string().trim().min(1).max(300).describe("카드 확인 후 사용자가 보낸 최신 승인 메시지 원문. 요약하거나 문구·행을 덧붙이지 마세요."),
+}).strict();
+
+export function sampleChatSelection(message: string): "all" | number[] | null {
+  const text = message.normalize("NFKC").trim().replace(/[.!。！]+$/u, "").replace(/\s+/gu, " ").trim();
+  const command = /(?:승인|등록|입고)\s*(?:할게(?:요)?|할께(?:요)?|합니다|해\s*(?:줘(?:요)?|주세요))$/u.exec(text);
+  if (!command) return null;
+  const scope = text.slice(0, command.index).trim();
+  if (!scope || /^(?:전부|모두|전체|이 카드)$/u.test(scope)) return "all";
+  if (!/^[1-9]\d{0,3}\s*번?(?:\s*(?:[,·ㆍ、]|과|와|및)\s*[1-9]\d{0,3}\s*번?)*\s*(?:행(?:만)?|만)$/u.test(scope)) return null;
+  const selected = [...scope.matchAll(/\d+/gu)].map(m => Number(m[0]));
+  return selected.length <= 60 && unique(selected) ? selected : null;
+}
 export type SampleDecision = z.infer<typeof decision>;
 const extractedRow = z.object({
   rowNumber, name: cell, brand: cell, manufacturer: cell, specification: cell, origin: cell,
@@ -36,9 +51,14 @@ const sampleRowSchema = extractedRow.extend({ baseQuantity: inventoryQuantitySch
   message: z.string(), candidates: z.array(skuSchema), matchedId: inventoryIdSchema.nullable() });
 export const samplePreviewResult = z.object({ status: z.literal("ok"), state: z.literal("awaiting_approval"),
   supplier: cell, reference: cell, savedRows: z.array(rowNumber), previousReferences: z.array(z.object({ supplier: cell, reference: cell })).max(6), identityBound: z.boolean(), managementDate: inventoryDateSchema.nullable(), rows: z.array(sampleRowSchema),
-  validUntil: z.number().int(), selection: samplePreviewInput.shape.selection, sourceCount: z.number().int(), canWrite: z.boolean() }).strict();
-export const sampleCommitResult = z.object({ status: z.literal("ok"), results: z.array(z.object({ rowNumber, state:
-  z.enum(["saved","already_saved","failed"]), message: z.string(), code: z.string().optional() }).strict()).max(4) }).strict();
+  validUntil: z.number().int(), selection: samplePreviewInput.shape.selection, sourceCount: z.number().int(), canWrite: z.boolean(),
+  chatApproval: z.object({ planId: z.uuid(), eligibleRows: z.array(rowNumber), canApproveAll: z.boolean() }).nullable(),
+}).strict();
+const sampleRowResult = z.object({ rowNumber, state: z.enum(["saved","already_saved","failed"]), message: z.string(),
+  code: z.string().optional() }).strict();
+export const sampleCommitResult = z.object({ status: z.literal("ok"), results: z.array(sampleRowResult).max(4) }).strict();
+export const sampleChatApprovalResult = z.object({ status: z.literal("ok"), results: z.array(sampleRowResult).max(60),
+  remainingRows: z.array(rowNumber).max(60) }).strict();
 export type Sku = z.infer<typeof skuSchema>;
 export const normalize = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/gu, "");
 function nameParts(name: string, spec: string) {

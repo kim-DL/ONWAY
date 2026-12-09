@@ -61,7 +61,7 @@ export function identifiedInventoryError(detail: McpErrorDetail): McpErrorDetail
 export function inventoryErrorTool(name: unknown) {
   switch (name) {
     case "search_inventory_products": case "get_inventory_product":
-    case "preview_sample_invoice": case "commit_sample_invoice":
+    case "preview_sample_invoice": case "commit_sample_invoice": case "approve_sample_invoice_from_chat":
     case "preview_inventory_change": case "commit_inventory_change": return name;
     default: return undefined;
   }

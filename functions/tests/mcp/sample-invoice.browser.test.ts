@@ -11,7 +11,8 @@ for (const engine of [chromium,webkit]) describe.skipIf(process.env.MCP_BROWSER_
       const page=await browser.newPage({viewport:{width:320,height:550}});
       const sku:Sku={productId:"demo",name:"오징어김치전 1kg",specification:"",manufacturer:"사옹원",unitLabel:"봉",status:"active",revision:1,stockRevision:1};
       const rows=prepareSampleRows(sampleFixture(),{files:[],selection:"blank_price",managementDate:"2027-06-08",missingOrigin:"미확인",requireWriteAccess:false},[sku]);
-      const summary={rows,supplier:"사옹원",reference:"TEST",managementDate:"2027-06-08",validUntil:Date.now()+60000,canWrite:true,state:"awaiting_approval"};
+      const summary={rows,supplier:"사옹원",reference:"TEST",managementDate:"2027-06-08",validUntil:Date.now()+60000,canWrite:true,state:"awaiting_approval",
+        chatApproval:{planId:"demo",eligibleRows:[1,4,6,8,9],canApproveAll:true}};
       await page.setContent('<iframe style="width:100%;height:500px;border:0" sandbox="allow-scripts"></iframe>');
       await page.evaluate(({html,summary})=>{
         const iframe=document.querySelector("iframe")!;
@@ -28,6 +29,8 @@ for (const engine of [chromium,webkit]) describe.skipIf(process.env.MCP_BROWSER_
       },{html:SAMPLE_VIEW_HTML,summary});
       const frame=page.frameLocator("iframe"),button=frame.getByRole("button");
       await dom(frame.getByText(/관리용 날짜 2027-06-08/)).toBeVisible();
+      await dom(frame.getByText(/채팅에 ‘승인할게’/)).toBeVisible();
+      await dom(frame.getByRole("checkbox")).toHaveCount(5);
       await dom(button).toBeDisabled();
       expect(await frame.locator("footer").evaluate(e=>e.getBoundingClientRect().bottom<=window.innerHeight)).toBe(true);
       await frame.getByRole("checkbox",{name:/1번/}).check();

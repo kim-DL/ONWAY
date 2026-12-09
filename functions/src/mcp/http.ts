@@ -151,9 +151,11 @@ export function createMcpHttpApp(oauth: McpOAuth, sourceKey: (ip: string) => str
           const entered = hasEnteredTool();
           observeTool(tool);
           observeToolStage(entered ? "response" : "input_validation");
-          const unknownCommit = entered && (tool === "commit_inventory_change" || tool === "commit_sample_invoice");
+          const unknownCommit = entered && (tool === "commit_inventory_change" || tool === "commit_sample_invoice" || tool === "approve_sample_invoice_from_chat");
           const error = identifiedInventoryError({ code: unknownCommit ? "WRITE_RESULT_UNKNOWN" : entered ? "INTERNAL_ERROR" : "INVALID_INPUT",
-            message: unknownCommit ? "저장 결과를 확인하지 못했습니다. 같은 승인 카드에서 결과를 다시 확인해주세요."
+            message: unknownCommit ? tool === "approve_sample_invoice_from_chat"
+              ? "저장 결과를 확인하지 못했습니다. 같은 카드에서 같은 채팅 승인 문구로 결과를 재확인해주세요."
+              : "저장 결과를 확인하지 못했습니다. 같은 승인 카드에서 결과를 다시 확인해주세요."
               : entered ? "처리 결과를 확인할 수 없습니다." : "상품과 입력 조건을 확인해주세요.",
             retryable: false, retryAfterSeconds: null });
           return send({ ...message, result: { isError: true, content: [{ type: "text", text: JSON.stringify({ status: "error", error }) }],

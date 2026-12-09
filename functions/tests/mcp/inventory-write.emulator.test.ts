@@ -167,6 +167,92 @@ describe.skipIf(!enabled)("MCP inventory approval and event search (demo only)",
         expiryState:"dated",expiryDate:"2027-07-09",managementDate:"2027-06-08"})]));
     } finally {await c.close();await readClient.close();}
   },120_000);
+  it("approves a reviewed sample card from chat without selecting checkboxes or expanding the scope", async () => {
+    const item = await product(0);
+    const reference = randomUUID();
+    const sampleNames: Record<number, string> = {
+      1: "합성 검은깨스틱", 6: "합성 다람상자", 8: "합성 청포링", 9: "합성 은행채",
+    };
+    sampleDocument = sampleFixture(reference);
+    for (const row of sampleDocument.rows.filter(r => r.priceState === "blank")) {
+      row.name = sampleNames[row.rowNumber] ?? "합성 승인 상품";
+      row.brand = "";
+      row.manufacturer = "합성";
+    }
+    const writer = await session(), other = await session(), readOnly = await session(false);
+    const client = await connect(writer.token.access_token), otherClient = await connect(other.token.access_token);
+    const reader = await connect(readOnly.token.access_token);
+    const count = async () => (await db.collection(INVENTORY_PRODUCT_PATH).count().get()).data().count;
+    const productCount = await count();
+    const preview = (fileId: string, mcp = client) => mcp.callTool({ name: "preview_sample_invoice", arguments: {
+      files: [{ file_id: fileId, download_url: "https://demo.invalid/invoice.png" }], selection: "blank_price",
+      managementDate: "2027-06-08", missingOrigin: "미확인",
+    } });
+    const approve = (planId: string, userMessage: string, mcp = client) =>
+      mcp.callTool({ name: "approve_sample_invoice_from_chat", arguments: { planId, userMessage } });
+    try {
+      const readonlyCard = await preview(reference + "-read", reader);
+      expect(readonlyCard.structuredContent?.chatApproval).toBeNull();
+      sampleDocument.rows[0]!.quantityUnit = "?";
+      const unclear = await preview(reference + "-unclear");
+      const unclearChat = unclear.structuredContent!.chatApproval as { planId: string };
+      expect(unclearChat).toMatchObject({ canApproveAll: false, eligibleRows: [4, 6, 8, 9] });
+      expect((await approve(unclearChat.planId, "승인할게")).isError).toBe(true);
+      expect((await approve(unclearChat.planId, "1번만 등록해줘")).isError).toBe(true);
+      sampleDocument.rows[0]!.quantityUnit = "봉";
+
+      const expired = await preview(reference + "-expired");
+      const expiredChat = expired.structuredContent!.chatApproval as { planId: string };
+      await db.doc(`mcpPrivate/sample-plan-${expiredChat.planId}`).update({ validUntil: Date.now() - 1 });
+      expect((await approve(expiredChat.planId, "등록해줘")).content).toMatchObject([{ text: expect.stringContaining("PREVIEW_EXPIRED") }]);
+      const card = await preview(reference + "-live");
+      const chat = card.structuredContent!.chatApproval as { planId: string };
+      expect(chat).toMatchObject({ canApproveAll: true, eligibleRows: [1, 4, 6, 8, 9] });
+      expect((await approve(chat.planId, "등록해줘?", client)).isError).toBe(true);
+      expect((await approve(chat.planId, "2번만 등록해줘", client)).isError).toBe(true);
+      expect((await approve(chat.planId, "등록해줘", otherClient)).isError).toBe(true);
+      expect((await approve(chat.planId, "등록해줘", reader)).isError).toBe(true);
+      expect(await count()).toBe(productCount);
+      expect((await item.ref.get()).get("quantityByLocation.sample")).toBe(0);
+
+      const first = await approve(chat.planId, "등록해줘");
+      expect(first.structuredContent).toMatchObject({
+        results: [1, 4, 6, 8].map(rowNumber => ({ rowNumber, state: "saved" })), remainingRows: [9],
+      });
+      expect((await approve(chat.planId, "9번만 등록해줘")).isError).toBe(true);
+      const second = await approve(chat.planId, "등록해줘");
+      expect(second.structuredContent).toMatchObject({
+        results: [...[1, 4, 6, 8].map(rowNumber => ({ rowNumber, state: "already_saved" })), { rowNumber: 9, state: "saved" }],
+        remainingRows: [],
+      });
+      const repeated = await approve(chat.planId, "등록해줘");
+      expect(repeated.structuredContent).toMatchObject({
+        results: [1, 4, 6, 8, 9].map(rowNumber => ({ rowNumber, state: "already_saved" })), remainingRows: [],
+      });
+      expect((await preview(reference + "-copy")).structuredContent?.chatApproval).toBeNull();
+      expect(await count()).toBe(productCount + 4);
+      let quantity = (await item.ref.get()).get("quantityByLocation.sample");
+      for (const name of Object.values(sampleNames)) {
+        const doc = (await db.collection(INVENTORY_PRODUCT_PATH).where("name", "==", name).get()).docs[0]!;
+        productIds.push(doc.id);
+        quantity += doc.get("quantityByLocation.sample");
+      }
+      expect(quantity).toBe(18);
+
+      for (const row of sampleDocument.rows.filter(r => r.priceState === "blank")) row.quantity = 1;
+      sampleDocument.reference = reference + "-subset";
+      const subset = await preview(reference + "-subset-photo");
+      const subsetChat = subset.structuredContent!.chatApproval as { planId: string };
+      expect((await approve(subsetChat.planId, "1번과 6번만 등록해줘")).structuredContent).toMatchObject({
+        results: [1, 6].map(rowNumber => ({ rowNumber, state: "saved" })), remainingRows: [],
+      });
+      expect((await approve(subsetChat.planId, "승인할게")).isError).toBe(true);
+      expect((await item.ref.get()).get("quantityByLocation.sample")).toBe(2);
+      expect(await count()).toBe(productCount + 4);
+    } finally {
+      await Promise.all([client.close(), otherClient.close(), reader.close()]);
+    }
+  }, 120_000);
   it.each([5, null, undefined])("searches, reads both details and previews two sample bags with boxPackSize=%s", async (pack) => {
     const p = await product(3);
     const name = "봄단비 오징어김치전";

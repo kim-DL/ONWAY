@@ -1,11 +1,22 @@
 import { describe,it,expect,vi } from "vitest";
 import sharp from "sharp";
 import { sampleInvoiceReader } from "../../src/mcp/sample-invoice-reader.js";
-import { prepareSampleRows, samplePreviewInput } from "../../src/mcp/sample-invoice-model.js";
+import { prepareSampleRows, sampleChatSelection, samplePreviewInput } from "../../src/mcp/sample-invoice-model.js";
 import { sampleFixture } from "./sample-invoice-fixture.js";
 const input=samplePreviewInput.parse({files:[{file_id:"demo",download_url:"https://demo.invalid/test"}],selection:"blank_price",managementDate:"2027-06-08",missingOrigin:"미확인"});
 const sku={productId:"demo",name:"오징어김치전 1kg",manufacturer:"사옹원",specification:"",unitLabel:"봉",revision:1,stockRevision:1,status:"active" as const};
 describe("sample invoice extraction and matching",()=>{
+  it("accepts explicit chat approval and exact row subsets", () => {
+    for (const command of ["승인할게", "승인할께.", "등록해줘", "모두 등록해 주세요!"]) {
+      expect(sampleChatSelection(command)).toBe("all");
+    }
+    expect(sampleChatSelection("1번과 6번만 등록해줘")).toEqual([1, 6]);
+    expect(sampleChatSelection("1·4·6·8·9번만 승인할게")).toEqual([1, 4, 6, 8, 9]);
+    for (const command of ["‘등록해줘’", "등록해줘?", "승인하지 마", "승인할게요?", "승인할게. 아직 저장하지 마.",
+      "일부만 등록해줘", "0번만 승인할게", "1번과 1번만 등록해줘", "다른 카드 등록해줘"]) {
+      expect(sampleChatSelection(command)).toBeNull();
+    }
+  });
   it("reads a single synthetic photo with a structured vision request and handles a refused response",async()=>{
     const doc=sampleFixture();
     const image=await sharp(Buffer.from('<svg width="550" height="550" xmlns="http://www.w3.org/2000/svg"><rect width="550" height="550" fill="white"/>'+doc.rows.map((r,i)=>'<text x="10" y="'+(30+i*45)+'">'+[r.rowNumber,r.name,r.quantity,r.unit,r.unitPrice??""].join("  ")+'</text>').join("")+'</svg>')).png().toBuffer();

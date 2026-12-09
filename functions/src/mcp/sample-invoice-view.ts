@@ -1,11 +1,12 @@
-export const SAMPLE_VIEW_URI = "ui://geupsikgil/sample-invoice-v1.html";
+export const SAMPLE_VIEW_URI = "ui://geupsikgil/sample-invoice-v2.html";
+export const LEGACY_SAMPLE_VIEW_URI = "ui://geupsikgil/sample-invoice-v1.html";
 export const SAMPLE_VIEW_HTML = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>샘플 창고 입고</title>
 <style>*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui;color-scheme:light dark;color:light-dark(#172b38,#edf3f7);background:light-dark(#fff,#15222b)}
 main{padding:14px;display:grid;gap:10px;height:min(660px,max(380px,100dvh));grid-template-rows:auto minmax(0,1fr) auto}h2,p{margin:0}h2{font-size:19px}#scroll{overflow:auto;min-height:0;overscroll-behavior:contain}summary{cursor:pointer;color:light-dark(#365b70,#9dc7dc);font-size:14px;padding:4px 0}section{padding:10px 0;border-bottom:1px solid #8498a555}
 label{display:block;margin:4px 0}input,select,button{font:inherit;max-width:100%}input:not([type=checkbox]),select{width:100%;padding:5px}input[type=checkbox]{width:20px;height:20px;vertical-align:middle}button{width:100%;min-height:44px;background:#225a70;color:white;border:0;border-radius:7px}button:disabled{opacity:.5}small{display:block}footer{display:grid;gap:6px}fieldset{border:0;padding:0;margin:0;min-width:0}</style></head>
 <body><main><h2>샘플 창고 입고</h2><div id="scroll"><fieldset id="fields"><label>공급사<input id="supplier" maxlength="200"></label><label>명세서 식별번호<input id="reference" maxlength="200"></label>
 <small>같은 명세서를 다시 촬영했다면 이전과 같은 공급사와 식별번호를 확인해주세요. 인쇄된 번호가 없으면 같은 명세서에 계속 사용할 식별값을 입력하세요.</small><p id="references"></p><p id="dates"></p><div id="rows"></div></fieldset></div>
-<footer><p id="status" role="status">명세서를 불러오는 중입니다.</p><button id="approve" disabled>선택한 행 승인</button></footer></main>
+<footer><p id="status" role="status">명세서를 불러오는 중입니다.</p><small id="chatHelp" hidden></small><button id="approve" disabled>선택한 행 승인</button></footer></main>
 <script>(() => {
 const el=id=>document.getElementById(id), pending=new Map(), entries=new Map();
 let seq=0,ready=false,busy=false,approval=null,summary=null,choices=null;
@@ -61,6 +62,10 @@ function render(result){
   const status=add("p",section);entries.set(row.rowNumber,{row,check,pick,expiry,status,done:false});
  }
  el("status").textContent=!data.rows.length?"지정 조건에 맞는 행이 없습니다.":!data.canWrite?"저장하려면 재고 변경 권한에 동의하고 카드를 다시 여세요.":"원본 행과 신규 등록 정보를 확인하고 반영할 행만 선택하세요.";
+ el("chatHelp").hidden=!data.chatApproval;
+ if(data.chatApproval)el("chatHelp").textContent=data.chatApproval.canApproveAll
+  ?"카드 확인 후 채팅에 ‘승인할게’라고 쓰면 아직 입고하지 않은 확정 행 전체를 승인합니다. 일부만 승인하려면 행 번호를 적어주세요."
+  :"채팅으로 승인하려면 등록·입고할 확정 행 번호를 적어주세요. 예: ‘1번만 등록해줘’.";
  refresh();resize();
 }
 el("fields").addEventListener("input",refresh);

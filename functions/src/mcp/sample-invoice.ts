@@ -12,7 +12,7 @@ import type { InventoryWriteAuthorization } from "./inventory-write.js";
 import type { DeliveryFile } from "./delivery-files.js";
 import { mcpError } from "./errors.js";
 import { prepareSampleRows, normalize, skuSchema, type Extraction, type SampleRow, type SampleDecision,
-  samplePreviewInput, sampleCommitInput } from "./sample-invoice-model.js";
+  samplePreviewInput, sampleCommitInput, sampleChatApprovalInput, sampleChatSelection } from "./sample-invoice-model.js";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const actorKey = (actor: McpPrincipal) => digest(JSON.stringify([actor.uid, actor.employeeId, actor.sessionVersion,
@@ -22,8 +22,11 @@ const stale = () => new HttpsError("aborted", "재고나 상품 후보가 변경
 const requireConsent = () => new HttpsError("permission-denied", "재고 변경 동의가 필요합니다.", { reason: "mcp-write-consent" });
 type Preview = z.infer<typeof samplePreviewInput>;
 type Commit = z.infer<typeof sampleCommitInput>;
+type Selection = Omit<Commit, "approvalToken">;
+type ChatApproval = z.infer<typeof sampleChatApprovalInput>;
 type Plan = { actor: string; binding: string; approvalHash: string; validUntil: number; contentHash: string;
-  sourceRows: Record<string,string>; layoutKey: string; rows: SampleRow[]; managementDate: string | null; locked?: string; documentKey?: string };
+  sourceRows: Record<string,string>; layoutKey: string; rows: SampleRow[]; managementDate: string | null; locked?: string; documentKey?: string;
+  chatApproval?: { supplier: string; reference: string; eligibleRows: number[]; canApproveAll: boolean } };
 type Receipt = { productId: string; quantity: number; sourceRow: number; originLotId: string };
 class AlreadyReceived extends Error {}
 const draftSchema = inventoryProductDraftWithManufacturerSchema.safeExtend({ boxPackSize: inventoryProductWithManufacturerSchema.shape.boxPackSize });
@@ -58,39 +61,86 @@ export class SampleInvoices {
     const previousReferences = similar.docs.map(doc => ({ supplier: String(doc.get("supplier")), reference: String(doc.get("reference")) }));
     const supplier: string = linked.get("supplier") ?? document.supplier;
     const reference: string = linked.get("reference") ?? document.reference;
-    const documentKey = digest(JSON.stringify([normalize(supplier), normalize(reference)]));
+    const documentKey = this.documentKey(supplier, reference);
     const past = supplier && reference && rows.length ? await this.db.getAll(...rows.map(row => this.rowReceipt(documentKey, row.rowNumber))) : [];
     const savedRows = rows.filter((_, index) => past[index]?.exists).map(row => row.rowNumber);
     const planId = randomUUID(), approvalToken = randomBytes(32).toString("base64url");
     const validUntil = Date.now() + 15 * 60_000;
+    const pending = rows.filter(row => !savedRows.includes(row.rowNumber));
+    const eligibleRows = pending.filter(row => row.kind === "new" || row.kind === "existing").map(row => row.rowNumber);
+    const competingReference = !linked.exists && previousReferences.some(p =>
+      normalize(p.supplier) !== normalize(supplier) || normalize(p.reference) !== normalize(reference));
+    const chatApproval = auth.canWrite && supplier && reference && eligibleRows.length && !competingReference
+      ? { supplier, reference, eligibleRows, canApproveAll: eligibleRows.length === pending.length } : null;
     const plan: Plan = { rows, sourceRows, layoutKey, managementDate: input.managementDate, actor: actorKey(actor), binding: auth.binding,
-      approvalHash: digest(approvalToken), validUntil, contentHash };
+      approvalHash: digest(approvalToken), validUntil, contentHash, ...(chatApproval ? { chatApproval } : {}) };
     if (Buffer.byteLength(JSON.stringify(plan)) > 650_000) throw new HttpsError("resource-exhausted", "명세서 후보가 너무 많습니다.");
     await this.db.doc(`mcpPrivate/sample-plan-${planId}`).create({ ...plan, expiresAtTTL: Timestamp.fromMillis(validUntil + 86400_000) });
     return { summary: { status: "ok", state: "awaiting_approval", supplier, reference, savedRows, previousReferences, identityBound: linked.exists, managementDate: input.managementDate, rows, validUntil,
-      selection: input.selection, sourceCount: document.rows.length, canWrite: auth.canWrite }, approval: { planId, approvalToken } };
+      selection: input.selection, sourceCount: document.rows.length, canWrite: auth.canWrite,
+      chatApproval: chatApproval ? { planId, eligibleRows, canApproveAll: chatApproval.canApproveAll } : null },
+    approval: { planId, approvalToken } };
   }
   private rowReceipt(documentKey: string, sourceRow: number) {
     return this.db.doc(`mcpPrivate/sample-row-${documentKey}-${sourceRow}`);
   }
-  private authorize(plan: Plan | undefined, input: Commit, actor: McpPrincipal, auth: InventoryWriteAuthorization): asserts plan is Plan {
-    if (!plan || plan.actor !== actorKey(actor) || plan.binding !== auth.binding ||
-        !timingSafeEqual(Buffer.from(plan.approvalHash), Buffer.from(digest(input.approvalToken)))) {
+  private authorize(plan: Plan | undefined, actor: McpPrincipal, auth: InventoryWriteAuthorization, cardToken?: string): asserts plan is Plan {
+    if (!plan || plan.actor !== actorKey(actor) || plan.binding !== auth.binding || (cardToken !== undefined &&
+        !timingSafeEqual(Buffer.from(plan.approvalHash), Buffer.from(digest(cardToken))))) {
       throw new HttpsError("permission-denied", "승인 카드를 확인해주세요.");
     }
     if (plan.validUntil <= Date.now()) throw new HttpsError("failed-precondition", "승인 시간이 지났습니다.", { reason: "mcp-preview-expired" });
   }
   async commit(input: Commit, actor: McpPrincipal, auth: InventoryWriteAuthorization) {
+    return this.commitSelection(input, actor, auth, input.approvalToken);
+  }
+  async approveFromChat(input: ChatApproval, actor: McpPrincipal, auth: InventoryWriteAuthorization) {
+    assertInventoryAccess(actor, "write");
+    if (!auth.canWrite) throw requireConsent();
+    const selection = sampleChatSelection(input.userMessage);
+    if (!selection) throw invalid();
+    const plan = (await this.db.doc(`mcpPrivate/sample-plan-${input.planId}`).get()).data() as Plan | undefined;
+    this.authorize(plan, actor, auth);
+    const approval = plan.chatApproval;
+    if (!approval || (selection === "all" && !approval.canApproveAll)) throw invalid();
+    const selected = selection === "all" ? approval.eligibleRows : selection;
+    if (selected.some(number => !approval.eligibleRows.includes(number))) throw invalid();
+    const { supplier, reference } = approval;
+    const documentKey = this.documentKey(supplier, reference);
+    // Read receipts first so a continuation runs only unfinished rows. Commit
+    // checks receipts again in the transaction for concurrent approvals.
+    const stored = await this.db.getAll(...selected.map(number => this.rowReceipt(documentKey, number)));
+    const pending = selected.filter((_, i) => !stored[i]?.exists);
+    const runRows = pending.slice(0, 4);
+    const decisions = plan.rows.filter(row => selected.includes(row.rowNumber)).map(row => ({
+      rowNumber: row.rowNumber, productId: row.matchedId, confirmedExpiry: null,
+    }));
+    const results = selected.filter(number => !pending.includes(number)).map(rowNumber => ({
+      rowNumber, state: "already_saved" as const, message: "이미 입고한 원본 행",
+    }));
+    const committed = await this.commitSelection({ planId: input.planId, supplier, reference, runRows, decisions }, actor, auth);
+    return { status: "ok" as const, results: [...results, ...committed.results].sort((a, b) => a.rowNumber - b.rowNumber),
+      remainingRows: pending.slice(runRows.length) };
+  }
+  private documentKey(supplier: string, reference: string) {
+    return digest(JSON.stringify([normalize(supplier), normalize(reference)]));
+  }
+  private assertSource(plan: Plan, anchors: Record<string, string>) {
+    if (Object.entries(anchors).some(([n, signature]) => plan.sourceRows[n] !== signature)) {
+      throw new HttpsError("failed-precondition", "원본 행 불일치", { reason: "sample-source-mismatch" });
+    }
+  }
+  private async commitSelection(input: Selection, actor: McpPrincipal, auth: InventoryWriteAuthorization, cardToken?: string) {
     assertInventoryAccess(actor, "write");
     if (!auth.canWrite) throw requireConsent();
     const planRef = this.db.doc(`mcpPrivate/sample-plan-${input.planId}`);
-    const documentKey = digest(JSON.stringify([normalize(input.supplier), normalize(input.reference)]));
+    const documentKey = this.documentKey(input.supplier, input.reference);
     const choices = [...input.decisions].sort((a,b) => a.rowNumber - b.rowNumber);
     const lock = digest(JSON.stringify([documentKey, choices]));
     const plan = await this.db.runTransaction(async tx => {
       await auth.check(tx);
       const plan = (await tx.get(planRef)).data() as Plan | undefined;
-      this.authorize(plan, input, actor, auth);
+      this.authorize(plan, actor, auth, cardToken);
       if (plan.locked && plan.locked !== lock) throw stale();
       for (const choice of choices) {
         const row = plan.rows.find(r => r.rowNumber === choice.rowNumber);
@@ -102,6 +152,10 @@ export class SampleInvoices {
       const alias = this.db.doc(`mcpPrivate/sample-file-${plan.contentHash}`);
       const known = await tx.get(alias);
       if (known.exists && known.get("documentKey") !== documentKey) throw invalid();
+      if (cardToken === undefined) {
+        const source = await tx.get(this.db.doc(`mcpPrivate/sample-document-${documentKey}`));
+        this.assertSource(plan, source.get("anchors") ?? {});
+      }
       if (!known.exists) tx.create(alias, { documentKey, supplier: input.supplier, reference: input.reference });
       if (!plan.locked) {
         tx.set(this.db.doc(`mcpPrivate/sample-layout-${plan.layoutKey}/references/${documentKey}`),
@@ -115,7 +169,7 @@ export class SampleInvoices {
       const row = plan.rows.find(r => r.rowNumber === number)!;
       const choice = choices.find(c => c.rowNumber === number)!;
       try {
-        await this.receive(input, plan, documentKey, row, choice, actor, auth);
+        await this.receive(input.planId, plan, documentKey, row, choice, actor, auth, cardToken);
         results.push({ rowNumber: number, state: "saved", message: "저장 완료" });
       } catch (e) {
         if (e instanceof AlreadyReceived) results.push({ rowNumber: number, state: "already_saved", message: "이미 입고한 원본 행" });
@@ -128,27 +182,24 @@ export class SampleInvoices {
         }
       }
     }
-    return { status: "ok", results };
+    return { status: "ok" as const, results };
   }
-  private async receive(input: Commit, plan: Plan, documentKey: string, row: SampleRow, choice: SampleDecision,
-    actor: McpPrincipal, auth: InventoryWriteAuthorization) {
+  private async receive(planId: string, plan: Plan, documentKey: string, row: SampleRow, choice: SampleDecision,
+    actor: McpPrincipal, auth: InventoryWriteAuthorization, cardToken?: string) {
     const receiptRef = this.rowReceipt(documentKey, row.rowNumber);
     const ledger = this.db.doc(`mcpPrivate/sample-document-${documentKey}`);
     const requestId = randomUUID(), productId = choice.productId ?? requestId;
     const candidate = row.candidates.find(c => c.productId === choice.productId);
-    const progress = this.db.doc(`mcpPrivate/sample-plan-${input.planId}`);
+    const progress = this.db.doc(`mcpPrivate/sample-plan-${planId}`);
     const version: number = candidate ? (await progress.get()).get(`stockVersions.${productId}`) ?? candidate.stockRevision : 0;
     const receipt: Receipt = { productId, quantity: row.baseQuantity!, sourceRow: row.rowNumber, originLotId: requestId };
     const lot = { label: "샘플", expiryState: choice.confirmedExpiry ? "dated" as const : "unknown" as const, expiryDate: choice.confirmedExpiry };
     const control: InventoryMutationControl = {
       before: async tx => {
         await auth.check(tx);
-        this.authorize(plan, input, actor, auth);
+        this.authorize(plan, actor, auth, cardToken);
         const [past, source] = await tx.getAll(receiptRef, ledger);
-        const anchors = (source!.get("anchors") ?? {}) as Record<string,string>;
-        if (Object.entries(anchors).some(([n, signature]) => plan.sourceRows[n] !== signature)) {
-          throw new HttpsError("failed-precondition", "원본 행 불일치", { reason: "sample-source-mismatch" });
-        }
+        this.assertSource(plan, source!.get("anchors") ?? {});
         if (past!.exists) throw new AlreadyReceived();
         if (candidate) {
           const current = await tx.get(this.db.doc(`${INVENTORY_PRODUCT_PATH}/${productId}`));

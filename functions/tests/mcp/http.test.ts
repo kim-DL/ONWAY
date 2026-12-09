@@ -388,7 +388,7 @@ describe("Remote MCP over real HTTP", () => {
       const listed = await client.listTools();
       expect(listed.tools.map((tool) => tool.name).sort()).toEqual([...MCP_TOOL_NAMES].sort());
       expect(listed.tools.every((tool) => tool.outputSchema?.type === "object")).toBe(true);
-      expect(listed.tools.filter((tool) => !["preview_sample_invoice","commit_sample_invoice","preview_inventory_change", "commit_inventory_change", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"].includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint === false)).toBe(true);
+      expect(listed.tools.filter((tool) => !["preview_sample_invoice","commit_sample_invoice","approve_sample_invoice_from_chat","preview_inventory_change", "commit_inventory_change", "preview_delivery_registration", "continue_delivery_registration", "commit_delivery_registration"].includes(tool.name)).every((tool) => tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint === false)).toBe(true);
       expect(listed.tools.find((tool) => tool.name === "get_delivery_photo")?._meta).toMatchObject({
         ui: { resourceUri: PHOTO_VIEW_URI, visibility: ["model", "app"] }, "openai/widgetAccessible": true });
       // ChatGPT rejects an app-only tool during connection unless its legacy output template is present.
