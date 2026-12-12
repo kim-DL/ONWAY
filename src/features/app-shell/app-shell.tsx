@@ -85,7 +85,7 @@ const CustomerWorkspace = dynamic(
 
 const DeliveryPhotoWorkspace = dynamic(
   () => import("@/features/delivery-photos/delivery-photo-workspace").then((module) => module.DeliveryPhotoWorkspace),
-  { loading: () => <WorkspaceFeatureLoading mode="delivery" /> },
+  { loading: () => <WorkspaceFeatureLoading mode="customer" /> },
 );
 
 const InventoryWorkspace = dynamic(
@@ -394,7 +394,7 @@ function AppShellContent({ session }: { session: AuthenticatedSession }) {
       setView(restoredView);
       setSelectedSchool(restoredSchool);
       setCustomerContext(readCustomerNavigationContext(snapshot.customerContext, restoredMode, restoredView));
-      setPhotoGallery(restoredMode === "customer" && restoredView === "activity" && snapshot.photoGallery === true);
+      setPhotoGallery(restoredMode === "customer" && restoredView !== "settings" && snapshot.photoGallery === true);
       const nextSearchOpen = isSchoolWorkMode(restoredMode) && snapshot.searchOpen === true && restoredSchool === null;
       if (nextSearchOpen) setSearchMounted(true);
       setSearchOpen(nextSearchOpen);
@@ -474,13 +474,6 @@ function AppShellContent({ session }: { session: AuthenticatedSession }) {
     }
   };
 
-  const openCustomerDetailFromPhoto = (customerId: string) => {
-    const context: CustomerNavigationContext = { kind: "detail", customerId };
-    setCustomerContext(context);
-    setView("schools");
-    writeHistory({ mode: "customer", view: "schools", school: null, searchOpen: false });
-  };
-
   const openDeliveryPhotos = (entry?: DeliveryPhotoEntry) => {
     setPhotoGallery(false);
     if (!entry) { navigate("activity"); return; }
@@ -506,7 +499,7 @@ function AppShellContent({ session }: { session: AuthenticatedSession }) {
     }
   };
 
-  const photoPage = mode === "customer" && view === "activity" && DELIVERY_PHOTOS_ENABLED;
+  const photoPage = mode === "customer" && view !== "settings" && DELIVERY_PHOTOS_ENABLED;
   let content;
   if (selectedSchool && isSchoolWorkMode(mode)) {
     content = <SchoolDetail key={`${mode}:${selectedSchool.schoolId}`} school={selectedSchool} session={session} mode={mode} />;
@@ -514,7 +507,8 @@ function AppShellContent({ session }: { session: AuthenticatedSession }) {
     content = <SettingsPage session={session} {...(mode === "inventory" ? { onBack: closeInventorySettings } : mode === "customer" ? { onBack: closeCustomerPage, backLabel: "거래처로 돌아가기" } : {})} />;
   } else if (photoPage) {
     content = <DeliveryPhotoWorkspace key={`${session.uid}:${session.claims.sessionVersion}:${session.claims.permissionsVersion}:${customerContext?.kind === "photo-record" ? customerContext.customerId : "all"}`}
-      session={session} onOpenCustomerDetail={openCustomerDetailFromPhoto}
+      session={session} onRecordPhoto={openDeliveryPhotos} CustomerPanels={CustomerWorkspace}
+      initialDetailId={customerContext?.kind === "detail" ? customerContext.customerId : undefined}
       galleryOpen={photoGallery} onOpenGallery={() => {
         if (window.history.state?.onnuriwayShell?.photoGallery) return;
         writeHistory({ mode, view, school: null, searchOpen: false, photoGallery: true, ...(customerContext && { customerContext }) });

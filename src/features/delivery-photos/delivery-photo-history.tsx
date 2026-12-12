@@ -22,10 +22,11 @@ type HistoryState = { status: "loading"; photos: DeliveryPhotoMetadata[] }
   | { status: "ready"; photos: DeliveryPhotoMetadata[]; fromDateKey: string }
   | { status: "error"; photos: DeliveryPhotoMetadata[]; message: string };
 
-export function DeliveryPhotoHistory({ customer, session, onClose, sync, initialResult, onResult }: {
+export function DeliveryPhotoHistory({ customer, session, onClose, sync, initialResult, onResult, actions }: {
   customer: Pick<Customer, "customerId" | "name">;
   session: AuthenticatedSession;
   onClose: () => void;
+  actions?: React.ReactNode;
   sync: (update: DeliveryPhotoDeleteUpdate) => void;
   initialResult?: DeliveryPhotoHistoryResult | undefined;
   onResult?: ((result: DeliveryPhotoHistoryResult) => void) | undefined;
@@ -53,6 +54,7 @@ export function DeliveryPhotoHistory({ customer, session, onClose, sync, initial
   }, [attempt, customer.customerId, initialResult, onResult, session, sessionKey]);
 
   return <BottomSheet open title={`${customer.name} 납품사진`} onClose={onClose}>
+    {actions}
     <section className={styles.history} aria-label={`${customer.name} 최근 납품사진`}>
       {state.status === "loading" ? <LoadingStatus className={styles.status} label="최근 납품사진 불러오는 중" detail="등록된 사진과 최근 납품 기록을 확인하고 있습니다." /> : null}
       {state.status === "error" ? <div className={styles.error} role="alert"><p>{state.message}</p><button type="button" onClick={() => setAttempt((value) => value + 1)}>다시 시도</button></div> : null}

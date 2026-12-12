@@ -8,9 +8,10 @@ export interface AppReleaseNotes {
 // arrive before a device reopens the app.
 export const releaseNotesRequest = "ONNURIWAY_RELEASE_NOTES";
 export const appRelease: AppReleaseNotes = {
-  id: "2026-12-03.4",
-  date: "2026-12-03",
+  id: "2026-12-12.1",
+  date: "2026-12-12",
   changes: [
-    { title: "납품사진 갤러리와 영업 화면의 조회를 줄였어요", text: "사진과 영업 목록을 확인할 때 이미 받은 데이터를 재사용하고 CSV 미리보기를 가볍게 처리해요." },
+    { title: "거래처에서 바로 촬영해요", text: "행정동과 출입비번을 확인하고 거래처 옆 카메라를 누르세요. 오늘 등록한 사진은 아래 갤러리에서 볼 수 있어요." },
+    { title: "납품처 관리가 검색창 옆으로 옮겨졌어요", text: "오른쪽 메뉴에서 거래처를 등록하거나 오늘 납품처와 순서를 편집할 수 있어요." },
   ],
 };

@@ -7,7 +7,7 @@ import { Icon } from "@/components/ui/icon";
 import type { Customer } from "@/domain/customer";
 import styles from "./photo.module.css";
 
-function MenuActions({ customer, albumDisabled, onAlbum, onDetail, onAdd }: {
+export function MenuActions({ customer, albumDisabled, onAlbum, onDetail, onAdd }: {
   customer: Customer; albumDisabled: boolean; onAlbum: (customer: Customer) => void;
   onDetail?: (() => void) | undefined; onAdd?: (() => void) | undefined;
 }) {

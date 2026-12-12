@@ -31,9 +31,9 @@ export function useDeliveryPhotoData() {
   const customerIds = new URLSearchParams(location.search).has("photoSamples") ? customers.slice(0, 8).map(customer => customer.customerId) : [];
   return { snapshot: { route: null, day: { deliveryDateKey, revision: 1, isOverride: customerIds.length > 0, customerIds },
     today: { scope: "today", deliveryDateKey, photos: [], customers: customerIds.slice(6).map(customerId => ({ customerId, count: 1, latest: null })), truncated: false },
-    refreshedAt: Date.now() }, loading: false, error: "", clear() {}, accept() {}, refresh() {} };
+    refreshedAt: Date.now() }, loading: false, error: "", clear() {}, accept() {}, refresh() {}, refreshPhotos() {} };
 }
-export function useDeliveryPhotoCatalog() { return { customers, status: "ready", retry() {} }; }
+export function useDeliveryPhotoCatalog() { return useCustomers(); }
 export function useDeliveryPhotoUploads() {
   const photoSamples = new URLSearchParams(location.search).has("photoSamples");
   return { coordinator: photoSamples ? { globalCaptureBlockReason: () => null, captureBlockReason: () => null, canBegin: () => true, begin: () => null } : null, jobs: [],

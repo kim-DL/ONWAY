@@ -167,6 +167,10 @@ const deliveryPhotoFieldLayers = [
   { name: "relay", boundaries: ["delivery-photo-create-repository"], javascript: 2 * 1024, cssRaw: 0, cssGzip: 0 },
   // Invoice preparation is independently loaded. Keep every existing envelope;
   // measure this new feature explicitly instead of charging it to legacy CSS.
+  // The landing shelf and management actions are separately deferred.
+  // Neither may pull the full gallery or planning sheets into the landing page.
+  { name: "photo-shelf", boundaries: ["delivery-photo-shelf"], javascript: 4.25 * 1024, cssRaw: 2.75 * 1024, cssGzip: 1024 },
+  { name: "planning-actions", boundaries: ["planning-actions"], javascript: 1.25 * 1024, cssRaw: 1.5 * 1024, cssGzip: .75 * 1024 },
   { name: "planning-entry", boundaries: ["planning-entry"], javascript: 1.5 * 1024, cssRaw: 1.5 * 1024, cssGzip: .75 * 1024 },
   { name: "invoice-planning", boundaries: ["delivery-planning-sheet"], javascript: 8 * 1024, cssRaw: 9 * 1024, cssGzip: 2.5 * 1024 },
   // Batch review loads only for unresolved rows; alias editing loads on disclosure.

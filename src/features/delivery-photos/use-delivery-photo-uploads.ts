@@ -62,6 +62,17 @@ export function useDeliveryPhotoUploads(session: AuthenticatedSession, onConfirm
   useEffect(() => () => { coordinator?.releaseCompletedPreviews(); }, [coordinator]);
 
   useEffect(() => {
+    if (!coordinator) return;
+    const removed = (event: Event) => {
+      const photoId = (event as CustomEvent<string>).detail;
+      if (!photoId) return;
+      for (const job of coordinator.getSnapshot()) if (job.photoId === photoId) coordinator.dismiss(job.jobId);
+    };
+    window.addEventListener("onnuriway:delivery-photo-removed", removed);
+    return () => window.removeEventListener("onnuriway:delivery-photo-removed", removed);
+  }, [coordinator]);
+
+  useEffect(() => {
     if (!reconcile) return;
     window.addEventListener("onnuriway:delivery-photo-reconcile", reconcile);
     return () => window.removeEventListener("onnuriway:delivery-photo-reconcile", reconcile);

@@ -13,6 +13,7 @@ type HistoryBase = {
   customer: Pick<Customer, "customerId" | "name">;
   session: AuthenticatedSession;
   onClose: () => void;
+  actions?: React.ReactNode;
 };
 export type HistoryProps = HistoryBase & ({
   sync: (update: DeliveryPhotoDeleteUpdate) => void;

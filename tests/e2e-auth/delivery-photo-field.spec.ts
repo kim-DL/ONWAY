@@ -16,7 +16,7 @@ import { GoogleDeliveryPhotoStorage } from "../../functions/src/delivery-photo/d
 const project = "demo-onnuriway";
 const customerPath = "companies/onnuri/customers";
 const routePath = "companies/onnuri/deliveryPhotoRoutes/EMP-DELIVERY";
-const photoPath = "companies/onnuri/deliveryPhotos/fed0b3f0-5b10-41d1-9bc3-e67d304fd283";
+let initialPhotoId: string;
 const names = ["한빛유통", "대전식품", "푸른상회 아주 긴 거래처 이름 현장 확인용", "새봄마트",
   ...Array.from({ length: 16 }, (_, index) => `테스트거래처${index + 1}`)];
 const ids = names.map((_, index) => `DP-FIELD-${String(index + 1).padStart(2, "0")}`);
@@ -39,7 +39,7 @@ test.beforeAll(async () => {
     const customer = customerSchema.parse({
       customerId: id, companyId: "onnuri", name, normalizedName: normalizeCustomerName(name),
       choseongName: getCustomerChoseong(name), district: "서구", administrativeDong: index === 3 || index === 4 ? "" : "탄방동",
-      officialAddress: "", deliveryAddress: "", deliveryPoint: null,
+      officialAddress: "", deliveryAddress: index === 2 ? "예시로 12" : "", deliveryPoint: null,
       accessPassword: registeredPassword, accessPasswordState: registeredPassword ? "registered" : index === 4 ? "unknown" : "none", deliveryLocationDescription: "",
       contacts: [], status: "active", noticeType: "none", changeNote: "", revision: 1,
       createdAt: "2026-09-06T00:00:00.000Z", updatedAt: "2026-09-06T00:00:00.000Z",
@@ -51,29 +51,52 @@ test.beforeAll(async () => {
   }
   batch.set(db().doc(routePath), { employeeId: "EMP-DELIVERY", customerIds: ids.slice(0, 3),
     revision: 1, updatedAt: Timestamp.fromDate(now), updatedByEmployeeId: "EMP-DELIVERY" });
-  const photoId = "fed0b3f0-5b10-41d1-9bc3-e67d304fd283";
-  const token = "66558a67-cc4d-4000-8852-3b887f584ad0";
-  const prefix = `delivery-photos/${dateKey}/${photoId}/attempts/${token}/`;
-  const object = (variant: "evidence" | "thumbnail") => ({
-    objectPath: `${prefix}${variant}.webp`, generation: "1", uploadAttemptToken: token,
-    contentType: "image/webp", byteSize: 100, width: 640, height: 480,
-  });
-  batch.set(db().doc(photoPath), {
-    photoId, customerId: ids[0], deliveryDateKey: dateKey, source: "camera", status: "active",
-    createdAt: Timestamp.fromDate(now), createdByUid: "uid-delivery", createdByEmployeeId: "EMP-DELIVERY",
-    createdByName: "납품 담당", expiresAt: Timestamp.fromDate(new Date(now.valueOf() + 7 * 86_400_000)),
-    evidence: object("evidence"), thumbnail: object("thumbnail"),
-  });
   await batch.commit();
+  // The landing shelf fetches visible thumbnails. Give the seeded record a real
+  // image in the demo Storage emulator, including when a worker is restarted.
+  await removePilotPhotos([ids[0]!]);
+  const sample = await saveGallerySample(ids[0]!, "EMP-DELIVERY", Timestamp.fromDate(now),
+    readFileSync("tests/e2e-auth/fixtures/gallery-delivery-cart.jpg"));
+  initialPhotoId = sample.photoId;
 });
 
 async function openPhotoWorkspace(page: Page) {
-  const heading = page.getByRole("heading", { name: "납품사진", exact: true });
-  const entry = page.getByRole("button", { name: "납품사진", exact: true });
-  // Reload can restore the photo page; entering from home uses the action panel.
-  await expect(heading.or(entry)).toBeVisible();
-  if (!await heading.isVisible()) await entry.click();
-  await expect(heading).toBeVisible();
+  const workspace = page.locator("[data-delivery-photo-workspace]");
+  await expect(workspace).toBeVisible();
+  await expect(workspace.getByRole("heading", { name: "납품사진", exact: true })).toBeVisible();
+  await expect(workspace.getByRole("button", { name: "납품처 관리", exact: true })).toBeVisible();
+  // The header is usable while the catalog version and data callables cold
+  // start. Wait for the actual list, then for the initial route to settle.
+  await expect(workspace.locator("[data-photo-list]")).toBeVisible({ timeout: 30_000 });
+  await expect(workspace.getByText("오늘 납품처 불러오는 중", { exact: true })).toBeHidden({ timeout: 30_000 });
+}
+
+async function showToday(page: Page) {
+  await page.getByRole("button", { name: "오늘 납품처", exact: true }).click();
+  await expect(page.locator('[data-photo-list="today"]')).toBeVisible();
+}
+
+async function switchWorkspace(page: Page, mode: "customer" | "delivery") {
+  await page.getByRole("group", { name: "업무 모드" }).locator(`button[data-mode="${mode}"]`).click();
+  if (mode === "customer") await openPhotoWorkspace(page);
+  else await expect(page.locator("[data-delivery-photo-workspace]")).toHaveCount(0);
+}
+
+const transfers = (page: Page) => page.getByRole("region", { name: "촬영 사진과 저장 상태", exact: true });
+async function openTransfers(page: Page) {
+  await openDeliveryPhotoTool(page, "촬영 사진과 저장 상태");
+  await expect(transfers(page)).toBeVisible();
+  return transfers(page);
+}
+
+async function closeTransfers(page: Page) {
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+async function expectSaved(page: Page) {
+  const panel = await openTransfers(page);
+  await expect(panel.getByText("✓ 저장 완료", { exact: true })).toBeVisible({ timeout: 30_000 });
 }
 
 async function login(page: Page) {
@@ -91,7 +114,6 @@ async function login(page: Page) {
     await page.getByRole("group", { name: "업무 모드" }).locator('button[data-mode="customer"]').click();
   }
   await openPhotoWorkspace(page);
-  await expect(page.getByRole("heading", { name: "납품사진" })).toBeVisible();
 }
 
 async function removePilotPhotos(customerIds: readonly string[]) {
@@ -104,13 +126,13 @@ async function removePilotPhotos(customerIds: readonly string[]) {
 
 async function chooseRowPhoto(page: Page, customerName: string, source: "카메라 촬영" | "앨범 선택", buffer: Buffer, name = "delivery.jpg") {
   if (source === "앨범 선택") {
-    await page.getByRole("button", { name: `${customerName} 더보기` }).click();
-    await expect(page.getByRole("dialog", { name: `${customerName} 더보기` })).toBeVisible();
+    await page.getByRole("button", { name: `${customerName} 사진 기록`, exact: true }).click();
+    await expect(page.getByRole("dialog", { name: `${customerName} 납품사진`, exact: true })).toBeVisible();
   }
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: source === "앨범 선택" ? "앨범에서 사진 추가" : `${customerName} 카메라 촬영` }).click();
   await (await chooser).setFiles({ name, mimeType: "image/jpeg", buffer });
-  if (source === "앨범 선택") await expect(page.getByRole("dialog", { name: `${customerName} 더보기` })).toBeHidden();
+  if (source === "앨범 선택") await expect(page.getByRole("dialog", { name: `${customerName} 납품사진`, exact: true })).toBeHidden();
 }
 
 async function expectImageReady(image: Locator) {
@@ -143,6 +165,32 @@ async function saveGallerySample(customerId: string, employeeId: string, date: T
     permissionsVersion: actor.get("permissionsVersion"), isAdmin: false }, date);
 }
 
+galleryTest("the landing shelf resolves only a thumbnail until staff select the photo and restores focus on close", async ({ page }) => {
+  const downloads: Array<{ photoId: string; variant: string }> = [];
+  const lists: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "POST") return;
+    if (request.url().endsWith("/getDeliveryPhoto")) downloads.push(request.postDataJSON().data);
+    if (request.url().endsWith("/listDeliveryPhotos")) lists.push(request.postDataJSON().data.scope);
+  });
+  await login(page);
+  const shelf = page.getByRole("region", { name: "오늘 갤러리", exact: true });
+  const preview = shelf.getByRole("button", { name: new RegExp(`^${names[0]} .*사진 크게 보기$`) });
+  await expectImageReady(preview.locator("img"));
+  expect(downloads).toContainEqual(expect.objectContaining({ photoId: initialPhotoId, variant: "thumbnail" }));
+  expect(downloads.every(({ variant }) => variant === "thumbnail")).toBe(true);
+  await preview.click();
+  const viewer = page.getByRole("dialog", { name: `${names[0]} 납품사진 보기`, exact: true });
+  await expectImageReady(viewer.getByRole("img"));
+  expect(downloads.filter(({ variant }) => variant === "evidence").map(({ photoId }) => photoId)).toEqual([initialPhotoId]);
+  expect(lists).toContain("today");
+  expect(lists).not.toContain("gallery");
+  await expect(viewer.getByRole("button", { name: "사진 삭제" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+  await expect(preview).toBeFocused();
+});
+
 for (const width of [320, 390]) {
   galleryTest(`two-day gallery keeps the inspected photo centered after a confirmed save at ${width}px`, async ({ page }, info) => {
     const company = ids[1]!;
@@ -156,20 +204,21 @@ for (const width of [320, 390]) {
     const manifest = JSON.parse(readFileSync(".next/react-loadable-manifest.json", "utf8")) as Record<string, { files: string[] }>;
     const entryAssets = Object.entries(manifest).find(([key]) => key.endsWith("/gallery/delivery-photo-gallery"))![1].files;
     const galleryFiles = entryAssets.filter((file) => Object.values(manifest).filter((entry) => entry.files.includes(file)).length === 1);
-    const requests = { galleryAssets: 0, galleryLists: 0, privateImages: 0 };
+    const requests = { galleryAssets: 0, galleryLists: 0, privateImages: [] as Array<{ photoId: string; variant: string }> };
     page.on("request", (request) => {
       const path = new URL(request.url()).pathname;
       if (galleryFiles.some((file) => path.endsWith("/" + file))) requests.galleryAssets++;
       if (request.method() !== "POST") return;
       if (path.endsWith("/listDeliveryPhotos") && request.postDataJSON()?.data?.scope === "gallery") requests.galleryLists++;
-      if (path.endsWith("/getDeliveryPhoto")) requests.privateImages++;
+      if (path.endsWith("/getDeliveryPhoto")) requests.privateImages.push(request.postDataJSON().data);
     });
     await login(page);
     await page.setViewportSize({ width, height: 844 });
     await page.getByLabel("납품사진 거래처 검색").fill(names[1]!);
     const gallery = page.getByRole("button", { name: "갤러리", exact: true });
-    const entry = await gallery.evaluate((button) => {
-      const field = button.parentElement!.querySelector("input")!.getBoundingClientRect();
+    const management = page.getByRole("button", { name: "납품처 관리", exact: true });
+    const entry = await management.evaluate((button) => {
+      const field = button.closest("[data-delivery-photo-workspace]")!.querySelector('input[type="search"]')!.getBoundingClientRect();
       const box = button.getBoundingClientRect();
       return { gap: box.left - field.right, heightDifference: Math.abs(box.y + box.height / 2 - field.y - field.height / 2) };
     });
@@ -182,7 +231,7 @@ for (const width of [320, 390]) {
       await expect(page.getByRole("button", { name: "납품처 관리", exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: `${names[1]} 카메라 촬영` })).toBeEnabled();
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      await gallery.locator("..").screenshot({ path: `${previews}/search-entry.png`, animations: "disabled" });
+      await management.locator("..").screenshot({ path: `${previews}/search-entry.png`, animations: "disabled" });
     }
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -192,7 +241,12 @@ for (const width of [320, 390]) {
       await chooseRowPhoto(page, names[1]!, "카메라 촬영", landscape);
       await started;
       await page.getByLabel("납품사진 거래처 검색").fill(names[1]!);
-      expect(requests).toEqual({ galleryAssets: 0, galleryLists: 0, privateImages: 0 });
+      expect(requests.galleryAssets).toBe(0);
+      expect(requests.galleryLists).toBe(0);
+      // The shelf may have loaded today's thumbnails before search compacted it.
+      expect(requests.privateImages.every(({ photoId, variant }) => variant === "thumbnail"
+        && (photoId === other.photoId || photoId === initialPhotoId))).toBe(true);
+      requests.privateImages.length = 0;
       await gallery.click();
       const row = page.locator("[data-gallery-row]").filter({ has: page.locator(`[data-photo-id="${old.photoId}"]`) });
       const oldCard = row.locator(`[data-photo-id="${old.photoId}"]`);
@@ -205,7 +259,7 @@ for (const width of [320, 390]) {
       expect(await oldCard.locator("img").evaluate((img: HTMLImageElement) => img.naturalHeight > img.naturalWidth)).toBe(true);
       expect(requests.galleryAssets).toBeGreaterThan(0);
       expect(requests.galleryLists).toBeGreaterThan(0);
-      expect(requests.privateImages).toBeGreaterThan(0);
+      expect(requests.privateImages).toContainEqual(expect.objectContaining({ photoId: old.photoId, variant: "thumbnail" }));
       const geometry = (card: Locator) => card.evaluate((item) => {
         const track = item.parentElement!;
         const a = item.getBoundingClientRect(), b = track.getBoundingClientRect();
@@ -505,12 +559,14 @@ test("field action layout audit and customer detail history use one customer sco
   const name = names[2]!;
   const info = page.getByRole("button", { name: `${name} 사진 기록` });
   const camera = page.getByRole("button", { name: `${name} 카메라 촬영` });
-  const more = page.getByRole("button", { name: `${name} 더보기` });
+  const directions = page.getByRole("link", { name: `${name} 납품지 길안내`, exact: true });
   await expect(camera).toBeVisible();
-  await expect(camera.locator("img")).toHaveAttribute("src", "/ui/customer-ceramic-camera-v1.webp");
-  await camera.locator("img").evaluate((image: HTMLImageElement) => image.decode());
+  await expect(camera.locator("svg")).toBeVisible();
+  await expect(directions).toBeVisible();
+  await expect(info).not.toContainText("예시로 12");
+  expect((await camera.boundingBox())!.x).toBeLessThan((await directions.boundingBox())!.x);
   const cameraAlignment = await camera.evaluate((button) => {
-    const icon = button.querySelector("img")!;
+    const icon = button.querySelector("svg")!;
     const outer = button.getBoundingClientRect();
     const inner = icon.getBoundingClientRect();
     return { x: Math.abs(inner.left + inner.width / 2 - (outer.left + outer.width / 2)),
@@ -528,7 +584,7 @@ test("field action layout audit and customer detail history use one customer sco
       await info.scrollIntoViewIfNeeded();
       const metrics = await info.evaluate((button) => {
         const row = button.closest("li")!;
-        const controls = [button, ...row.querySelectorAll("button")].filter((item, index, items) => items.indexOf(item) === index);
+        const controls = Array.from(row.querySelectorAll("button, a[href]"));
         const boxes = controls.slice(0, 3).map((item) => {
           const rect = item.getBoundingClientRect();
           const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -553,10 +609,14 @@ test("field action layout audit and customer detail history use one customer sco
   await auditEditorActions(page, "오늘 납품처", "오늘 순서 편집", output, "day-editor");
   const customerLists: unknown[] = [];
   page.on("request", (request) => {
-    if (request.url().endsWith("/listDeliveryPhotos")) customerLists.push(request.postDataJSON()?.data);
+    if (request.method() === "POST" && request.url().endsWith("/listDeliveryPhotos")
+      && request.postDataJSON()?.data?.scope === "customer") customerLists.push(request.postDataJSON().data);
   });
-  await more.click();
-  const menu = page.getByRole("dialog", { name: `${name} 더보기` });
+  await info.click();
+  const menu = page.getByRole("dialog", { name: `${name} 납품사진`, exact: true });
+  await expect(menu.getByRole("group", { name: "사진 기록 날짜" })).toBeVisible();
+  expect(customerLists).toEqual([{ scope: "customer", customerId: ids[2], limit: 30 }]);
+  customerLists.length = 0;
   await expect(menu.getByRole("button", { name: "앨범에서 사진 추가" })).toBeVisible();
   await menu.getByRole("button", { name: "거래처 상세정보" }).click();
   const detail = page.getByRole("dialog", { name, exact: true });
@@ -569,6 +629,7 @@ test("field action layout audit and customer detail history use one customer sco
   const history = page.getByRole("dialog", { name: `${name} 납품사진` });
   await expect(history).toBeVisible();
   const dates = history.getByRole("group", { name: "사진 기록 날짜" }).getByRole("button");
+  await expect(dates.first()).toBeVisible();
   expect(await dates.evaluateAll((buttons) => buttons.every((button) => {
     const style = getComputedStyle(button);
     return button.getBoundingClientRect().height >= 44 && button.getBoundingClientRect().width >= 44
@@ -606,11 +667,12 @@ test("camera and album uploads stay non-blocking and merge only server-confirmed
   try {
     const search = page.getByRole("searchbox", { name: "납품사진 거래처 검색" });
     await search.fill("새봄");
-    await page.getByRole("button", { name: "새봄마트 더보기" }).click();
+    await page.getByRole("button", { name: "새봄마트 사진 기록" }).click();
     const unsupportedChooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "앨범에서 사진 추가" }).click();
     await (await unsupportedChooser).setFiles({ name: "unsupported.heic", mimeType: "image/heic", buffer: Buffer.from("unsupported") });
-    await expect(page.getByRole("region", { name: "촬영 사진과 저장 상태" }).getByText(/사진 파일 형식이 실제 내용과 맞지 않아요/u)).toBeVisible();
+    await expect((await openTransfers(page)).getByText(/사진 파일 형식이 실제 내용과 맞지 않아요/u)).toBeVisible();
+    await closeTransfers(page);
     await search.fill("");
 
     const cancelledChooser = page.waitForEvent("filechooser");
@@ -625,7 +687,8 @@ test("camera and album uploads stay non-blocking and merge only server-confirmed
     await (await firstChooser).setFiles({ name: "oriented.jpg", mimeType: "image/jpeg", buffer: oriented });
     await expect.poll(() => rapidChooserCount).toBe(1); page.off("filechooser", countRapidChooser);
     await expect.poll(() => requests.length).toBe(1);
-    await expect(page.getByRole("region", { name: "촬영 사진과 저장 상태" }).getByText("사진 등록 중", { exact: true })).toBeVisible();
+    await expect((await openTransfers(page)).getByText("사진 등록 중", { exact: true })).toBeVisible();
+    await closeTransfers(page);
     await search.fill("새봄"); await expect(page.getByRole("button", { name: "새봄마트 사진 기록" })).toBeVisible(); await search.fill("");
 
     await chooseRowPhoto(page, names[2]!, "앨범 선택", regular, "album.jpg");
@@ -640,15 +703,13 @@ test("camera and album uploads stay non-blocking and merge only server-confirmed
     expect(transportMetadata.exif).toBeUndefined(); expect(transportMetadata.orientation).toBeUndefined();
 
     await search.fill("");
-    await page.locator("details").getByText("기록완료 3곳").click();
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", regular, "additional.jpg");
-    await expect(page.getByRole("region", { name: "추가 촬영 납품처" }).getByText("사진 2장")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "대전식품 사진 기록" })).toContainText("2장", { timeout: 30_000 });
     await page.reload();
     await openPhotoWorkspace(page);
-    await expect(page.getByRole("heading", { name: "납품사진" })).toBeVisible();
+    await showToday(page);
     await expect(page.getByText("남음 0곳 · 기록완료 3곳")).toBeVisible();
-    await page.locator("details").getByText("기록완료 3곳").click();
-    await expect(page.locator("details").getByText("사진 2장")).toBeVisible();
+    await expect(page.getByRole("button", { name: "대전식품 사진 기록" })).toContainText("2장");
     const persisted = await page.evaluate(async () => ({
       local: Object.values(localStorage).join("\n"), session: Object.values(sessionStorage).join("\n"),
       databases: typeof indexedDB.databases === "function" ? (await indexedDB.databases()).map((item) => item.name ?? "") : [],
@@ -675,7 +736,7 @@ test("P0: unreadable native files keep capture available without sending empty p
     expect(requests).toBe(0);
     const buffer = await sharp({ create: { width: 640, height: 480, channels: 3, background: "#82a4b2" } }).jpeg().toBuffer();
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", buffer);
-    await expect(page.getByRole("region", { name: "촬영 사진과 저장 상태" }).getByText("✓ 저장 완료", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expectSaved(page);
     expect(requests).toBe(1);
   } finally { await removePilotPhotos([ids[1]!]); }
 });
@@ -684,14 +745,19 @@ test("P0: three user-triggered angles preview locally while two uploads wait for
   await removePilotPhotos([ids[1]!]); await login(page);
   const buffer = await sharp({ create: { width: 960, height: 640, channels: 3, background: "#82a4b2" } }).jpeg().toBuffer();
   const requests: Array<{ requestId: string; fileBase64: string }> = [];
-  let downloads = 0; let choosers = 0;
-  page.on("request", (request) => { if (request.url().endsWith("/getDeliveryPhoto")) downloads++; });
+  const downloads: { photoId: string; variant: string }[] = [];
+  let choosers = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/getDeliveryPhoto")) downloads.push(request.postDataJSON().data);
+  });
+  const expectLocalOnly = () => expect(downloads.every(({ photoId, variant }) =>
+    photoId === initialPhotoId && variant === "thumbnail")).toBe(true);
   page.on("filechooser", () => { choosers++; });
   let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/createDeliveryPhoto", async (route) => { requests.push(route.request().postDataJSON().data); await gate; await route.continue().catch(() => undefined); });
   try {
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", buffer);
-    const panel = page.getByRole("region", { name: "촬영 사진과 저장 상태" });
+    const panel = await openTransfers(page);
     await expect(panel.locator("img")).toHaveCount(1); await expectImageReady(panel.locator("img").first());
     expect(await panel.locator("img").first().getAttribute("src")).toMatch(/^blob:/);
     await panel.getByRole("button", { name: "촬영 사진 1 크게 보기" }).click();
@@ -699,18 +765,24 @@ test("P0: three user-triggered angles preview locally while two uploads wait for
     await expectImageReady(viewer.getByRole("img"));
     expect((await new AxeBuilder({ page }).include("dialog[open]").withTags(["wcag2a", "wcag2aa"]).analyze()).violations).toEqual([]);
     await viewer.getByRole("button", { name: "확인", exact: true }).click();
-    expect(downloads).toBe(0); expect(choosers).toBe(1);
+    expectLocalOnly(); expect(choosers).toBe(1);
+    await closeTransfers(page);
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", buffer, "angle-two.jpg");
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", buffer, "angle-three.jpg");
+    await expect(page.getByRole("button", { name: "대전식품 카메라 촬영" })).toBeDisabled();
+    await openTransfers(page);
     await expect(panel.locator("img")).toHaveCount(3);
     await expect.poll(() => requests.length).toBe(2);
     await expect(panel.getByText("✓ 저장 완료", { exact: true })).toHaveCount(0);
-    expect(choosers).toBe(3); expect(downloads).toBe(0);
-    await expect(page.getByRole("button", { name: "대전식품 카메라 촬영" })).toBeDisabled();
+    expect(choosers).toBe(3); expectLocalOnly();
     release(); await expect(panel.getByText("✓ 저장 완료", { exact: true })).toHaveCount(3, { timeout: 30_000 });
     expect(new Set(requests.map((request) => request.requestId)).size).toBe(3);
-    await expect(page.getByRole("region", { name: "추가 촬영 납품처" }).getByRole("button", { name: "대전식품 카메라 촬영" })).toBeEnabled();
-    expect(downloads).toBe(0);
+    await closeTransfers(page);
+    await expect(page.getByRole("button", { name: "대전식품 카메라 촬영" })).toBeEnabled();
+    const confirmed = await db().collection("companies/onnuri/deliveryPhotos").where("customerId", "==", ids[1]).get();
+    expect(confirmed.size).toBe(3);
+    const allowed = new Set([initialPhotoId, ...confirmed.docs.map((photo) => photo.id)]);
+    expect(downloads.every(({ photoId, variant }) => variant === "thumbnail" && allowed.has(photoId))).toBe(true);
     await page.setViewportSize({ width: 320, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
@@ -737,7 +809,7 @@ test("P0: a reload recovers the same photo and request without waiting for the c
     await expect.poll(() => requests.length).toBe(1);
     await page.reload();
     await openPhotoWorkspace(page);
-    await expect(page.getByRole("region", { name: "촬영 사진과 저장 상태" }).getByText("✓ 저장 완료", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expectSaved(page);
     expect(requests[1]).toEqual(requests[0]);
     const photos = await db().collection("companies/onnuri/deliveryPhotos").where("customerId", "==", ids[1]).get();
     expect(photos.size).toBe(1);
@@ -755,7 +827,7 @@ test("P0: retry after a committed response is lost retains the request and never
   });
   try {
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", buffer);
-    await expect(page.getByRole("region", { name: "촬영 사진과 저장 상태" }).getByText("✓ 저장 완료", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expectSaved(page);
     expect(requests.length).toBeGreaterThanOrEqual(2); expect(requests[1]).toEqual(requests[0]);
     const photos = await db().collection("companies/onnuri/deliveryPhotos").where("customerId", "==", ids[1]).get();
     expect(photos.size).toBe(1);
@@ -774,11 +846,10 @@ test("P0: switching workspace during native file copying preserves the photo", a
   const buffer = await sharp({ create: { width: 640, height: 480, channels: 3, background: "#82a4b2" } }).jpeg().toBuffer();
   try {
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", buffer, "slow-copy.jpg");
-    await page.getByRole("group", { name: "업무 모드" }).getByRole("button", { name: "거래처", exact: true }).click();
-    await expect(page.getByRole("group", { name: "거래처 빠른 메뉴" })).toBeVisible();
+    await switchWorkspace(page, "delivery");
     await expect.poll(async () => (await db().collection("companies/onnuri/deliveryPhotos").where("customerId", "==", ids[1]).get()).size, { timeout: 30_000 }).toBe(1);
-    await openPhotoWorkspace(page);
-    await expect(page.getByRole("region", { name: "촬영 사진과 저장 상태" }).getByText("✓ 저장 완료", { exact: true })).toBeVisible();
+    await switchWorkspace(page, "customer");
+    await expectSaved(page);
   } finally { await removePilotPhotos([ids[1]!]); }
 });
 
@@ -803,7 +874,7 @@ test("Safari-style PNG fallback and late picker change save camera and album pho
     const search = page.getByRole("searchbox", { name: "납품사진 거래처 검색" });
     await search.fill("새봄");
     for (const source of ["camera", "album"] as const) {
-      if (source === "album") await page.getByRole("button", { name: "새봄마트 더보기" }).click();
+      if (source === "album") await page.getByRole("button", { name: "새봄마트 사진 기록" }).click();
       const chooser = page.waitForEvent("filechooser");
       await page.getByRole("button", { name: source === "camera" ? "새봄마트 카메라 촬영" : "앨범에서 사진 추가" }).click();
       const picker = await chooser;
@@ -811,7 +882,7 @@ test("Safari-style PNG fallback and late picker change save camera and album pho
       await page.waitForTimeout(850);
       await picker.setFiles({ name: `${source}.jpg`, mimeType: "image/jpeg", buffer: regular });
       await expect.poll(() => requests.length).toBe(source === "camera" ? 1 : 2);
-      await expect(page.getByRole("button", { name: "새봄마트 사진 기록" })).toContainText(`사진 ${source === "camera" ? 1 : 2}장`, { timeout: 30_000 });
+      await expect(page.getByRole("button", { name: "새봄마트 사진 기록" })).toContainText(`${source === "camera" ? 1 : 2}장`, { timeout: 30_000 });
     }
     expect(requests.map(({ customerId, source, contentType }) => ({ customerId, source, contentType }))).toEqual([
       { customerId: ids[3], source: "camera", contentType: "image/jpeg" },
@@ -862,24 +933,22 @@ test("recent customer history lazily relays thumbnails and only the selected evi
   try {
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", landscape, "history-1.jpg");
     await expect(page.getByText("남음 1곳 · 기록완료 2곳")).toBeVisible({ timeout: 30_000 });
-    await page.locator("details").getByText("기록완료 2곳").click();
     await chooseRowPhoto(page, "대전식품", "앨범 선택", landscape, "history-2.jpg");
-    await expect(page.getByRole("region", { name: "추가 촬영 납품처" }).getByText("사진 2장", { exact: false })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "대전식품 사진 기록" })).toContainText("2장", { timeout: 30_000 });
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", portrait, "history-3.jpg");
-    await expect(page.getByRole("region", { name: "추가 촬영 납품처" }).getByText("사진 3장", { exact: false })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "대전식품 사진 기록" })).toContainText("3장", { timeout: 30_000 });
 
     const informationButton = page.getByRole("button", { name: "대전식품 사진 기록" });
     await expect(informationButton).toContainText("012345678901234567890123456789");
-    await expect(informationButton).toContainText(/사진 3장 · 마지막 등록/u);
+    await expect(informationButton).toContainText(/3장 · \d\d:\d\d/u);
     const openHistory = informationButton;
     await expect(openHistory).toHaveCount(1);
     for (const source of ["카메라 촬영", "앨범 선택"] as const) {
-      if (source === "앨범 선택") await page.getByRole("button", { name: "대전식품 더보기" }).click();
+      if (source === "앨범 선택") await informationButton.click();
       const chooser = page.waitForEvent("filechooser");
       await page.getByRole("button", { name: source === "앨범 선택" ? "앨범에서 사진 추가" : "대전식품 카메라 촬영" }).click();
       await chooser;
       await page.getByLabel(`납품사진 ${source}`).dispatchEvent("cancel");
-      if (source === "앨범 선택") await expect(page.getByRole("dialog", { name: "대전식품 더보기" })).toBeHidden();
       await expect(page.getByRole("dialog", { name: "대전식품 납품사진", exact: true })).toHaveCount(0);
     }
     await openHistory.focus();
@@ -946,6 +1015,10 @@ test("recent customer history lazily relays thumbnails and only the selected evi
       expect(box?.width).toBeGreaterThanOrEqual(44);
     }
     await history.getByRole("button", { name: "닫기", exact: true }).focus();
+    for (const name of ["앨범에서 사진 추가", "거래처 상세정보"]) {
+      await page.keyboard.press("Tab");
+      await expect(history.getByRole("button", { name, exact: true })).toBeFocused();
+    }
     await page.keyboard.press("Tab");
     await expect(dates.getByRole("button", { name: "전체" })).toBeFocused();
     await firstThumbnail.focus();
@@ -1105,10 +1178,9 @@ test("delete confirmation is permission-safe, retry-stable and reconciles the la
   try {
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", photo, "delete-1.jpg");
     await expect(page.getByText("남음 1곳 · 기록완료 2곳")).toBeVisible({ timeout: 30_000 });
-    await page.locator("details").getByText("기록완료 2곳").click();
     await chooseRowPhoto(page, "대전식품", "앨범 선택", photo, "delete-2.jpg");
     await expect(page.getByText("남음 1곳 · 기록완료 2곳")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole("region", { name: "추가 촬영 납품처" }).getByText("사진 2장", { exact: false })).toBeVisible();
+    await expect(page.getByRole("button", { name: "대전식품 사진 기록" })).toContainText("2장");
     await page.getByRole("button", { name: "대전식품 사진 기록" }).click();
     const history = page.getByRole("dialog", { name: "대전식품 납품사진", exact: true });
     await expect(history.getByText("최근 기록 2장")).toBeVisible({ timeout: 30_000 });
@@ -1150,7 +1222,8 @@ test("delete confirmation is permission-safe, retry-stable and reconciles the la
     await expect(confirmation.getByText("삭제하지 못했습니다. 다시 시도해 주세요.")).toBeVisible({ timeout: 30_000 });
     await confirmation.getByRole("button", { name: "사진 삭제", exact: true }).click();
     await expect(viewer).toHaveCount(0); await expect(history).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "촬영 사진과 저장 상태" }).locator("img")).toHaveCount(1);
+    await expect((await openTransfers(page)).locator("img")).toHaveCount(1);
+    await closeTransfers(page);
     expect(deletes.slice(1, 3)).toEqual([deletes[0], deletes[0]]);
     await expect.poll(() => page.evaluate((urls) => urls.every((url) => ((window as unknown as { __deliveryPhotoDeleteBlobAudit: { revoked: string[] } }).__deliveryPhotoDeleteBlobAudit.revoked).includes(url)),
       [evidenceUrl, thumbnailUrl].filter((url): url is string => Boolean(url)))).toBe(true);
@@ -1168,8 +1241,12 @@ test("delete confirmation is permission-safe, retry-stable and reconciles the la
     releaseLast();
     await expect(viewer).toHaveCount(0); await expect(history).toHaveCount(0);
     await expect(page.getByText("남음 2곳 · 기록완료 1곳")).toBeVisible();
-    await expect(page.getByRole("region", { name: "촬영 사진과 저장 상태" }).locator("img")).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "추가 촬영 납품처" }).getByRole("button", { name: "대전식품 사진 기록" })).toBeVisible();
+    await openDeliveryPhotoTool(page, "촬영 사진과 저장 상태");
+    await expect(page.getByText("보관 중인 사진이 없습니다.", { exact: true })).toBeVisible();
+    await expect(transfers(page).locator("img")).toHaveCount(0);
+    await closeTransfers(page);
+    await expect(page.getByRole("button", { name: "대전식품 사진 기록" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "대전식품 카메라 촬영" })).toBeEnabled();
     expect(deletes).toHaveLength(4); expect(directWrites).toEqual([]); expect(errors).toEqual([]); expect(warnings).toEqual([]);
   } finally {
     releaseLast(); await page.unroute("**/deleteDeliveryPhoto").catch(() => {}); await removePilotPhotos([ids[1]!]);
@@ -1186,7 +1263,7 @@ test("another employee photo has no delete action in the viewer DOM", async ({ p
     expect(snapshots.size).toBe(1);
     await snapshots.docs[0]!.ref.update({ createdByUid: "uid-other-delivery", createdByEmployeeId: "EMP-OTHER-DELIVERY", createdByName: "다른 직원" });
     await page.reload(); await openPhotoWorkspace(page);
-    await page.locator("details").getByText(/기록완료/u).click();
+    await showToday(page);
     await page.getByRole("button", { name: `${names[2]} 사진 기록` }).click();
     const history = page.getByRole("dialog", { name: `${names[2]} 납품사진`, exact: true });
     await expect(history.getByText("최근 기록 1장")).toBeVisible({ timeout: 30_000 });
@@ -1211,8 +1288,9 @@ test("a lost create response retries the same request and server replay does not
   });
   try {
     await chooseRowPhoto(page, "대전식품", "카메라 촬영", regular, "response-loss.jpg");
-    await expect(page.getByRole("button", { name: "다시 시도", exact: true })).toBeVisible({ timeout: 30_000 });
-    await page.getByRole("button", { name: "다시 시도", exact: true }).click();
+    const retry = page.getByRole("button", { name: "대전식품 사진 업로드 다시 시도", exact: true });
+    await expect(retry).toBeVisible({ timeout: 30_000 });
+    await retry.click();
     await expect(page.getByText("남음 1곳 · 기록완료 2곳")).toBeVisible({ timeout: 30_000 });
     expect(requests).toHaveLength(2);
     expect(requests[1]).toEqual(requests[0]);
@@ -1230,15 +1308,17 @@ test("field route, completion, search, today override and reorder survive re-ent
   page.on("console", (message) => { if (message.type() === "error" || message.type() === "warning") warnings.push(message.text()); });
   await login(page);
   await expect(page.getByText("남음 2곳 · 기록완료 1곳")).toBeVisible();
-  const remaining = page.getByRole("region", { name: "오늘 남은 납품처" });
-  await expect(remaining.getByText("대전식품")).toBeVisible();
-  await expect(remaining.getByText("탄방동 · 출입비번 012345678901234567890123456789")).toBeVisible();
-  await expect(remaining.getByText("한빛유통")).toHaveCount(0);
+  const today = page.locator('[data-photo-list="today"]');
+  const recorded = today.getByRole("button", { name: "한빛유통 사진 기록", exact: true });
+  const remaining = today.getByRole("button", { name: "대전식품 사진 기록", exact: true });
+  await expect(remaining).toBeVisible();
+  await expect(remaining).toContainText("탄방동 · 출입비번 " + "0123456789".repeat(3));
+  await expect(remaining).not.toContainText(/\d+장 ·/u);
+  await expect(today.locator("[data-camera-customer]")).toHaveCount(3);
   await page.screenshot({ path: testInfo.outputPath("delivery-photo-360.png"), fullPage: true });
-  await page.locator("details").getByText("기록완료 1곳").click();
-  await expect(page.locator("details").getByText("탄방동 · 출입비번 00123*")).toBeVisible();
-  await expect(page.locator("details").getByText("사진 1장")).toBeVisible();
-  await expect(page.locator("details").getByText(/마지막 등록/)).toBeVisible();
+  await expect(recorded).toContainText("탄방동 · 출입비번 " + "00123*");
+  await expect(recorded).toContainText(/1장 · \d\d:\d\d/u);
+  await expect(today.locator("[data-camera-customer]").first()).toHaveAttribute("data-recorded", "true");
   const search = page.getByRole("searchbox", { name: "납품사진 거래처 검색" });
   const searchCalls: string[] = [];
   page.on("request", (request) => {
@@ -1247,16 +1327,17 @@ test("field route, completion, search, today override and reorder survive re-ent
   await search.fill("새봄");
   await expect(page.getByText("새봄마트")).toBeVisible();
   expect(searchCalls).toEqual([]);
-  await expect(remaining).toBeHidden();
-  await page.getByRole("button", { name: "새봄마트 더보기", exact: true }).click();
-  await page.getByRole("dialog", { name: "새봄마트 더보기", exact: true }).getByRole("button", { name: "오늘 목록에 추가", exact: true }).click();
+  await expect(today).toBeHidden();
+  await page.getByRole("button", { name: "새봄마트 사진 기록", exact: true }).click();
+  await page.getByRole("dialog", { name: "새봄마트 납품사진", exact: true }).getByRole("button", { name: "오늘 목록에 추가", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "오늘 순서 편집" });
   await expect(editor.getByText("새봄마트")).toBeVisible();
   await saveEditorWithBusyAudit(page, editor, "saveDeliveryPhotoDay");
-  await expect(page.getByText("남음 3곳 · 기록완료 1곳")).toBeVisible();
   const result = page.getByRole("region", { name: "거래처 검색 결과" });
   await expect(result.getByText("오늘 목록", { exact: true })).toBeVisible();
-  await expect(result.getByText("주소 미등록", { exact: true })).toBeVisible();
+  await expect(result.getByText(/행정동 미등록/u)).toBeVisible();
+  await search.fill("");
+  await expect(page.getByText("남음 3곳 · 기록완료 1곳")).toBeVisible();
   await openDeliveryPhotoTool(page, "오늘 납품처");
   const reorder = page.getByRole("dialog", { name: "오늘 순서 편집" });
   await reorder.getByRole("button", { name: "대전식품 오늘만 제외" }).click();
@@ -1264,11 +1345,13 @@ test("field route, completion, search, today override and reorder survive re-ent
   await page.keyboard.press("Enter");
   await reorder.getByRole("button", { name: "저장", exact: true }).click();
   await expect(page.getByText("남음 2곳 · 기록완료 1곳")).toBeVisible();
-  await page.getByRole("group", { name: "업무 모드" }).getByRole("button", { name: "거래처", exact: true }).click();
-  await expect(page.getByRole("group", { name: "거래처 빠른 메뉴" })).toBeVisible();
-  await openPhotoWorkspace(page);
+  await switchWorkspace(page, "delivery");
+  await switchWorkspace(page, "customer");
+  await showToday(page);
   await expect(page.getByText("남음 2곳 · 기록완료 1곳")).toBeVisible();
-  await expect(page.getByRole("region", { name: "오늘 남은 납품처" }).getByText("대전식품")).toHaveCount(0);
+  await expect(remaining).toHaveCount(0);
+  await expect.poll(() => today.locator("[data-camera-customer]").evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute("data-camera-customer")))).toEqual([ids[0], ids[3], ids[2]]);
   await openDeliveryPhotoTool(page, "내 납품처");
   const routeEditor = page.getByRole("dialog", { name: "내 납품처 편집" });
   await routeEditor.getByRole("searchbox", { name: "거래처 검색" }).fill("테스트거래처1");
@@ -1280,6 +1363,8 @@ test("field route, completion, search, today override and reorder survive re-ent
   }, ids);
   await page.reload();
   await openPhotoWorkspace(page);
+  await expect(page.getByRole("button", { name: "최근 거래처", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await showToday(page);
   await expect(page.getByText("남음 2곳 · 기록완료 1곳")).toBeVisible();
   await openDeliveryPhotoTool(page, "내 납품처");
   const recentEditor = page.getByRole("dialog", { name: "내 납품처 편집" });
@@ -1328,6 +1413,7 @@ test("empty route offers setup without changing the day until Save", async ({ pa
   await reopened.getByRole("searchbox", { name: "거래처 검색" }).fill("한빛");
   await reopened.getByRole("button", { name: "한빛유통 내 납품처에 추가" }).click();
   await reopened.getByRole("button", { name: "저장", exact: true }).click();
+  await showToday(page);
   await expect(page.getByText("남음 0곳 · 기록완료 1곳")).toBeVisible();
 });
 

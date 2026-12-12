@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { buildCustomerCeramicFixture } from "../helpers/build-customer-ceramic-fixture";
+import { openDeliveryPhotoTool } from "../helpers/open-delivery-photo-tool";
 
 let fixture: Awaited<ReturnType<typeof buildCustomerCeramicFixture>>;
 let disabledFixture: typeof fixture;
@@ -26,7 +27,12 @@ async function openDetail(page: Page, query = "", width = 390, photosEnabled = t
     return route.fulfill({ contentType: "text/html", body: `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>거래처 납품사진 연결 검증</title><style>${source.css}</style><div id="root"></div><script>${source.script.replaceAll("</script>", "<\\/script>")}</script></html>` });
   });
   await page.goto(`http://photo-entry.test/${query}`);
-  await page.getByRole("button", { name: /다시 열기$/ }).first().click();
+  if (photosEnabled) {
+    await page.locator('[data-photo-list="recent"]').getByRole("button", { name: /사진 기록$/ }).first().click();
+    if (!query.includes("closed")) await page.getByRole("button", { name: "거래처 상세정보", exact: true }).click();
+  } else {
+    await page.getByRole("button", { name: /다시 열기$/ }).first().click();
+  }
   await expect(page.locator("[data-customer-detail]")).toBeVisible();
   return errors;
 }
@@ -91,7 +97,8 @@ test("record entry preserves its customer and picker selection never changes del
   await page.goBack();
   await page.getByRole("button", { name: "닫기", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("button", { name: "예시 거래처 나 다시 열기", exact: true }).click();
+  await page.getByRole("button", { name: "예시 거래처 나 사진 기록", exact: true }).click();
+  await page.getByRole("button", { name: "거래처 상세정보", exact: true }).click();
   await page.getByRole("button", { name: /납품사진 기록하기$/ }).click();
   await expect(page.getByRole("button", { name: "예시 거래처 나 사진 촬영", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "예시 거래처 가 사진 촬영", exact: true })).toHaveCount(0);
@@ -163,7 +170,7 @@ test("long Korean names remain readable with enlarged text and visible focus", a
 test("directory details return from photo entry without leaving an orphan overlay", async ({ page }) => {
   await openDetail(page);
   await page.getByRole("button", { name: "닫기", exact: true }).click();
-  await page.getByRole("button", { name: "전체보기", exact: true }).click();
+  await openDeliveryPhotoTool(page, "전체보기");
   const directory = page.getByRole("dialog", { name: "거래처 전체보기", exact: true });
   await expect(directory).toBeVisible();
   await directory.locator("[data-customer-card]").first().getByRole("button").first().click();
@@ -175,7 +182,7 @@ test("directory details return from photo entry without leaving an orphan overla
   const remaining = await page.getByRole("dialog").count();
   if (remaining) await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "전체보기", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "납품처 관리", exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.__customerPhotoEntryFixture.writes)).toEqual([]);
 });
 
@@ -197,12 +204,13 @@ test("the delivery photo feature flag hides both history and the new entry", asy
 test("a focused customer has no duplicate row or empty search and remaining list", async ({ page }) => {
   await openDetail(page, "?targetOnly");
   await page.getByRole("button", { name: /납품사진 기록하기$/ }).click();
-  const remaining = page.getByRole("region", { name: "오늘 남은 납품처", exact: true });
-  await expect(remaining).toContainText("촬영 카드");
+  await page.getByRole("button", { name: "오늘 납품처", exact: true }).click();
+  const remaining = page.locator('[data-photo-list="today"]');
+  await expect(remaining).toContainText("선택한 거래처가 위에 표시되어 있어요.");
   await expect(remaining.getByRole("list")).toHaveCount(0);
   await page.getByRole("searchbox", { name: "납품사진 거래처 검색" }).fill("예시 거래처 가");
-  const search = page.getByRole("region", { name: "거래처 검색 결과", exact: true });
-  await expect(search).toContainText("촬영 카드");
+  const search = page.locator('[data-photo-list="search"]');
+  await expect(search).toContainText("선택한 거래처가 위에 표시되어 있어요.");
   await expect(search.getByRole("list")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "예시 거래처 가 사진 촬영", exact: true })).toHaveCount(1);
 });
@@ -221,9 +229,8 @@ test("the explicit return action and customer header both restore the same detai
 test("a detail dismissed from the photo screen stays closed after a mode round trip", async ({ page }) => {
   await openDetail(page);
   await page.getByRole("button", { name: "닫기", exact: true }).click();
-  await page.getByRole("button", { name: "납품사진", exact: true }).click();
   await page.getByRole("searchbox", { name: "납품사진 거래처 검색" }).fill("예시 거래처 나");
-  await page.getByRole("button", { name: "예시 거래처 나 더보기", exact: true }).click();
+  await page.getByRole("button", { name: "예시 거래처 나 사진 기록", exact: true }).click();
   await page.getByRole("button", { name: "거래처 상세정보", exact: true }).click();
   await expect(page.getByRole("heading", { name: "예시 거래처 나", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "닫기", exact: true }).click();
@@ -232,7 +239,7 @@ test("a detail dismissed from the photo screen stays closed after a mode round t
   await expect(page.locator(".workspace-shell")).toHaveAttribute("data-mode", "inventory");
   await page.goBack();
   await expect(page.locator(".workspace-shell")).toHaveAttribute("data-mode", "customer");
-  await expect(page.getByRole("button", { name: "예시 거래처 나 다시 열기", exact: true })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "예시 거래처 나 다시 열기", exact: true })).toBeInViewport();
+  await expect(page.getByRole("button", { name: "예시 거래처 나 사진 기록", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "예시 거래처 나 사진 기록", exact: true })).toBeInViewport();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
