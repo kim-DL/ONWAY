@@ -812,3 +812,37 @@ dialog.bottom-sheet-layer::backdrop { background: rgba(25, 31, 40, .32); backdro
 @media (forced-colors: active) {
   .workspace-shell[data-mode="sales"] :is(.school-assignment-card, .school-activity-row):focus-visible, .workspace-shell[data-mode="sales"] .school-assignment-card:has(input:focus-visible) { outline-color: Highlight; }
 }
+
+.directions-progress {
+  position: fixed;
+  z-index: 150;
+  top: calc(env(safe-area-inset-top, 0px) + 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px 18px;
+  border-radius: 24px;
+  color: white;
+  background: #104e70;
+  box-shadow: 0 4px 18px #0c36522b;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.directions-progress::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: directions-spin .8s linear infinite;
+}
+@keyframes directions-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .directions-progress::before { animation: none; }
+}

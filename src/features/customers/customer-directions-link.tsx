@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react";
 import { Icon } from "@/components/ui/icon";
 import type { Customer } from "@/domain/customer";
-import { customerDirectionsHref, preloadCustomerDirections, openCustomerDirections } from "./customer-directions";
+import { customerDirectionsHref, preloadCustomerDirections, openCustomerDirections, watchCustomerDirections } from "./customer-directions";
 
 export function confirmClosedCustomer(event: MouseEvent<HTMLAnchorElement>, customer: Pick<Customer, "name" | "status">) {
   event.stopPropagation();
@@ -16,7 +16,7 @@ export function CustomerCardDirectionsLink({ customer, className, disabledClassN
   if (!href) return <span className={disabledClassName} aria-disabled="true"><Icon name="route" size={18} />주소 미등록</span>;
   const open = (event: MouseEvent<HTMLAnchorElement>) => { confirmClosedCustomer(event, customer); void openCustomerDirections(event, customer); };
   const prepare = () => preloadCustomerDirections(customer);
-  return <a className={className} href={href} target="_blank" rel="noopener noreferrer" onFocus={prepare} onPointerDown={prepare} data-directions-version={`${customer.customerId}:${customer.revision}`}
+  return <a ref={(anchor) => watchCustomerDirections(anchor, customer)} className={className} href={href} target="_blank" rel="noopener noreferrer" onFocus={prepare} onPointerDown={prepare} data-directions-version={`${customer.customerId}:${customer.revision}`}
     aria-label={label === "길안내" ? `${customer.name} 납품지 길안내` : label} onClick={open}
     onAuxClick={(event) => { if (event.button === 1) open(event); }}>
     {iconOnly ? <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor"

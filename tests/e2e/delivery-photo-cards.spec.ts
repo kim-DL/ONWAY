@@ -12,7 +12,7 @@ test.beforeAll(async () => {
     setup(builder) {
       builder.onResolve({ filter: /customer-directions-repository$/ }, () => ({ path: "directions", namespace: "local" }));
       builder.onLoad({ filter: /.*/, namespace: "local" }, () => ({
-        contents: "export const resolveDirectionsPoint = async () => null; export const navigateToCustomer = async () => {};",
+        contents: "export const watchDestination = () => {}; export const resolveDirectionsPoint = async () => null; export const navigateToCustomer = async () => {};",
       }));
     },
   }]);

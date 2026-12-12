@@ -13,6 +13,40 @@ function setup(popupBlocked = false) {
   return { popup, browser, anchor, event };
 }
 describe("address-based Kakao directions", () => {
+  it("shows immediate mobile feedback and honors the last tap across A, B, A", async () => {
+    const { browser, anchor, event } = setup();
+    const other = { ...anchor, dataset: { directionsVersion: "other:1" } };
+    const append = vi.fn();
+    const doc = Object.assign(new EventTarget(), { hidden: false, body: { append },
+      createElement: () => ({ setAttribute: vi.fn(), remove: vi.fn(), style: {} }) });
+    Object.assign(anchor, { closest: () => null });
+    Object.assign(other, { closest: () => null });
+    vi.stubGlobal("navigator", { userAgent: "Android" });
+    const target = Object.assign(new EventTarget(), browser, { document: doc, setTimeout, clearTimeout });
+    vi.stubGlobal("window", target);
+    vi.stubGlobal("document", doc);
+    const point = { latitude: 36.4, longitude: 127.5 };
+    let finish!: (result: typeof point) => void;
+    let notify!: () => void;
+    const started = new Promise<void>(done => { notify = done; });
+    const held = vi.fn(() => new Promise<typeof point>(done => { finish = done; notify(); }));
+    const first = openCustomerDirections(event, customer, held);
+    expect(append).toHaveBeenCalledOnce();
+    await started;
+    await openCustomerDirections(event, customer, held);
+    expect(held).toHaveBeenCalledOnce();
+    const second = openCustomerDirections({ ...event, currentTarget: other as unknown as HTMLAnchorElement },
+      { ...customer, customerId: "other" }, async () => ({ ...point, latitude: 35 }));
+    const last = openCustomerDirections(event, customer, async () => point);
+    finish(point);
+    await vi.waitFor(() => expect(browser.location.assign).toHaveBeenCalledOnce());
+    expect(browser.location.assign).toHaveBeenCalledWith("kakaomap://route?ep=36.4,127.5&by=car");
+    target.dispatchEvent(new Event("pagehide"));
+    await Promise.all([first, second, last]);
+    expect(anchor.ariaBusy).toBeNull();
+    expect(other.ariaBusy).toBeNull();
+    expect(browser.alert).not.toHaveBeenCalled();
+  });
   it("opens a window during the gesture then uses the resolved displayed address", async () => {
     const { popup, browser, event } = setup(); let finish!: (point: { latitude: number; longitude: number }) => void;
     let lookupStarted!: () => void;
