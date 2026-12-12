@@ -11,6 +11,14 @@ function product(overrides: Partial<InventoryProduct> = {}): InventoryProduct {
 }
 
 describe("inventory catalog read/write reconciliation", () => {
+  it("reuses a deduplicated repository page without an overlay but still excludes deleted rows", () => {
+    const reconciler = new InventoryListReconciler(session);
+    reconciler.begin();
+    const page = [product()];
+    expect(reconciler.reconcile(page)).toBe(page);
+    expect(reconciler.reconcile([...page, product({ productId: "gone", status: "deleted" })])).toEqual(page);
+  });
+
   it("preserves a confirmed receipt or count that completes while reconnect is reading older pages", () => {
     const reconciler = new InventoryListReconciler(session);
     const stale = product();

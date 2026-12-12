@@ -50,6 +50,25 @@ describe("inventory workspace memory snapshot", () => {
     expect(getInventoryWorkspaceSession("A:1:1").snapshot.catalog?.products).toEqual([product(2)]);
   });
 
+  it("rejects stale edits, late notices and old readers before changing the active overlay", () => {
+    const key = "A:1:1";
+    const session = getInventoryWorkspaceSession(key);
+    const previous = session.reconciler;
+    discardInventoryWorkspaceCatalog(key);
+    const saved = product(3);
+    commitInventoryCatalog(key, { context, products: [saved], observedDate: context.today, freshness: "fresh", complete: true });
+    session.reconciler.begin();
+    expect(updateInventorySnapshotProduct(key, product(4), previous)).toBeUndefined();
+    expect(updateInventorySnapshotProduct(key, { ...product(4), revision: 2 })).toBeUndefined();
+    expect(updateInventorySnapshotProduct(key, { ...product(4), stockRevision: 2 })).toBeUndefined();
+    expect(session.snapshot.catalog?.products).toEqual([saved]);
+    expect(session.reconciler.reconcile([saved])).toEqual([saved]);
+    expect(updateInventorySnapshotProduct(key, { ...product(4), status: "deleted" })).toEqual([]);
+    expect(updateInventorySnapshotProduct(key, product(5), session.reconciler, true)).toBeUndefined();
+    expect(session.reconciler.reconcile([saved])).toEqual([]);
+    expect(session.snapshot.catalog?.products).toEqual([]);
+  });
+
   it("ignores a late catalog commit from an invalidated namespace", () => {
     getInventoryWorkspaceSession("A:1:1");
     getInventoryWorkspaceSession("A:2:1");

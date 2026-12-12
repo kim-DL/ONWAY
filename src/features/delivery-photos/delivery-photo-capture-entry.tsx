@@ -1,7 +1,6 @@
 "use client";
 
 import { Icon } from "@/components/ui/icon";
-import type { ReactNode, RefObject } from "react";
 import { LoadingStatus } from "@/components/ui/loading-status";
 import type { Customer } from "@/domain/customer";
 
@@ -14,24 +13,6 @@ export type DeliveryPhotoCaptureEntryState =
   | { status: "unavailable" }
   | { status: "error" }
   | { status: "ready"; customer: Pick<Customer, "customerId" | "name">; blocked: DeliveryPhotoCaptureBlock | null };
-
-export function ContinuousCapture({ customerId, completed, origin, onFinish, children }: {
-  customerId: string; completed: boolean; origin: RefObject<Element | null>; onFinish: () => void; children: ReactNode;
-}) {
-  const finish = () => {
-    onFinish();
-    requestAnimationFrame(() => {
-      const selector = `[data-camera-customer="${CSS.escape(customerId)}"]`;
-      const candidates = [origin.current?.querySelector<HTMLElement>(selector), ...document.querySelectorAll<HTMLElement>(selector)];
-      const camera = candidates.find((el) => el?.matches(":enabled") && el.getClientRects().length && !el.closest("details:not([open])"));
-      const heading = document.querySelector<HTMLElement>(completed
-        ? "[data-photo-list=completed] summary" : "#delivery-photo-remaining-heading");
-      (camera ?? heading)?.focus();
-    });
-  };
-  return <section className={styles.continuous} aria-label="추가 촬영 납품처"><header><h2>촬영 중인 납품처</h2>
-    <button type="button" onClick={finish}>연속 촬영 마치기</button></header>{children}</section>;
-}
 
 export default function DeliveryPhotoCaptureEntry({ state, onCamera, onAlbum, onReturn }: {
   state: DeliveryPhotoCaptureEntryState;

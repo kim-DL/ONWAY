@@ -72,16 +72,20 @@ export function updateInventoryCatalogFreshness(namespace: string, freshness: Re
   current.snapshot = { ...current.snapshot, catalog: { ...current.snapshot.catalog, freshness } };
 }
 
-export function updateInventorySnapshotProduct(namespace: string, product: InventoryProduct) {
+export function updateInventorySnapshotProduct(namespace: string, product: InventoryProduct, reconciler = entry?.reconciler, wasListed = false) {
   const current = entry;
-  if (!current || current.namespace !== namespace) return;
-  if (!current.snapshot.catalog) return;
+  if (!current?.snapshot.catalog || current.namespace !== namespace || current.reconciler !== reconciler) return;
   const old = current.snapshot.catalog.products;
-  const products = product.status === "deleted"
-    ? old.filter((item) => item.productId !== product.productId)
-    : old.some((item) => item.productId === product.productId)
-      ? old.map((item) => item.productId === product.productId ? product : item)
-      : [...old, product];
+  const index = old.findIndex(item => item.productId === product.productId);
+  const listed = old[index];
+  if (wasListed && !listed) return;
+  if (listed && (listed.stockRevision > product.stockRevision || listed.revision > product.revision)) return;
+  if (!current.reconciler.record(namespace, product)) return;
+  const products = old.slice();
+  if (product.status === "deleted") {
+    if (index < 0) return;
+    products.splice(index, 1);
+  } else products[index < 0 ? old.length : index] = product;
   current.snapshot = { ...current.snapshot, catalog: { ...current.snapshot.catalog, products } };
   return products;
 }
