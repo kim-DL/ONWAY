@@ -2,6 +2,11 @@
 
 기준일: 2026-11-19. 새 작업은 이 문서와 [AGENTS.md](../AGENTS.md), 실제 Git 상태부터 확인한다.
 
+## MCP 연동
+
+- 직원용 MCP의 OAuth, 재고 변경 미리보기와 승인, 납품사진, 거래처 지도, 담당자별 납품처 등록 및 거래명세서 샘플 입고를 통합했다. [서버 구성](mcp-server.md)과 [재고 변경 절차](mcp-inventory-write.md)를 참고한다.
+- 전체 검증의 Functions 단계에서 합성 데이터 성능 검사, Chromium·WebKit, Firebase 데모 에뮬레이터 검사를 실행한다. 운영 배포와 OAuth 설정 변경은 별도 승인 대상이다.
+
 ## 현재 상태
 
 - **거래처 모드·앱 릴리스 노트 운영 반영 (2026-11-19 03:47 KST)** — 후보 `68345af`, Hosting `a355f6cfe4359d59`, 사진 조회 `listdeliveryphotos-00002-kiv` 트래픽 100%. 날짜별 사진 이력·보관 복구·연속 촬영·납품 순서 재시도와 카카오 길안내를 수정했다. 업데이트 화면은 대기 중인 서비스 워커에서 릴리스 노트를 읽는다. 다음 앱 배포 시 `src/features/pwa/release-notes.ts`의 ID·날짜·내용을 갱신한다. 전체 CI 필수 14개와 공개 두 주소 각 150개 파일을 확인했다. [운영 기록과 검증 범위](releases/2026-11-19-customer-workflows-and-update-notes.md)

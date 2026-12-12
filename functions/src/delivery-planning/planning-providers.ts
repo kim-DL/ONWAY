@@ -16,7 +16,7 @@ export interface PlanningProviders {
   resolveAddress: AddressResolver;
   resolveInvoiceAddress?: AddressIdentityResolver;
   readInvoice(image: Buffer): Promise<InvoiceFields>;
-  readPhotoBatch(image: Buffer): Promise<PhotoExtraction>;
+  readPhotoBatch(image: Buffer, signal?: AbortSignal): Promise<PhotoExtraction>;
   optimize(settings: PlanningSettings, stops: RouteStop[], lastId: string, now: Date, firstId?: string): Promise<OptimizedRoute>;
 }
 
@@ -33,10 +33,10 @@ export async function invoiceImage(base64: string, contentType: string, maxEdge 
   } catch { throw new HttpsError("invalid-argument", "사진을 읽지 못했어요. 한 장씩 다시 촬영해주세요."); }
 }
 
-async function post(fetcher: ProviderFetch, url: string, headers: Record<string, string>, body: unknown) {
+export async function post(fetcher: ProviderFetch, url: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal) {
   try {
     const result = await fetcher(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+      body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000) });
     if (!result.ok) throw new HttpsError(result.status === 429 ? "resource-exhausted" : "unavailable", "분석 서비스에 연결하지 못했습니다. 잠시 후 다시 시도해주세요.");
     return await result.json();
   } catch (error) {
@@ -126,7 +126,7 @@ export function tmapRequest(settings: PlanningSettings, stops: RouteStop[], last
 export function createPlanningProviders(keys: { openai: () => string; tmap: () => string; kakao?: () => string; model?: string; photoModel?: string; openaiProject?: string }, fetcher: ProviderFetch = fetch): PlanningProviders {
   const openaiHeaders = (key: string): Record<string, string> => ({ Authorization: `Bearer ${key}`,
     ...(keys.openaiProject?.trim() ? { "OpenAI-Project": keys.openaiProject.trim() } : {}) });
-  const readInvoiceParties = async (image: Buffer, key: string, singleInvoice = true) => {
+  const readInvoiceParties = async (image: Buffer, key: string, singleInvoice = true, signal?: AbortSignal) => {
     const content: ({ type: "input_image"; image_url: string; detail: "high" } | { type: "input_text"; text: string })[] = [
       { type: "input_image", image_url: `data:image/jpeg;base64,${image.toString("base64")}`, detail: "high" },
     ];
@@ -147,7 +147,7 @@ export function createPlanningProviders(keys: { openai: () => string; tmap: () =
         instructions: INVOICE_PARTIES_INSTRUCTIONS,
         input: [{ role: "user", content }],
         text: { format: { type: "json_schema", name: "delivery_invoice_parties", strict: true, schema: invoicePartiesJsonSchema } },
-    }));
+    }, signal));
   };
   return {
     resolveAddress: createRegisteredAddressResolver(keys.kakao ?? (() => ""), fetcher),
@@ -161,7 +161,7 @@ export function createPlanningProviders(keys: { openai: () => string; tmap: () =
       return invoiceFieldsSchema.parse({ recipientName: row.rawName, recipientAddress: row.address,
         invoiceDate: row.date?.length === 10 ? row.date : null, uncertain: row.uncertain || row.dateUncertain });
     },
-    async readPhotoBatch(image) {
+    async readPhotoBatch(image, signal) {
       const key = keys.openai().trim();
       if (!key) throw new HttpsError("failed-precondition", "사진 인식 서비스 설정이 필요합니다. 관리자에게 알려주세요.");
       const read = async (model: string) => parsePhotoBatchResponse(await post(fetcher, "https://api.openai.com/v1/responses", openaiHeaders(key), {
@@ -175,13 +175,13 @@ export function createPlanningProviders(keys: { openai: () => string; tmap: () =
             }, required: ["rawName", "address", "date", "dateUncertain", "uncertain"], additionalProperties: false } },
           }, required: ["kind", "truncated", "rows"], additionalProperties: false,
         } } },
-      }));
+      }, signal));
       const photoModel = keys.photoModel || "gpt-6.1-sol";
       const first = await read(photoModel);
       if (first.kind !== "invoice") return first;
       // The generic first read cannot prove which party owns a name. Require the
       // invoice-specific evidence even when both configured model IDs are equal.
-      const invoice = await readInvoiceParties(image, key, first.rows.length === 1);
+      const invoice = await readInvoiceParties(image, key, first.rows.length === 1, signal);
       if (invoice.kind !== "invoice" || invoice.rows.length !== first.rows.length) {
         throw new HttpsError("unavailable", "명세서 내용을 확인하지 못했어요. 한 장씩 다시 촬영해주세요.");
       }
