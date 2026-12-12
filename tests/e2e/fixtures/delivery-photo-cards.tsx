@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Customer } from "../../../src/domain/customer";
+import { CustomerCardDirectionsLink } from "../../../src/features/customers/customer-directions-link";
 import { DeliveryPhotoMoreMenu } from "../../../src/features/delivery-photos/delivery-photo-more-menu";
 import { DeliveryPhotoRow } from "../../../src/features/delivery-photos/delivery-photo-row";
 import type { DeliveryPhotoUploadProjection } from "../../../src/features/delivery-photos/delivery-photo-upload-state";
@@ -10,7 +11,7 @@ import { customers } from "./customer-ceramic-data";
 const examples = [
   { ...customers[0]!, name: "새봄 급식", administrativeDong: "둔산동" },
   { ...customers[1]!, name: "햇살 가득한 어린이 급식센터 별관", administrativeDong: "갈마동", accessPassword: "1234*", accessPasswordState: "registered" as const },
-  { ...customers[2]!, name: "온유 식당", administrativeDong: "탄방동" },
+  { ...customers[2]!, name: "온유 식당", administrativeDong: "", accessPasswordState: "unknown" as const },
   { ...customers[3]!, name: "도담 학교", administrativeDong: "월평동" },
   { ...customers[4]!, name: "아침 공장", administrativeDong: "중촌동" },
 ];
@@ -34,8 +35,9 @@ function Cards() {
           pendingCount={index === 3 ? 3 : index === 2 || index === 1 ? 1 : 0}
           job={index === 1 || index === 3 ? { ...failed, status: "uploading", errorCategory: null } : undefined}
           attention={index === 2 ? failed : undefined} onShowJob={id => record("show", id)}
-          onView={value => record("history", value.customerId)} onCapture={value => record("camera", value.customerId)}
-          onMore={value => { record("more", value.customerId); setMore(value); }} onRetry={id => record("retry", id)} />)}
+          directions={<CustomerCardDirectionsLink customer={customer} iconOnly className={styles.directions} />}
+          onView={value => { record("view", value.customerId); setMore(value); }} onCapture={value => record("camera", value.customerId)}
+          onRetry={id => record("retry", id)} />)}
       </ul>
       <output aria-label="동작 기록" style={{ display: "block", fontSize: ".75rem", overflowWrap: "anywhere", paddingTop: 16 }}>{events.join("\n")}</output>
       {more ? <DeliveryPhotoMoreMenu customer={more} albumDisabled={more.customerId === examples[4]!.customerId}

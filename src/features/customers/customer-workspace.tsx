@@ -33,14 +33,17 @@ const CustomerEditor = dynamic(() => import("./customer-editor"), {
   loading: () => <BottomSheet open title="거래처 정보" onClose={() => undefined} dismissible={false}><LoadingStatus label="입력 화면 여는 중" /></BottomSheet>,
 });
 
-export function CustomerWorkspace({ session, requestedCustomerId, onOpenDeliveryPhotos }: {
+export function CustomerWorkspace(props: React.ComponentProps<typeof DirectoryHome> | React.ComponentProps<typeof PhotoCustomerPanels>) {
+  return "panel" in props ? <PhotoCustomerPanels {...props} /> : <DirectoryHome {...props} />;
+}
+
+function DirectoryHome({ session, requestedCustomerId, onOpenDeliveryPhotos }: {
   session: AuthenticatedSession; requestedCustomerId: string | null;
   onOpenDeliveryPhotos?: ((entry?: DeliveryPhotoEntry) => void) | undefined;
 }) {
   const sessionKey = `${session.uid}:${session.claims.sessionVersion}:${session.claims.permissionsVersion}`;
   const initialSnapshot = readCustomerWorkspaceSnapshot(sessionKey);
   const greeting = useTimeGreeting();
-  const { showToast } = useToast();
   const [query, setQuery] = useState(initialSnapshot.ui.query);
   const [searchOpen, setSearchOpen] = useState(initialSnapshot.ui.searchOpen);
   const [limit, setLimit] = useState(initialSnapshot.ui.limit);
@@ -58,7 +61,6 @@ export function CustomerWorkspace({ session, requestedCustomerId, onOpenDelivery
   const { recentCustomers, rememberCustomer, clearRecentCustomers, ready: recentsReady } = useRecentCustomers(session, catalog.customers);
   const homeRecentCustomers = customerHomeRecents(recentCustomers);
   const results = useMemo(() => searchCustomers(catalog.customers, query), [catalog.customers, query]);
-  const selected = selectedId && catalog.status === "ready" ? catalog.customers.find((customer) => customer.customerId === selectedId) : undefined;
   useEffect(() => {
     updateCustomerWorkspaceUi(sessionKey, { query, searchOpen, limit });
   }, [sessionKey, query, searchOpen, limit]);
@@ -111,9 +113,42 @@ export function CustomerWorkspace({ session, requestedCustomerId, onOpenDelivery
           </button>}
         </section>
           : <><div className={styles.resultsHeading}><p className={styles.resultCount} role="status">검색 결과 <strong>{results.length}</strong>곳</p><button type="button" className={styles.textButton} onClick={() => changeQuery("")}>최근 거래처</button></div>{results.length ? <ul className={`${fieldList.list} ${styles.results}`}>{results.slice(0, limit).map((customer) => <li key={customer.customerId}><CustomerCard customer={customer} onSelect={() => openCustomer(customer.customerId)} /></li>)}</ul> : <div className={styles.empty}><Icon name="search" size={25} /><h2>등록된 거래처를 찾을 수 없습니다.</h2><p>거래처명의 일부나 초성으로 다시 찾아보세요.</p></div>}{results.length > limit ? <GlassButton onClick={() => setLimit((value) => value + 32)}>거래처 더 보기</GlassButton> : null}</>}</>}
+    <CustomerSheets session={session} catalog={catalog} directoryOpen={directoryOpen} selectedId={selectedId} editing={editing}
+      setDirectoryOpen={setDirectoryOpen} setSelectedId={setSelectedId} setEditing={setEditing} rememberCustomer={rememberCustomer}
+      onOpenDeliveryPhotos={onOpenDeliveryPhotos} />
+  </section>;
+}
+
+export type CustomerPanel = { kind: "register" | "directory" } | { kind: "detail"; id: string };
+
+export function PhotoCustomerPanels({ session, catalog, panel, onClose, rememberCustomer, onRecord }: {
+  session: AuthenticatedSession; catalog: ReturnType<typeof useCustomers>; panel: CustomerPanel; onClose: () => void;
+  rememberCustomer: (id: string) => void; onRecord?: ((entry: DeliveryPhotoEntry) => void) | undefined;
+}) {
+  const [selectedId, setSelectedId] = useState(panel.kind === "detail" ? panel.id : null);
+  const [editing, setEditing] = useState<Customer | "new" | null>(panel.kind === "register" ? "new" : null);
+  return <CustomerSheets session={session} catalog={catalog} directoryOpen={panel.kind === "directory"}
+    selectedId={selectedId} editing={editing} setDirectoryOpen={onClose}
+    setSelectedId={(id) => { setSelectedId(id); if (!id && panel.kind !== "directory") onClose(); }}
+    setEditing={setEditing} onCancelRegister={onClose}
+    rememberCustomer={rememberCustomer} onOpenDeliveryPhotos={onRecord} />;
+}
+
+function CustomerSheets({ session, catalog, directoryOpen, selectedId, editing, setDirectoryOpen, setSelectedId, setEditing, rememberCustomer, onOpenDeliveryPhotos, onCancelRegister }: {
+  session: AuthenticatedSession; catalog: ReturnType<typeof useCustomers>; directoryOpen: boolean; selectedId: string | null;
+  editing: Customer | "new" | null; setDirectoryOpen: (value: boolean) => void; setSelectedId: (id: string | null) => void;
+  setEditing: (value: Customer | "new" | null) => void; rememberCustomer: (id: string) => void;
+  onOpenDeliveryPhotos?: ((entry: DeliveryPhotoEntry) => void) | undefined;
+  onCancelRegister?: () => void;
+}) {
+  const sessionKey = `${session.uid}:${session.claims.sessionVersion}:${session.claims.permissionsVersion}`;
+  const { showToast } = useToast();
+  const selected = selectedId && catalog.status === "ready" ? catalog.customers.find((customer) => customer.customerId === selectedId) : undefined;
+  const openCustomer = (id: string) => { rememberCustomer(id); setSelectedId(id); };
+  return <>
     {directoryOpen ? <CustomerDirectory sessionKey={sessionKey} customers={catalog.customers} status={catalog.status} message={catalog.message} freshness={catalog.freshness} onRetry={catalog.retry} onSelect={openCustomer} onClose={() => setDirectoryOpen(false)} /> : null}
     {selected && !editing ? <CustomerDetail key={selected.customerId} customer={selected} session={session} onClose={() => setSelectedId(null)} onEdit={() => setEditing(selected)}
       onRecordPhoto={onOpenDeliveryPhotos ? () => onOpenDeliveryPhotos({ customerId: selected.customerId }) : undefined} /> : null}
-    {editing && catalog.canRetainDraft ? <CustomerEditor key={editing === "new" ? "new" : `${editing.customerId}:${editing.revision}`} customer={editing === "new" ? null : editing} refreshMessage={catalog.status === "error" || catalog.freshness === "stale-error" ? "목록 갱신이 지연되고 있어요. 작성 중인 내용은 유지됩니다." : ""} onClose={() => setEditing(null)} onSaved={(customer) => { catalog.accept(customer); setEditing(null); setSelectedId(customer.customerId); rememberCustomer(customer.customerId); catalog.retry(); showToast("거래처 정보를 저장했어요.", "success"); }} /> : null}
-  </section>;
+    {editing && catalog.canRetainDraft ? <CustomerEditor key={editing === "new" ? "new" : `${editing.customerId}:${editing.revision}`} customer={editing === "new" ? null : editing} refreshMessage={catalog.status === "error" || catalog.freshness === "stale-error" ? "목록 갱신이 지연되고 있어요. 작성 중인 내용은 유지됩니다." : ""} onClose={() => { setEditing(null); if (editing === "new") onCancelRegister?.(); }} onSaved={(customer) => { catalog.accept(customer); setSelectedId(customer.customerId); setEditing(null); rememberCustomer(customer.customerId); catalog.retry(); showToast("거래처 정보를 저장했어요.", "success"); }} /> : null}
+  </>;
 }

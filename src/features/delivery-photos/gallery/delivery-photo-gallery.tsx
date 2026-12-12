@@ -45,6 +45,7 @@ function observeDate(change: () => void) {
 function GalleryWindow({ session, catalog, data, today, anchors }: Omit<Props, "onBack"> & { today: string; anchors: Map<string, GalleryAnchor> }) {
   const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - oneDay).toISOString().slice(0, 10);
   const [finding, setFinding] = useState(false);
+  const [mine, setMine] = useState(false);
   const [viewer, setViewer] = useState<{ photo: DeliveryPhotoMetadata; origin: HTMLElement } | null>(null);
   const [revision, setRevision] = useState(0);
   const { refreshPhotos: refreshWorkspace = data.refresh, clear: deny } = data;
@@ -106,6 +107,7 @@ function GalleryWindow({ session, catalog, data, today, anchors }: Omit<Props, "
     return kept.concat([...groups.keys()].filter((id) => !seen.has(id)));
   }, [groups, order]);
   if (order.length !== rows.length || rows.some((id, i) => id !== order[i])) setOrder(rows);
+  const shown = mine ? rows.filter(id => id === session.claims.employeeId) : rows;
   const pool = useMemo(() => new GalleryThumbnails(session, today, deny), [deny, session, today]);
   useLayoutEffect(() => () => pool.clear(), [pool]);
   const onOpen = (photo: DeliveryPhotoMetadata, origin: HTMLElement) => setViewer({ photo, origin });
@@ -115,11 +117,15 @@ function GalleryWindow({ session, catalog, data, today, anchors }: Omit<Props, "
       <span><Icon name="search-refined" size={16} /></span>업체 찾기
     </button>
     <div className={styles.rows}>
+      <div className={styles.filter} role="group" aria-label="촬영자">
+        <button type="button" aria-pressed={!mine} onClick={() => setMine(false)}>전체</button>
+        <button type="button" aria-pressed={mine} onClick={() => setMine(true)}>내 사진</button>
+      </div>
       {catalog.status === "error" && <p role="alert" className={styles.message}>업체명을 불러오지 못했어요. <button type="button" onClick={catalog.retry}>다시 시도</button></p>}
       {days.map((day, i) => day.error && <p key={i} role="alert" className={styles.message}>{i === 0 ? "오늘" : "어제"} · {day.error} <button type="button" onClick={refresh}>다시 시도</button></p>)}
-      {!rows.length && (days.some((day) => day.loading) ? <p className={styles.message} role="status">납품사진 불러오는 중</p>
-        : !days.some((day) => day.error) && <p className={styles.message}>어제와 오늘 등록된 납품사진이 없습니다.</p>)}
-      {rows.map((id) => <GalleryTrack key={id} title={groups.get(id)![0]!.createdByName} photos={groups.get(id)!} today={today}
+      {!shown.length && (days.some((day) => day.loading) ? <p className={styles.message} role="status">납품사진 불러오는 중</p>
+        : !days.some((day) => day.error) && <p className={styles.message}>{mine ? "어제와 오늘 내가 등록한 사진이 없습니다." : "어제와 오늘 등록된 납품사진이 없습니다."}</p>)}
+      {shown.map((id) => <GalleryTrack key={id} title={groups.get(id)![0]!.createdByName} photos={groups.get(id)!} today={today}
         yesterday={yesterday} dayStates={states} pool={pool} enabled={!finding} caption={caption} initialAnchor={anchors.get(id)}
         onAnchor={(photo) => anchors.set(id, { photoId: photo.photoId, deliveryDateKey: photo.deliveryDateKey })} onOpen={onOpen} />)}
     </div>

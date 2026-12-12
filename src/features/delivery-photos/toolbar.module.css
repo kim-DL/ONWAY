@@ -1,73 +1,47 @@
-.header{display:flex;align-items:center;min-height:42px;margin-bottom:3px}
-.header h1{min-width:0;margin:0;color:#29394b;font-size:clamp(1.5rem,4.8vw,1.8rem);font-weight:800;letter-spacing:-.065em;line-height:1.18;overflow-wrap:anywhere}
-.dayBar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 4px 10px;
-  min-height: 44px;
-  margin: 6px 0 8px;
+.header{flex:none;padding-inline:var(--inset)}
+.title,.search{display:flex;align-items:center;gap:8px}
+.title{min-height:52px;padding-bottom:2px;justify-content:space-between}
+.title h1{flex:none;margin:0;font-size:1.6875rem;font-weight:760;letter-spacing:-.045em;line-height:1.25;color:#192940}
+.welcome{min-width:0;flex:1;color:#485f7a;text-align:right;font-size:clamp(.8125rem,3.8vw,.9375rem);font-weight:530;letter-spacing:-.025em}
+.welcome [data-greeting-copy]{line-height:1.4;margin:0}
+.title .status{font-weight:660;color:#185cc6;font-size:.9375rem}
+.status[data-alert]{color:#a23e18}
+.search{--size:52px;min-height:var(--size)}
+.search>div,.search>button{
+  min-height:var(--size);border:0;border-radius:15px;color:#192940;background:rgb(255 255 255 / .78);
+  box-shadow:inset 0 0 0 1px rgb(255 255 255 / .95),0 3px 12px rgb(33 91 182 / .055),0 1px 2px rgb(33 91 182 / .055);
 }
-.dayBar > button[type] {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-inline-start: auto;
-  padding: 4px 8px;
-  border: 1px solid #cbddeb;
-  border-radius: 24px;
-  background: #edf4fb;
-  color: #2e5275;
-  font-size: .8125rem;
-  line-height: 1.25;
-  text-align: left;
-}
-.dayBar > button > span {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: #dae8f5;
-}
-.dayBar > button > svg{flex:none;rotate:90deg}
-.dayBar > button[aria-expanded=true] > svg{rotate:-90deg}
-.dayBar > button[type]:is(:active,[aria-expanded=true]){background:#e1edf8}
-.progress{display:grid;justify-items:start;flex:1 1 8rem;min-width:0;gap:4px;color:#4f6072}
-.progress strong{font-size:.8125rem;font-weight:690;font-variant-numeric:tabular-nums;line-height:1.45}
-.progressTrack{display:block;width:min(100%,108px);height:4px;overflow:hidden;border-radius:99px;background:#dce5e8}
-.progressTrack span{display:block;height:100%;border-radius:inherit;background:#3e796e}
-.searchActions > button[type] {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 52px;
-  max-width: 50%;
-  padding: 5px clamp(6px, 2vw, 12px);
-  border: 1px solid #b7ccdc;
-  border-radius: 14px;
-  background: #eaf3fa;
-  box-shadow: inset 0 1px #ffffffb3, 0 2px 4px #24485e12;
-  color: #164f49;
-  font-size: .875rem;
-  line-height: 1.25;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-.searchActions > button > svg { flex: none; }
-@media(hover:hover){.dayBar>button[type]:hover{background:#e1edf8}}
-@media(max-width:359px){.searchActions>div{gap:4px;padding-inline:6px}}
-@media(max-width:18em){.searchActions{flex-wrap:wrap}.searchActions>div{flex-basis:8rem}}
-@media(prefers-reduced-motion:no-preference){
-  .progressTrack span{transition:width .2s ease-out}
-  .searchActions>button{transition:transform 120ms ease-out}
-  .searchActions>button:active{transform:translateY(1px)}
-}
-@media(forced-colors:active){
-  .progressTrack{border:1px solid ButtonText}
-  .progressTrack span{background:Highlight;forced-color-adjust:none}
-  :is(.searchActions,.dayBar)>button[type]{border-color:ButtonText}
+.search>div{padding-inline:13px;gap:8px}
+.search>div>span:first-child,.search input::placeholder{color:#485f7a}
+.search>div:focus-within{box-shadow:inset 0 0 0 2px #1b64da}
+.search>div>span:last-child{display:none}
+.search input{min-height:var(--size);font-size:1.0625rem;font-weight:530}
+.search>button{display:grid;place-items:center;flex:0 0 var(--size);padding:0}
+.search>button:active{background:#e2ebf6}
+@media(max-height:760px),(max-width:359px){.title{min-height:48px}.title h1{font-size:1.5rem}.search{--size:48px}.search input{font-size:1rem}}
+@media(max-height:470px){.title:not(:has(button)){display:none}}
+
+/* 아침 하늘 — one field of light behind the mode switcher, list and gallery strip. */
+@media (forced-colors: none) {
+  main[data-mode="customer"]:has([data-delivery-photo-workspace]:not([hidden]) .header) > :global(.aurora-background) {
+    background:
+      radial-gradient(ellipse 24% 6% at 1% 3%, #ffffff89, #ffffff40 56%, transparent 98%),
+      radial-gradient(ellipse 22% 7.5% at 34% 13%, #ffffff8a, #ffffff50 45%, transparent 95%),
+      radial-gradient(ellipse 15% 6% at 74% 0%, #ffffffa1, transparent 95%),
+      radial-gradient(ellipse 23% 9% at 108% 11%, #ffffffe6 15%, #ffffff80 58%, transparent 89%),
+      radial-gradient(ellipse 23% 6% at 55% 26%, #ffffff91 3%, transparent 96%),
+      radial-gradient(ellipse 44% 12% at 53% 6%, #fffeffed 2%, transparent 93%),
+      radial-gradient(ellipse 51% 18% at 89% 17%, #e6dcffbd 1%, transparent 93%),
+      radial-gradient(ellipse 52% 15% at 5% 18%, #c7f2f6de, transparent 91%),
+      radial-gradient(ellipse 67% 21% at 23% 0%, #aad3ffea, transparent 90%),
+      radial-gradient(ellipse 62% 24% at 102% -3%, #bfdcffeb, transparent 93%),
+      radial-gradient(ellipse 53% 33% at 113% 66%, #e0edffa8, transparent 93%),
+      radial-gradient(ellipse 69% 18% at 0% 99%, #dceaff, transparent 96%),
+      radial-gradient(ellipse 65% 18% at 95% 102%, #d7f2f6, transparent 95%),
+      linear-gradient(165deg, #e0efff, #f8fcff 36%, #f6f9ff 63%, #eef5ff);
+  }
+  main[data-mode="customer"]:has([data-delivery-photo-workspace]:not([hidden]) .header) > :global(.aurora-background) i { display:none }
+  main[data-mode="customer"]:has([data-delivery-photo-workspace]:not([hidden]) .header) > :global(.aurora-background)::after { opacity:.015 }
+  main[data-mode="customer"]:has([data-delivery-photo-workspace]:not([hidden]) .header) [data-mode-switcher="depth"]::after { opacity:0 }
+  main[data-mode="customer"]:has([data-delivery-photo-workspace]:not([hidden]) .header) [data-mode-switcher] button[aria-pressed=true] { color:#1551bf }
 }

@@ -36,7 +36,7 @@ async function openFixture(page: Page, mode: "route" | "day", absent = false, ed
   await page.route("**/*", (request) => {
     const url = new URL(request.request().url());
     if (url.origin !== "https://photo-editor.test") { external.push(url.href); return request.abort(); }
-    return request.fulfill({ contentType: "text/html", body: `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}*{box-sizing:border-box}${fixture.css}</style><div id="root"></div><script>${fixture.script.replaceAll("</script>", "<\\/script>")}</script></html>` });
+    return request.fulfill({ contentType: "text/html", body: `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}*{box-sizing:border-box}#root{height:100dvh}${fixture.css}</style><div id="root"></div><script>${fixture.script.replaceAll("</script>", "<\\/script>")}</script></html>` });
   });
   await page.goto(`https://photo-editor.test/?mode=${mode}${absent ? "&absent" : ""}${displayName ? `&displayName=${encodeURIComponent(displayName)}` : ""}`);
   await openDeliveryPhotoTool(page, mode === "day" ? "오늘 납품처" : "내 납품처");
@@ -51,26 +51,34 @@ async function openFixture(page: Page, mode: "route" | "day", absent = false, ed
   return { dialog, errors, external };
 }
 
-test("management stays beside the day summary and search restores the day list and focus", async ({ page }) => {
+test("management stays beside search and clearing the query restores the day list and focus", async ({ page }) => {
   const { dialog } = await openFixture(page, "day", false, false, "가".repeat(100));
   await dialog.getByRole("button", { name: "취소", exact: true }).click();
   await expect(dialog).toBeHidden();
   const workspace = page.locator("[data-delivery-photo-workspace]");
   const manage = workspace.getByRole("button", { name: "납품처 관리", exact: true });
   const search = page.getByRole("searchbox", { name: "납품사진 거래처 검색" });
-  const dayList = page.getByRole("region", { name: "오늘 남은 납품처" });
+  const dayList = page.getByRole("region", { name: "오늘 납품처 목록" });
+  await expect(dayList).toBeVisible();
   for (const width of [320, 390, 430, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await expect(manage).toHaveCount(1);
     const box = (await manage.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(44);
     const searchBox = (await search.boundingBox())!;
-    expect(box.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.x).toBeGreaterThanOrEqual(searchBox.x + searchBox.width);
+    expect(Math.abs(box.y + box.height / 2 - searchBox.y - searchBox.height / 2)).toBeLessThan(2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await search.fill("가람");
   await expect(page.getByRole("region", { name: "거래처 검색 결과" })).toBeVisible();
   await expect(dayList).toBeHidden();
+  await manage.click();
+  const menu = page.getByRole("dialog", { name: "납품처 관리", exact: true });
+  await menu.getByRole("button", { name: "닫기", exact: true }).click();
+  await expect(menu).toBeHidden();
+  await expect(search).toHaveValue("가람");
   await page.getByRole("button", { name: "검색어 지우기", exact: true }).click();
   await expect(search).toHaveValue("");
   await expect(search).toBeFocused();

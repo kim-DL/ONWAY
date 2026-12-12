@@ -1,0 +1,90 @@
+.shelf {
+  --shelf-inset: clamp(16px, 5.13vw, 20px);
+  flex: none;
+  min-width: 0;
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+  border-top: 1px solid rgb(94 130 173 / .18);
+  letter-spacing: -.025em;
+  touch-action: pan-x pinch-zoom;
+}
+
+.shelf .heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 var(--shelf-inset);
+  color: #192940;
+  letter-spacing: inherit;
+  border: 0;
+  background: none;
+}
+
+.heading strong { font-size: 1.25rem; font-weight: 755; }
+.heading small { font-size: .875rem; color: #485f7a; font-weight: 540; }
+.heading span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  font-size: .90625rem;
+  color: #1551bf;
+  font-weight: 620;
+}
+
+.strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-inline: var(--shelf-inset);
+  scroll-padding-inline: var(--shelf-inset);
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.strip::-webkit-scrollbar { display: none; }
+
+.shelf .thumbnail {
+  flex: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(65px, 20.3vw, 99px);
+  aspect-ratio: 1;
+  scroll-snap-align: start;
+  overflow: hidden;
+  background: #eef2f6;
+  color: #647386;
+  border: 0;
+  padding: 0;
+  border-radius: 13px;
+}
+.thumbnail img { position: absolute; width: 100%; height: 100%; inset: 0; object-fit: cover; }
+.thumbnail time {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  height: 50%;
+  padding-bottom: 6px;
+  font-size: .8125rem;
+  font-weight: 630;
+  font-variant-numeric: tabular-nums;
+  color: white;
+  background: linear-gradient(transparent, #0b172adb);
+  text-shadow: 0 1px 3px #0008;
+}
+.shelf .thumbnail:focus-visible, .shelf .heading:focus-visible { outline: 3px solid #1b64da; outline-offset: -3px; }
+.shelf button:active { opacity: .75; }
+.shelf[data-compact] { padding-bottom: env(safe-area-inset-bottom); box-shadow: none; }
+
+@media (max-height: 690px) {
+  .shelf:not([data-compact]) { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .shelf .thumbnail { width: 64px; }
+}
+@media (max-height: 590px) {
+  .strip { display: none; }
+  .shelf:not([data-compact]) { padding-bottom: env(safe-area-inset-bottom); }
+}

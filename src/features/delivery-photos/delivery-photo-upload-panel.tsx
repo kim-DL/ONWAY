@@ -16,13 +16,6 @@ export default function DeliveryPhotoUploadPanel({ coordinator, jobs, names, foc
   useEffect(() => {
     if (focusJob) { document.getElementById(`photo-job-${focusJob}`)?.focus(); onFocused?.(null); }
   }, [focusJob, onFocused]);
-  useEffect(() => {
-    const removed = (event: Event) => {
-      for (const job of coordinator.getSnapshot()) if (job.photoId === (event as CustomEvent<string>).detail) coordinator.dismiss(job.jobId);
-    };
-    window.addEventListener("onnuriway:delivery-photo-removed", removed);
-    return () => window.removeEventListener("onnuriway:delivery-photo-removed", removed);
-  }, [coordinator]);
   const preview = viewed ? coordinator.getPreview(viewed.jobId) : null;
   const shown = [...jobs].reverse();
   const pending = jobs.some(isActiveDeliveryPhotoUpload);

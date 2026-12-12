@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { customerSchema, getCustomerChoseong, normalizeCustomerName, type Customer } from "@/domain/customer";
 import type { AuthenticatedSession } from "@/features/auth/auth-context";
+import { CustomerCardDirectionsLink } from "@/features/customers/customer-directions-link";
 import { DeliveryPhotoRow } from "./delivery-photo-row";
 import { DeliveryPhotoInputController } from "./delivery-photo-input-controller";
 import { DeliveryPhotoWorkspace } from "./delivery-photo-workspace";
@@ -41,14 +42,13 @@ describe("delivery photo field workspace", () => {
     expect(html.match(/type="file"/gu)).toHaveLength(2);
   });
 
-  it("keeps the management slot, progress and gallery next to the shared search", () => {
-    const html = renderToStaticMarkup(createElement(DeliveryPhotoToolbar, { summary: "남음 2곳 · 기록완료 1곳",
-      progress: 100 / 3, query: "", onQueryChange: () => undefined, onOpenGallery: () => undefined },
+  it("places management next to search and keeps the time-based welcome in the header", () => {
+    const html = renderToStaticMarkup(createElement(DeliveryPhotoToolbar, {
+      name: session.displayName, query: "", onQueryChange: () => undefined },
     createElement("button", { type: "button" }, "납품처 관리")));
     expect(html).toContain('aria-label="납품사진 거래처 검색"');
-    expect(html).toContain("남음 2곳 · 기록완료 1곳");
+    expect(html).toContain("data-greeting-visual");
     expect(html).toContain("납품처 관리");
-    expect(html).toContain("갤러리");
     expect(html).not.toContain("새로고침");
   });
 
@@ -62,33 +62,46 @@ describe("delivery photo field workspace", () => {
   });
 
   it.each([
-    { value: customer, expected: "탄방동 · 출입비번 00123*" },
-    { value: { ...customer, accessPassword: "", accessPasswordState: "none" as const }, expected: "탄방동" },
-    { value: { ...customer, administrativeDong: "" }, expected: "출입비번 00123*" },
-    { value: { ...customer, administrativeDong: "", accessPassword: "", accessPasswordState: "unknown" as const }, expected: "" },
-  ])("formats existing customer location/password data without placeholders", ({ value, expected }) => {
+    { value: customer, expected: `탄방동 · 출입비번 ${customer.accessPassword}` },
+    { value: { ...customer, accessPasswordState: "none" as const }, expected: "탄방동 · 출입비번 없음" },
+    { value: { ...customer, administrativeDong: "" }, expected: `행정동 미등록 · 출입비번 ${customer.accessPassword}` },
+    { value: { ...customer, administrativeDong: "", accessPasswordState: "unknown" as const }, expected: "행정동 미등록 · 출입비번 미등록" },
+  ])("shows the administrative area and distinguishes all three access states", ({ value, expected }) => {
     const html = renderToStaticMarkup(createElement(DeliveryPhotoRow, { customer: value, blocked: null,
-      onView: () => undefined, onCapture: () => undefined, onMore: () => undefined, onRetry: () => undefined }));
-    if (expected) expect(html).toContain(expected);
-    else expect(html).not.toContain("<small");
+      onView: () => undefined, onCapture: () => undefined }));
+    expect(html.replace(/<[^>]*>/gu, "")).toContain(expected);
+    if (value.accessPasswordState !== "registered") expect(html).not.toContain(customer.accessPassword);
   });
 
-  it("makes the information area the sole history action and keeps camera and more separate", () => {
+  it("opens customer actions from the name and keeps capture separate from the latest confirmed record", () => {
     const html = renderToStaticMarkup(createElement(DeliveryPhotoRow, { customer, count: 3, latestAt: "2026-09-24T01:42:00.000Z", blocked: null,
-      onView: () => undefined, onCapture: () => undefined, onMore: () => undefined, onRetry: () => undefined }));
-    expect(html).toContain("탄방동 · 출입비번 00123*");
-    expect(html).toContain("사진 3장 · 마지막 등록 10:42");
+      onView: () => undefined, onCapture: () => undefined }));
+    expect(html).toContain("3장 · 10:42");
     expect(html).toContain('aria-label="농진 사진 기록"');
+    expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain('aria-label="농진 카메라 촬영"');
-    expect(html).toContain('aria-label="농진 더보기"');
-    expect(html).not.toContain(">기록</button>");
+    expect(html).toContain('data-recorded="true"');
+    expect(html).not.toContain("더보기");
+    expect(html.match(/<button/gu)).toHaveLength(2);
   });
 
-  it("exposes history before a customer has a photo today", () => {
+  it("keeps history and capture available before a customer has a photo today", () => {
     const html = renderToStaticMarkup(createElement(DeliveryPhotoRow, { customer, blocked: null,
-      onView: () => undefined, onCapture: () => undefined, onMore: () => undefined, onRetry: () => undefined }));
+      directions: createElement(CustomerCardDirectionsLink, { customer, iconOnly: true }),
+      onView: () => undefined, onCapture: () => undefined }));
     expect(html).toContain('aria-label="농진 사진 기록"');
     expect(html).toContain('aria-label="농진 카메라 촬영"');
+    expect(html).not.toContain("data-recorded");
+    expect(html).not.toMatch(/href=|길안내|주소 미등록/u);
+  });
+
+  it("keeps closed customers available for inspection without exposing access or capture controls", () => {
+    const html = renderToStaticMarkup(createElement(DeliveryPhotoRow, { customer: { ...customer, status: "closed" }, blocked: null,
+      directions: "길안내", onView: () => undefined, onCapture: () => undefined }));
+    expect(html).toContain('aria-label="농진 사진 기록"');
+    expect(html).toContain("영업 종료");
+    expect(html).not.toContain(customer.accessPassword);
+    expect(html).not.toMatch(/카메라 촬영|길안내/u);
   });
 
   it("keeps photo bytes out of browser key-value stores and service worker caches; only the explicit outbox may persist unsent files", () => {

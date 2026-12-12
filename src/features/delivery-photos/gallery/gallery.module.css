@@ -1,5 +1,8 @@
 .page{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;width:100%;max-width:44rem;min-width:0;margin-inline:auto;padding:calc(12px + env(safe-area-inset-top)) env(safe-area-inset-right) 24px env(safe-area-inset-left);color:#293b50}
 .rows,.page>.message{grid-column:1 / -1;min-width:0}
+.filter{display:flex;gap:18px;padding-inline:16px}
+.filter button{min-width:44px;min-height:44px;padding:0;border:0;background:none;color:#607086;font-weight:650;cursor:pointer}
+.filter button[aria-pressed=true]{box-shadow:inset 0 -3px #1b64da;color:#1b64da}
 .top,.rowHeader,.days{display:flex;align-items:center}
 .top{justify-content:space-between;gap:8px;padding:0 8px}
 .top button,.days button,.caption button,.message button,.historyLink,.matches button{min-height:44px;border:0;background:transparent;color:#45516a;font:inherit;font-weight:700;cursor:pointer}

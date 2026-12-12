@@ -16,6 +16,7 @@ export async function buildCustomerCeramicFixture(photosEnabled = true, photoEnt
     "use-delivery-photo-data": `export {useDeliveryPhotoData} from ${data}`,
     "use-delivery-photo-catalog": `export {useDeliveryPhotoCatalog} from ${data}`,
     "use-delivery-photo-uploads": `export {useDeliveryPhotoUploads} from ${data}`,
+    "gallery-repository": `export const readGalleryPage = async (_session, deliveryDateKey) => ({scope:"gallery", deliveryDateKey, customerId:null, photos:[], nextCursor:null});`,
     "auth-context": `import {session,blockedWrite} from ${data};export function useAuth(){return {state:{status:'authenticated',session},logout:blockedWrite}}`,
     "pwa-provider": `export function usePwa(){return {installState:'installed',isOnline:true,install:async()=>{}}}`,
     "customer-map": `export function CustomerMap(){return <div role="status" style={{padding:24,background:'#eef2f5'}}>로컬 미리보기 · 지도 연결 없음</div>} export default CustomerMap;`,
@@ -38,6 +39,7 @@ export async function buildCustomerCeramicFixture(photosEnabled = true, photoEnt
     "use-school-search-catalog": `import {catalog,items} from ${schoolData};export const useSchoolSearchCatalog=()=>({status:'ready',catalog,recentSchools:items,refreshing:false,stale:new URLSearchParams(location.search).has('stale-catalog'),retry(){},addRecentSchool(){}});`,
   };
   const fixture = await buildInventoryPhotoFixture("tests/e2e/fixtures/customer-ceramic.tsx", [{ name: "customer-ceramic-isolation", setup(builder) {
+    if (photoEntry) builder.onResolve({ filter: /\/gallery-repository$/ }, () => ({ path: "gallery-repository", namespace: "customer-ceramic" }));
     if (salesPreview) {
       builder.onResolve({ filter: /use-sales-workspace$|sales-workspace-repository$|sales-assignment-repository$|sales-route-repository$/ }, args => ({ path: args.path.split("/").at(-1)!, namespace: "sales-preview" }));
       builder.onLoad({ filter: /.*/, namespace: "sales-preview" }, ({ path }) => ({ loader: "tsx", resolveDir: root, contents: salesMocks[path]! }));

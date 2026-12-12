@@ -30,17 +30,18 @@ test.beforeAll(async () => {
   const data = JSON.stringify(fileURLToPath(new URL("./fixtures/customer-ceramic-data.ts", import.meta.url)));
   const mocks: Record<string, string> = {
     "client-only": "export {};",
+    "auth-context": `import {session} from ${data};export const useAuth=()=>({state:{status:"authenticated",session}});`,
     "functions": `export const httpsCallable=(_services,name)=>async input=>{const r=await fetch("/api/"+name,{method:"POST",body:JSON.stringify(input)});return {data:await r.json()}};`,
     "client": `import {session} from ${data};const user={uid:session.uid,getIdTokenResult:async()=>({claims:session.claims})};const services={auth:{currentUser:user},functions:{}};export const getFirebaseClientServices=()=>services;export const getFirebaseAuthIfInitialized=()=>services.auth;`,
     "use-delivery-photo-catalog": `import {customers} from ${data};const catalog=[{...customers[0],name:"예시 급식 납품 거래처 긴 이름 어린이 급식센터 별관"}];export const useDeliveryPhotoCatalog=()=>({customers:catalog,status:"ready",retry(){}});`,
   };
   const fixture = await buildInventoryPhotoFixture("tests/e2e/fixtures/customer-photo-workflow.tsx", [{ name: "photo-workflow", setup(builder) {
-    builder.onResolve({ filter: /^client-only$|^firebase\/functions$|firebase\/client$|use-delivery-photo-catalog$/ },
+    builder.onResolve({ filter: /^client-only$|^firebase\/functions$|firebase\/client$|use-delivery-photo-catalog$|auth-context$/ },
       ({ path }) => ({ path: path.split("/").at(-1)!, namespace: "workflow" }));
     builder.onLoad({ filter: /.*/, namespace: "workflow" }, ({ path }) => ({ contents: mocks[path]!, resolveDir: root }));
   } }]);
   const { css } = await postcss([tailwindcss()]).process(fixture.css, { from: fileURLToPath(new URL("../../src/app/globals.css", import.meta.url)) });
-  html = `<!doctype html><html lang="ko"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0}${css}</style><div id="root"></div><script>${fixture.script.replaceAll("</script>", "<\\/script>")}</script></html>`;
+  html = `<!doctype html><html lang="ko"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0}#root{height:100dvh}${css}</style><div id="root"></div><script>${fixture.script.replaceAll("</script>", "<\\/script>")}</script></html>`;
   jpeg = await sharp({ create: { width: 320, height: 240, channels: 3, background: "#579" } }).jpeg().toBuffer();
   webp = await sharp(jpeg).webp().toBuffer();
 });
@@ -62,7 +63,6 @@ async function install(context: BrowserContext, hold: { today?: Promise<void>; d
     if (url.hostname === "map.kakao.com" && url.pathname.startsWith("/link/to/")) return route.fulfill({ contentType: "text/html", body: "<title>Synthetic map destination</title>" });
     if (url.origin !== origin) return route.abort();
     if (url.pathname === "/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
-    if (url.pathname === "/ui/customer-ceramic-camera-v1.webp") return route.fulfill({ contentType: "image/webp", body: readFileSync(new URL("../../public/ui/customer-ceramic-camera-v1.webp", import.meta.url)) });
     if (["/ui/delivery-invoice-stack.svg", "/ui/delivery-smart-route.svg"].includes(url.pathname)) {
       return route.fulfill({ contentType: "image/svg+xml", body: readFileSync(new URL(`../../public${url.pathname}`, import.meta.url)) });
     }
@@ -89,15 +89,22 @@ async function install(context: BrowserContext, hold: { today?: Promise<void>; d
   });
   return uploads;
 }
-const camera = (page: Page) => page.getByRole("region", { name: "오늘 남은 납품처" }).getByRole("button", { name: /카메라 촬영$/ });
+const dayList = (page: Page) => page.getByRole("region", { name: "오늘 납품처 목록" });
+const camera = (page: Page) => dayList(page).getByRole("button", { name: /카메라 촬영$/ });
+const queue = (page: Page) => page.getByRole("dialog", { name: "전송함", exact: true });
+const completed = (page: Page) => page.getByText("남음 0곳 · 기록완료 1곳", { exact: true });
+async function closeQueue(page: Page) {
+  await queue(page).getByRole("button", { name: "닫기", exact: true }).click();
+  await expect(queue(page)).toBeHidden();
+}
 const file = () => ({ name: "sample.jpg", mimeType: "image/jpeg", buffer: jpeg });
 
-test("one tap in the remaining list or its search result uses the same verified delivery address", async ({ page, context, isMobile }) => {
+test("one tap in today's list or its search result uses the same verified delivery address", async ({ page, context, isMobile }) => {
   await install(context);
   const lookups: string[] = [];
   context.on("request", (request) => { if (request.url().endsWith("/api/searchCustomerLocations")) lookups.push(request.postDataJSON().query); });
   await page.goto(origin);
-  const remaining = page.getByRole("region", { name: "오늘 남은 납품처" });
+  const remaining = dayList(page);
   const href = await remaining.getByRole("link", { name: /길안내$/ }).getAttribute("href");
   await page.getByRole("searchbox", { name: "납품사진 거래처 검색" }).fill("예시");
   await expect(remaining).toBeHidden();
@@ -150,32 +157,32 @@ test("detail can open both pickers while today's aggregate is pending", async ({
   today.release();
 });
 
-test("cancelling keeps the row, finishing during upload preserves focus and one server confirmation", async ({ page, context }) => {
+test("cancelling and confirming keep the same camera in place and report one confirmed upload", async ({ page, context }) => {
   const uploading = gate(); const uploads = await install(context, { upload: uploading.wait });
   await page.goto(origin);
-  const pin = page.getByRole("region", { name: "추가 촬영 납품처" });
+  const originalRow = await dayList(page).getByRole("listitem").elementHandle();
+  let pickers = 0;
+  page.on("filechooser", () => { pickers++; });
   let picker = page.waitForEvent("filechooser"); await camera(page).click(); await (await picker).setFiles([]);
-  await expect(pin).toHaveCount(0);
   await expect(camera(page)).toBeFocused();
-  const more = page.getByRole("button", { name: / 더보기$/ });
-  await more.click(); picker = page.waitForEvent("filechooser");
+  const history = dayList(page).getByRole("button", { name: / 사진 기록$/ });
+  await history.click(); picker = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "앨범에서 사진 추가" }).click(); await (await picker).setFiles([]);
-  await expect(pin).toHaveCount(0); await expect(more).toBeFocused();
+  await expect(history).toBeFocused();
+  expect(uploads).toHaveLength(0);
   picker = page.waitForEvent("filechooser"); await camera(page).click(); await (await picker).setFiles(file());
-  await expect(pin).toBeVisible(); await expect.poll(() => uploads.length).toBe(1);
-  await pin.getByRole("button", { name: "연속 촬영 마치기" }).click();
-  await expect(camera(page)).toBeFocused(); await expect(page.locator("summary")).toHaveText("기록완료 0곳");
-  uploading.release();
-  await expect(page.locator("summary")).toHaveText("기록완료 1곳");
-  const completed = page.locator("[data-photo-list=completed]");
-  await expect(completed.locator("li")).toHaveCount(0);
-  await completed.locator("summary").click();
-  await expect(completed.getByRole("button", { name: / 사진 기록$/ })).toContainText("사진 1장");
-  const originalRow = await completed.locator("li").elementHandle();
-  await completed.locator("summary").click();
-  await completed.locator("summary").click();
-  await expect(completed.getByRole("button", { name: / 사진 기록$/ })).toBeVisible();
+  await expect.poll(() => uploads.length).toBe(1);
+  await expect(page.getByText("남음 1곳 · 기록완료 0곳", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "한 장 더" })).toHaveCount(0);
+  await expect(camera(page)).toBeEnabled();
   expect(await originalRow!.evaluate(row => row.isConnected)).toBe(true);
+  uploading.release();
+  await expect(completed(page)).toBeVisible();
+  await expect(history).toContainText("1장 · 12:00");
+  await expect(page.getByRole("button", { name: "한 장 더" })).toBeEnabled();
+  expect(await originalRow!.evaluate(row => row.isConnected)).toBe(true);
+  expect(pickers).toBe(3);
+  await expect(camera(page)).toBeInViewport();
   expect(uploads).toHaveLength(1);
 });
 
@@ -200,29 +207,37 @@ test("a second tab's stored photo is discovered and a failed reopening recovers 
   await page.getByRole("button", { name: "보관함 다시 읽기" }).click();
   await page.getByRole("button", { name: "날짜 확인 필요" }).click();
   const item = page.locator(`#photo-job-${id}`);
-  await expect(item).toBeFocused(); await expect(camera(page)).toBeEnabled();
+  await expect(item).toBeFocused();
   expect(uploads).toEqual([]);
   await item.getByRole("button", { name: "날짜 확인 후 전송" }).click();
-  await expect(page.locator("summary")).toHaveText("기록완료 1곳");
+  await expect(item).toHaveAttribute("data-photo-job-status", "completed");
+  await closeQueue(page);
+  await expect(camera(page)).toBeEnabled();
+  await expect(completed(page)).toBeVisible();
   expect(uploads).toEqual([id]);
 });
 
-test("an invalid file leaves the list in place and finishing a confirmed capture focuses its new list", async ({ page, context }) => {
+test("invalid files remain visible in the queue and a confirmed capture stays on the original row", async ({ page, context }) => {
   const uploads = await install(context);
   await page.goto(origin);
   let chooser = page.waitForEvent("filechooser"); await camera(page).click();
   await (await chooser).setFiles({ name: "invalid.txt", mimeType: "text/plain", buffer: Buffer.from("invalid") });
-  await expect(page.locator('[data-photo-job-status="failed"]')).toBeVisible();
-  await expect(page.getByRole("region", { name: "추가 촬영 납품처" })).toHaveCount(0);
+  await page.getByRole("button", { name: /전송 실패 1장/ }).click();
+  await expect(queue(page).locator('[data-photo-job-status="failed"]')).toBeVisible();
+  await closeQueue(page);
+  await expect(camera(page)).toBeEnabled();
   chooser = page.waitForEvent("filechooser"); await camera(page).click();
   await (await chooser).setFiles({ name: "damaged.jpg", mimeType: "image/jpeg", buffer: Buffer.from("invalid photo bytes") });
-  await expect(page.locator('[data-photo-job-status="failed"]')).toHaveCount(2);
-  await expect(page.getByRole("region", { name: "추가 촬영 납품처" })).toHaveCount(0);
+  await page.getByRole("button", { name: /전송 실패 2장/ }).click();
+  await expect(queue(page).locator('[data-photo-job-status="failed"]')).toHaveCount(2);
+  await closeQueue(page);
+  await expect(camera(page)).toBeEnabled();
   expect(uploads).toEqual([]);
   chooser = page.waitForEvent("filechooser"); await camera(page).click(); await (await chooser).setFiles(file());
-  await expect(page.locator("summary")).toHaveText("기록완료 1곳");
-  await page.getByRole("button", { name: "연속 촬영 마치기" }).click();
-  await expect(page.locator("summary")).toBeFocused();
+  await expect(completed(page)).toBeVisible();
+  await expect(camera(page)).toHaveAttribute("data-recorded", "true");
+  await expect(camera(page)).toBeEnabled();
+  expect(uploads).toHaveLength(1);
 });
 
 test("a failed stored photo links to the item that can be retried", async ({ page, context }) => {
@@ -232,7 +247,9 @@ test("a failed stored photo links to the item that can be retried", async ({ pag
   await page.goto(origin); await page.getByRole("button", { name: "보관 상태 확인" }).click();
   await expect(page.locator(`#photo-job-${id}`)).toBeFocused();
   await page.getByRole("button", { name: "보관 다시 시도" }).click();
-  await expect(page.locator("summary")).toHaveText("기록완료 1곳"); expect(uploads).toEqual([id]);
+  await expect(page.locator(`#photo-job-${id}`)).toHaveAttribute("data-photo-job-status", "completed");
+  await closeQueue(page);
+  await expect(completed(page)).toBeVisible(); expect(uploads).toEqual([id]);
 });
 
 test("photo, capture, outbox, date history and editor controls fit long names at normal and doubled text size", async ({ page, context }, info) => {
@@ -258,12 +275,11 @@ test("photo, capture, outbox, date history and editor controls fit long names at
           for (const camera of element.querySelectorAll<HTMLElement>("[data-camera-customer]")) {
             if (camera.closest("details:not([open])")) continue;
             const card = camera.closest("li")!.getBoundingClientRect();
-            const more = camera.nextElementSibling!.getBoundingClientRect();
             const cameraBox = camera.getBoundingClientRect();
-            const link = camera.closest("li")!.querySelector("a")?.getBoundingClientRect();
-            if (cameraBox.right > more.left + 1 || (link && link.right > cameraBox.left + 1)) failures.push("overlapping row actions");
-            for (const box of [cameraBox, more]) {
-              if (box.width !== 48 || box.height !== 48 || Math.abs(box.y + 24 - card.y - card.height / 2) > 1) failures.push("camera or more misaligned");
+            const link = camera.closest("li")!.querySelector("a")!.getBoundingClientRect();
+            if (cameraBox.right > link.left + 1 || link.right > card.right + 1) failures.push("overlapping row actions");
+            for (const box of [cameraBox, link]) {
+              if (box.width < 48 || box.height < 48 || Math.abs(box.y + box.height / 2 - card.y - card.height / 2) > 1) failures.push("camera or directions misaligned");
             }
           }
           return failures;
@@ -278,6 +294,9 @@ test("photo, capture, outbox, date history and editor controls fit long names at
   await page.goto(origin); await expect(page.getByRole("button", { name: "날짜 확인 필요" })).toBeVisible();
   const workspace = page.locator("[data-delivery-photo-workspace]");
   await check("outbox-list", workspace);
+  await openDeliveryPhotoTool(page, "촬영 사진과 저장 상태");
+  await check("outbox", queue(page));
+  await closeQueue(page);
   await page.getByRole("button", { name: / 사진 기록$/ }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "어제", exact: true }).click();
@@ -286,8 +305,9 @@ test("photo, capture, outbox, date history and editor controls fit long names at
   await openDeliveryPhotoTool(page, "오늘 납품처");
   await check("editor", dialog); await page.keyboard.press("Escape");
   const chooser = page.waitForEvent("filechooser"); await camera(page).click(); await (await chooser).setFiles(file());
-  const pin = page.getByRole("region", { name: "추가 촬영 납품처" });
-  await check("continuous", pin);
+  await expect(completed(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "한 장 더" })).toBeVisible();
+  await check("continuous", workspace);
   await page.goto(origin + "/?detail"); await expect(page.getByRole("button", { name: / 사진 촬영$/ })).toBeEnabled();
   await check("entry", page.getByRole("region", { name: "납품사진 기록 대상" }));
 });
@@ -299,16 +319,18 @@ test("the album menu can replace an unresolved camera and save from the new pick
   await camera(page).click();
   await first;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.getByRole("button", { name: / 더보기$/ }).click();
+  await dayList(page).getByRole("button", { name: / 사진 기록$/ }).click();
   await page.getByRole("button", { name: "앨범에서 사진 추가" }).click();
   const choice = page.getByRole("dialog", { name: /사진을 기다리고 있어요$/ });
   await expect(choice).toBeVisible();
-  await expect(page.getByRole("dialog", { name: / 더보기$/ })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: / 납품사진$/ })).toHaveCount(0);
   const album = page.waitForEvent("filechooser");
   await choice.getByRole("button", { name: "앨범 열기" }).click();
   const input = await album;
   expect(await input.element().getAttribute("capture")).toBeNull();
   await input.setFiles(file());
-  await expect(page.getByText("✓ 저장 완료", { exact: true })).toBeVisible();
+  await expect(completed(page)).toBeVisible();
+  await openDeliveryPhotoTool(page, "촬영 사진과 저장 상태");
+  await expect(queue(page).getByText("✓ 저장 완료", { exact: true })).toBeVisible();
   expect(uploads).toHaveLength(1);
 });
