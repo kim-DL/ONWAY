@@ -106,8 +106,23 @@ jobs:
         uses: actions/checkout@v7
       - name: Set up CI runtime
         uses: ./.github/actions/setup-ci
+        with:
+          java: "true"
       - name: Functions build
         run: npm run functions:build
+      - name: Install MCP browser engines
+        run: npx playwright install --with-deps chromium webkit
+      - name: MCP response and read budgets (synthetic)
+        run: |
+          node scripts/benchmark-mcp-inventory.mjs
+          node scripts/benchmark-mcp-records.mjs
+          node scripts/benchmark-mcp-customers.mjs
+
+      - name: MCP OAuth, photo viewer, customer card and inventory approval browsers
+        run: npm run test:mcp:browser
+
+      - name: MCP Firebase integration (demo only)
+        run: npm run test:mcp:emulator
   production-build:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.required), 'production-build') }}

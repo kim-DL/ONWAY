@@ -6,6 +6,7 @@ import { requireGoogleIdentity } from "../admin/admin-authorization.js";
 import { fieldRead } from "../shared/field-latency.js";
 import { claimsMatchAuthz } from "../auth/login-service.js";
 import { getAdminFirestore } from "../shared/firebase-admin.js";
+import { observeRead } from "../shared/read-observation.js";
 
 export interface CustomerActor {
   uid: string;
@@ -72,7 +73,7 @@ export async function requireCustomerActor(request: CallableRequest<unknown>): P
 }
 
 export async function verifyCustomerTransactionActor(db: Firestore, transaction: Transaction, actor: CustomerActor) {
-  const [authz, employee] = await transaction.getAll(db.doc(`authz/${actor.uid}`), db.doc(`employees/${actor.employeeId}`));
+  const [authz, employee] = await observeRead("firestore", () => transaction.getAll(db.doc(`authz/${actor.uid}`), db.doc(`employees/${actor.employeeId}`)), (value) => value.length);
   const authorization = authz?.data();
   const employeeData = employee?.data();
   // Roles live on employees, not authz (see LoginRepository.getAuthz). Compare

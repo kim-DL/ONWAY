@@ -18,6 +18,7 @@ import { matchPhotoRows, photoAliasKey, registeredPhotoNames, rowNeedsDateConfir
 import { prepareInvoiceAddressEvidence } from "./invoice-address-lookup.js";
 import { normalizedInvoiceName } from "./invoice-names.js";
 import { mergePhotoRegistration, photoRegistrationMessage, registrationDelta, type RegistrationDelta } from "./photo-registration-summary.js";
+import { preparedRegistrationSchema, type PreparedRegistration, type RegistrationOwner, type RegistrationSource, type RegistrationDecision } from "./registration-contract.js";
 import {
   DEFAULT_ORIGIN_ADDRESS, DEFAULT_ORIGIN_POINT, DEFAULT_DELIVERY_VEHICLE, PLANNING_NOTICE, invoiceResultSchema, planningSettingsSchema, routeRecommendationSchema,
   type analyzeInvoiceSchema, type confirmInvoiceSchema, type recommendRouteSchema, type applyRecommendationSchema,
@@ -97,11 +98,11 @@ export class PlanningService {
         deliveryAddress: String(doc.get("deliveryAddress") ?? ""), revision: Number(doc.get("revision")), district: String(doc.get("district") ?? "") }));
   }
   // All reads precede writes. Addition merges the latest state rather than replacing a stale client snapshot.
-  private async addCustomers(tx: Transaction, actor: CustomerActor, customerIds: string[], date: string): Promise<{ lists: PlanningLists; registration: RegistrationDelta }> {
+  private async addCustomers(tx: Transaction, actor: CustomerActor, customerIds: string[], date: string, ownerId = actor.employeeId): Promise<{ lists: PlanningLists; registration: RegistrationDelta }> {
     this.today(date);
     const additions = unique(customerIds);
-    const routeRef = this.db.doc(`${DELIVERY_PHOTO_ROUTE_PATH}/${actor.employeeId}`);
-    const dayRef = this.db.doc(`${DELIVERY_PHOTO_DAY_PATH}/${actor.employeeId}_${date}`);
+    const routeRef = this.db.doc(`${DELIVERY_PHOTO_ROUTE_PATH}/${ownerId}`);
+    const dayRef = this.db.doc(`${DELIVERY_PHOTO_DAY_PATH}/${ownerId}_${date}`);
     const [routeDoc, dayDoc, ...customerDocs] = await tx.getAll(routeRef, dayRef, ...additions.map((id) => this.db.doc(`${CUSTOMER_COLLECTION_PATH}/${id}`)));
     if (!additions.length || customerDocs.some((customer, index) => !customer.exists || customer.get("status") !== "active"
       || customer.get("companyId") !== "onnuri" || customer.get("customerId") !== additions[index])) {
@@ -111,17 +112,17 @@ export class PlanningService {
     const myIds = old?.customerIds ?? [];
     // A saved day without override still represents an explicit user choice: preserve its effective list.
     const baseline: string[] = day ? (day.hasOverride ? day.customerIds : myIds) : [];
-    const photoIds = photos.filter((p) => p.createdByEmployeeId === actor.employeeId || myIds.includes(p.customerId)).map((p) => String(p.customerId));
+    const photoIds = photos.filter((p) => p.createdByEmployeeId === ownerId || myIds.includes(p.customerId)).map((p) => String(p.customerId));
     const registration = registrationDelta([...baseline, ...photoIds], additions);
     const routeIds = unique([...myIds, ...additions]); const todayIds = unique([...baseline, ...photoIds, ...additions]);
     if (routeIds.length > 100 || todayIds.length > 100) throw new HttpsError("resource-exhausted", "납품처는 최대 100곳입니다. 목록을 정리한 뒤 다시 시도해주세요.");
     const now = this.clock(); const routeChanged = !old || additions.some((id) => !myIds.includes(id));
-    const route = deliveryPhotoRouteSchema.parse(routeChanged ? { employeeId: actor.employeeId, customerIds: routeIds, revision: (old?.revision ?? 0) + 1,
+    const route = deliveryPhotoRouteSchema.parse(routeChanged ? { employeeId: ownerId, customerIds: routeIds, revision: (old?.revision ?? 0) + 1,
       updatedAt: now.toDate().toISOString(), updatedByEmployeeId: actor.employeeId } : old);
     const dayChanged = !day?.hasOverride || fingerprint(day.customerIds) !== fingerprint(todayIds);
     const resultDay = deliveryPhotoDayResultSchema.parse({ deliveryDateKey: date, customerIds: todayIds, revision: (day?.revision ?? 0) + (dayChanged ? 1 : 0), isOverride: true });
     if (routeChanged) tx.set(routeRef, { ...route, updatedAt: now });
-    if (dayChanged) tx.set(dayRef, { employeeId: actor.employeeId, deliveryDateKey: date, hasOverride: true, customerIds: todayIds, revision: resultDay.revision,
+    if (dayChanged) tx.set(dayRef, { employeeId: ownerId, deliveryDateKey: date, hasOverride: true, customerIds: todayIds, revision: resultDay.revision,
       updatedAt: now, updatedByEmployeeId: actor.employeeId, expiresAt: Timestamp.fromMillis(now.toMillis() + 14 * 86400_000) });
     return { lists: { route, day: resultDay }, registration };
   }
@@ -196,8 +197,8 @@ export class PlanningService {
       return result;
     });
   }
-  private async aliases(tx: Transaction, actor: CustomerActor): Promise<PhotoAlias[]> {
-    const snapshot = await tx.get(this.db.collection(aliasesPath(actor.employeeId)).limit(501));
+  private async aliases(tx: Transaction, actor: CustomerActor, ownerId = actor.employeeId): Promise<PhotoAlias[]> {
+    const snapshot = await tx.get(this.db.collection(aliasesPath(ownerId)).limit(501));
     if (snapshot.size > 500) throw new HttpsError("resource-exhausted", "기억한 이름이 너무 많아 목록을 확인하지 못했어요.");
     return snapshot.docs.map((doc) => {
       const alias = aliasValue(doc.data());
@@ -227,6 +228,105 @@ export class PlanningService {
       throw new HttpsError("failed-precondition", "다른 거래처의 정식 상호는 줄임말로 기억할 수 없어요.");
     }
     return customer;
+  }
+  async readRegistrationPhoto(image: Buffer, contentHash: string, requestId: string, date: string, actor: CustomerActor, signal?: AbortSignal) {
+    const hash = fingerprint({ operation: "mcp-photo-read", contentHash, date });
+    const cached = await this.reserve(actor, requestId, "scan", hash, date);
+    if (cached) return photoExtractionSchema.parse(cached);
+    signal?.throwIfAborted();
+    const extraction = photoExtractionSchema.parse(await this.providers.readPhotoBatch(image, signal));
+    if (extraction.truncated || (extraction.kind === "unsupported" && extraction.rows.length)) {
+      throw new HttpsError("failed-precondition", "사진의 모든 거래처를 확인하지 못했어요. 60곳 이하로 다시 촬영해주세요.");
+    }
+    await this.db.runTransaction(async (tx) => {
+      await this.authorize(tx, actor);
+      const ref = this.db.doc(lockPath(requestId)); const record = await tx.get(ref);
+      if (!record.exists) throw conflict();
+      this.checkReceipt(record.data()!, actor, "scan", hash);
+      if (record.get("state") !== "complete") tx.update(ref, { state: "complete", result: extraction, registrationPhotoHash: contentHash });
+    });
+    return extraction;
+  }
+  async registrationPhotoResult(tx: Transaction, requestId: string, actor: CustomerActor) {
+    await this.authorize(tx, actor);
+    const record = await tx.get(this.db.doc(lockPath(requestId)));
+    if (!record.exists || record.get("actorUid") !== actor.uid || record.get("employeeId") !== actor.employeeId
+      || record.get("operation") !== "scan" || record.get("state") !== "complete"
+      || typeof record.get("registrationPhotoHash") !== "string" || !/^[a-f0-9]{64}$/.test(record.get("registrationPhotoHash"))) return null;
+    return { contentHash: String(record.get("registrationPhotoHash")), extraction: photoExtractionSchema.parse(record.get("result")) };
+  }
+  async checkRegistrationOwner(tx: Transaction, actor: CustomerActor, owner: RegistrationOwner) {
+    await this.authorize(tx, actor);
+    const employee = await tx.get(this.db.doc(`employees/${owner.employeeId}`));
+    if (!employee.exists || employee.get("status") !== "active" || employee.get("employeeId") !== owner.employeeId
+      || employee.get("displayName") !== owner.displayName) {
+      throw new HttpsError("failed-precondition", "대상 직원이 변경되었어요. 직원을 다시 선택해주세요.");
+    }
+  }
+  async registrationCustomerChoices(tx: Transaction, actor: CustomerActor, owner: RegistrationOwner) {
+    await this.checkRegistrationOwner(tx, actor, owner);
+    return (await this.customers(tx)).map((c) => ({ customerId: c.customerId, name: c.name, address: c.officialAddress || c.deliveryAddress }));
+  }
+  async prepareRegistration(sources: RegistrationSource[], actor: CustomerActor, owner: RegistrationOwner, date: string): Promise<PreparedRegistration> {
+    this.today(date);
+    const initial = await this.db.runTransaction(async (tx) => {
+      await this.checkRegistrationOwner(tx, actor, owner);
+      return { catalog: await this.customers(tx), aliases: await this.aliases(tx, actor, owner.employeeId) };
+    });
+    const evidence = this.providers.resolveInvoiceAddress
+      ? await prepareInvoiceAddressEvidence(sources.filter((s) => s.extraction.kind === "invoice").flatMap((s) => s.extraction.rows),
+        initial.catalog, initial.aliases, this.providers.resolveInvoiceAddress) : undefined;
+    return preparedRegistrationSchema.parse({ sources, basisHash: fingerprint(initial),
+      customers: initial.catalog.map((c) => ({ customerId: c.customerId, name: c.name, address: c.officialAddress || c.deliveryAddress })),
+      rows: sources.flatMap((source) => matchPhotoRows(source.extraction, initial.catalog, initial.aliases, date, evidence, true)
+        .map((row) => ({ ...row, rowId: `${source.sourceId}-${row.rowId}`, sourceId: source.sourceId, kind: source.extraction.kind,
+          status: row.customerId ? "matched" : "review", needsDateConfirmation: rowNeedsDateConfirmation(source.extraction.kind, row) }))),
+    });
+  }
+  async approveRegistration(tx: Transaction, actor: CustomerActor, owner: RegistrationOwner, date: string,
+    prepared: PreparedRegistration, decisions: RegistrationDecision[], dateConfirmed: boolean, requestId: string) {
+    await this.checkRegistrationOwner(tx, actor, owner); this.today(date);
+    const catalog = await this.customers(tx); const aliases = await this.aliases(tx, actor, owner.employeeId);
+    if (prepared.basisHash !== fingerprint({ catalog, aliases })) throw new HttpsError("aborted", "거래처 연결을 다시 확인해주세요.", { reason: "mcp-registration-stale" });
+    const learned = new Map<string, PhotoAlias>(); const ids: string[] = [];
+    const chosen = new Map(decisions.map((d) => [d.rowId, d]));
+    if (!decisions.length || chosen.size !== decisions.length) throw new HttpsError("invalid-argument", "등록할 항목을 선택해주세요.");
+    for (const decision of decisions) {
+      const row = prepared.rows.find((r) => r.rowId === decision.rowId);
+      if (!row || !["matched", "review"].includes(row.status)) throw conflict();
+      if (decision.action === "skip") continue;
+      if (row.needsDateConfirmation && !dateConfirmed) throw new HttpsError("failed-precondition", "오늘 납품 건인지 확인해주세요.");
+      if (!catalog.some((c) => c.customerId === decision.customerId)) throw conflict();
+      if (row.status === "matched" && decision.customerId !== row.customerId) throw conflict();
+      ids.push(decision.customerId);
+      if (!decision.rememberAlias) continue;
+      if (row.status !== "review" || decision.aliasText !== row.rawName) throw new HttpsError("invalid-argument", "확인한 줄임말만 기억할 수 있어요.");
+      const customer = this.aliasTarget(decision.aliasText, decision.customerId, catalog);
+      const key = photoAliasKey(decision.aliasText); const existing = aliases.find((a) => a.aliasKey === key); const earlier = learned.get(key);
+      if ((existing?.revision ?? null) !== decision.expectedAliasRevision) throw conflict();
+      if ((existing?.enabled && existing.customerId !== decision.customerId) || (earlier && earlier.customerId !== decision.customerId)) {
+        throw new HttpsError("failed-precondition", "이미 다른 거래처로 기억한 줄임말이에요.");
+      }
+      learned.set(key, photoAliasSchema.parse({ aliasKey: key, aliasText: decision.aliasText, customerId: decision.customerId,
+        targetName: customer.name, revision: (existing?.revision ?? 0) + 1, enabled: true }));
+    }
+    if (new Set([...aliases.map((a) => a.aliasKey), ...learned.keys()]).size > 500) throw new HttpsError("resource-exhausted", "기억한 이름은 최대 500개예요.");
+    const lists = ids.length ? (await this.addCustomers(tx, actor, ids, date, owner.employeeId)).lists : null;
+    const rows = prepared.rows.map((row) => {
+      const decision = chosen.get(row.rowId);
+      const aliasRevision = learned.get(photoAliasKey(row.rawName))?.revision ?? row.aliasRevision;
+      if (!decision) return { ...row, aliasRevision };
+      return decision.action === "skip" ? { ...row, aliasRevision, status: "skipped" as const, customerId: null, matchSource: null }
+        : { ...row, aliasRevision, status: "registered" as const, customerId: decision.customerId, matchSource: row.status === "matched" ? row.matchSource : "manual" as const };
+    });
+    const now = this.clock();
+    for (const alias of learned.values()) tx.set(this.db.doc(`${aliasesPath(owner.employeeId)}/${alias.aliasKey}`),
+      { ...alias, updatedAt: now, updatedByEmployeeId: actor.employeeId, confirmedByUid: actor.uid });
+    this.audit(tx, actor, "MCP_DELIVERY_CUSTOMERS_REGISTERED", requestId,
+      { targetId: owner.employeeId, deliveryDateKey: date, savedCount: unique(ids).length, aliasCount: learned.size, skippedCount: decisions.length - ids.length });
+    const nextAliases = aliases.filter((a) => !learned.has(a.aliasKey)).concat([...learned.values()]);
+    return { prepared: { ...prepared, rows, customers: catalog.map((c) => ({ customerId: c.customerId, name: c.name, address: c.officialAddress || c.deliveryAddress })),
+      basisHash: fingerprint({ catalog, aliases: nextAliases.sort((a, b) => a.aliasKey.localeCompare(b.aliasKey)) }) }, lists };
   }
   async analyzePhotoBatch(input: z.infer<typeof analyzePhotoBatchSchema>, actor: CustomerActor): Promise<PhotoBatchResult> {
     const started = this.clock().toMillis(); this.today(input.deliveryDateKey);

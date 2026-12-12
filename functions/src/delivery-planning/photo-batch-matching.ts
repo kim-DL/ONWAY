@@ -38,7 +38,7 @@ function nearbyName(left: string, right: string) {
   }
   return previous[right.length]! <= limit;
 }
-export function matchPhotoRows(extraction: PhotoExtraction, customers: readonly MatchCustomer[], aliases: readonly PhotoAlias[], today: string, evidence?: InvoiceAddressEvidence): PhotoBatchRow[] {
+export function matchPhotoRows(extraction: PhotoExtraction, customers: readonly MatchCustomer[], aliases: readonly PhotoAlias[], today: string, evidence?: InvoiceAddressEvidence, deferDateConfirmation = false): PhotoBatchRow[] {
   if (extraction.kind === "unsupported") return [];
   return extraction.rows.map((row, index) => {
     const dateStatus = photoDateStatus(row, today);
@@ -56,10 +56,10 @@ export function matchPhotoRows(extraction: PhotoExtraction, customers: readonly 
     let reason = "기존 거래처를 선택해주세요.";
     if (extraction.kind === "invoice") {
       const match = matchInvoice({ recipientName: row.rawName, recipientAddress: row.address,
-        invoiceDate: dateStatus === "current" ? today : null, uncertain: row.uncertain }, customers, today, evidence);
+        invoiceDate: dateStatus === "current" || deferDateConfirmation ? today : null, uncertain: row.uncertain }, customers, today, evidence);
       customerId = match.customerId; candidateIds = match.candidateIds; reason = match.reason;
       if (customerId) matchSource = "invoice_address";
-      if (!customerId && safeAlias && !aliasConflict && !row.uncertain && dateStatus === "current"
+      if (!customerId && safeAlias && !aliasConflict && !row.uncertain && (dateStatus === "current" || deferDateConfirmation)
         && [aliasTarget.officialAddress, aliasTarget.deliveryAddress].some((a) => invoiceAddressRelation(row.address, a, evidence) === "match")) {
         customerId = aliasTarget.customerId; matchSource = "alias"; reason = "기억한 이름과 주소가 일치해요.";
       }
@@ -67,7 +67,7 @@ export function matchPhotoRows(extraction: PhotoExtraction, customers: readonly 
       candidateIds = exact.map((c) => c.customerId);
       const selected = exact.length === 1 ? exact[0] : exact.length === 0 && safeAlias ? aliasTarget : undefined;
       const addressMatches = selected && (!row.address.trim() || [selected.officialAddress, selected.deliveryAddress].some((a) => invoiceAddressMatches(row.address, a)));
-      if (selected && addressMatches && !row.uncertain && !aliasConflict && !rowNeedsDateConfirmation(extraction.kind, { dateStatus })) {
+      if (selected && addressMatches && !row.uncertain && !aliasConflict && (deferDateConfirmation || !rowNeedsDateConfirmation(extraction.kind, { dateStatus }))) {
         customerId = selected.customerId;
         matchSource = exact.length ? normalizeCustomerName(selected.name) === name ? "exact" : "registered_name" : "alias";
         reason = matchSource === "alias" ? "기억한 이름으로 연결했어요." : "등록된 상호와 일치해요.";
