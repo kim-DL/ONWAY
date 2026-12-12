@@ -1431,7 +1431,8 @@ test("AI scan registration keeps edits, saves the first product photo and reuses
   await region.getByRole("button", { name: "이 영역 읽기" }).click();
   await expect(review.getByText("선택한 영역에서 읽은 값과 표시 원문을 확인해 주세요.")).toBeVisible();
   expect(regionWidth / submittedWidth).toBeCloseTo(.45, 1);
-  await expect(review.getByText(/원산지.*사진 1 · 선택 영역/)).toBeVisible();
+  // The photo number stays on the same line as its label on narrow screens.
+  await expect(review.getByText(/원산지.*사진\s1 · 선택 영역/)).toBeVisible();
   await expect(review.getByLabel(/품목명.*필수/)).toHaveValue(finalName);
   await expect(review.getByLabel("원산지 직접입력")).toHaveValue("한국");
   await expect(review.getByText(/촬영 사진 2장/)).toBeVisible();
