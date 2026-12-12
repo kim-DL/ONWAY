@@ -19,33 +19,39 @@ export function useDeliveryPhotoData(session: AuthenticatedSession, galleryOpen 
   const [state, setState] = useState<{ key: string; snapshot: DeliveryPhotoSnapshot | null; loading: boolean; error: string; authBlocked?: boolean }>(() => ({
     key, snapshot: readDeliveryPhotoSnapshot(key), loading: true, error: "",
   }));
-  const photosOnly = useRef(false);
   const gallery = useRef(galleryOpen);
-  useEffect(() => { gallery.current = galleryOpen; }, [galleryOpen]);
-  const [attempt, setAttempt] = useState(0);
+  const [request, setRequest] = useState<{ photos?: boolean } | null>(null);
+  const refresh = useCallback(() => setRequest({}), []);
+  const refreshPhotos = useCallback(() => setRequest({ photos: true }), []);
+  useEffect(() => {
+    if (gallery.current && !galleryOpen) refreshPhotos();
+    gallery.current = galleryOpen;
+  }, [galleryOpen, refreshPhotos]);
   const current = state.key === key ? state : { key, snapshot: readDeliveryPhotoSnapshot(key), loading: true, error: "" };
 
   useEffect(() => {
-    const onlyPhotos = photosOnly.current;
-    photosOnly.current = false;
     let active = true;
     let pending = false;
     const publish = (snapshot: DeliveryPhotoSnapshot | null, error = "", loading = false, denied = false) => {
       if (active) setState((previous) => ({ key, snapshot, loading, error,
         authBlocked: denied || (!snapshot && previous.key === key && Boolean(previous.authBlocked)) }));
     };
-    const load = async (force = false) => {
+    const load = async (next: typeof request) => {
       if (!active || pending) return;
       const cached = readDeliveryPhotoSnapshot(key);
-      pending = force || !cached || Date.now() - cached.refreshedAt >= FRESH_MS;
-      queueMicrotask(() => publish(cached, "", pending));
+      const fresh = cached && Date.now() - cached.refreshedAt < FRESH_MS;
+      pending = !!next || !fresh;
+      queueMicrotask(() => { if (active) publish(readDeliveryPhotoSnapshot(key), "", pending); });
       if (!pending) return;
       const generation = beginDeliveryPhotoRead(key);
       try {
-        const [route, day, today] = await Promise.all([onlyPhotos && cached ? cached.route : deliveryPhotoRepository.getRoute(), onlyPhotos && cached ? cached.day : deliveryPhotoRepository.getDay(), deliveryPhotoRepository.listToday(cached?.today ?? null)]);
+        // Always revalidate other employees' photos on return. Only reuse the driver's
+        // plan during gallery polling or within the ordinary one-minute freshness window.
+        const plan = next?.photos && (gallery.current || fresh) && cached;
+        const [route, day, today] = await Promise.all([plan ? plan.route : deliveryPhotoRepository.getRoute(), plan ? plan.day : deliveryPhotoRepository.getDay(), deliveryPhotoRepository.listToday(cached?.today ?? null)]);
         if (!active) return;
         if (day.deliveryDateKey !== today.deliveryDateKey || day.deliveryDateKey !== dateKey || dateKey !== deliveryPhotoDateKey()) throw new Error("Delivery photo date changed.");
-        publish(commitDeliveryPhotoRead(key, generation, { route, day, today, refreshedAt: onlyPhotos && cached ? cached.refreshedAt : Date.now() }));
+        publish(commitDeliveryPhotoRead(key, generation, { route, day, today, refreshedAt: plan ? plan.refreshedAt : Date.now() }));
       } catch (error) {
         if (!active) return;
         const auth = deliveryPhotoErrorKind(error) === "auth";
@@ -55,12 +61,12 @@ export function useDeliveryPhotoData(session: AuthenticatedSession, galleryOpen 
           : "최신 정보를 불러오지 못했습니다.", false, auth);
       } finally { pending = false; }
     };
-    const resume = () => {
+    const resume = (event?: Event) => {
       if (document.visibilityState !== "visible" || navigator.onLine === false) return;
-      if (dateKey !== deliveryPhotoDateKey()) setAttempt((value) => value + 1);
-      else if (!gallery.current) void load();
+      if (dateKey !== deliveryPhotoDateKey()) refresh();
+      else if (!gallery.current) void load(event?.type === "online" ? { photos: true } : null);
     };
-    void load(attempt > 0);
+    void load(request);
     window.addEventListener("focus", resume);
     window.addEventListener("online", resume);
     document.addEventListener("visibilitychange", resume);
@@ -75,15 +81,7 @@ export function useDeliveryPhotoData(session: AuthenticatedSession, galleryOpen 
       document.removeEventListener("visibilitychange", resume);
       document.removeEventListener("resume", resume);
     };
-  }, [key, dateKey, attempt]);
-
-  const refresh = useCallback(() => { photosOnly.current = false; setAttempt(value => value + 1); }, []);
-  const refreshPhotos = useCallback(() => { photosOnly.current = true; setAttempt(value => value + 1); }, []);
-  const wasGallery = useRef(galleryOpen);
-  useEffect(() => {
-    if (wasGallery.current && !galleryOpen) refresh();
-    wasGallery.current = galleryOpen;
-  }, [galleryOpen, refresh]);
+  }, [key, dateKey, request, refresh]);
   const accept = useCallback((update: (current: DeliveryPhotoSnapshot) => DeliveryPhotoSnapshot) => {
     const snapshot = acceptDeliveryPhotoWrite(key, update);
     if (snapshot) setState({ key, snapshot, loading: false, error: "" });

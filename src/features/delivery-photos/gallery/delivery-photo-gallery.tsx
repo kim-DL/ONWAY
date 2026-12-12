@@ -76,7 +76,7 @@ function GalleryWindow({ session, catalog, data, today, anchors }: Omit<Props, "
   }, [anchors, today, yesterday]);
   const match = data.snapshot?.today.deliveryDateKey === today ? data.snapshot.today : null;
   // A complete workspace list serves today immediately. A missing/partial workspace has a read-only fallback.
-  const needToday = !match || match.truncated;
+  const needToday = match ? match.truncated : !data.loading;
   const paged = useGalleryDay(session, today, today, needToday, revision, deny);
   const previous = useGalleryDay(session, today, yesterday, true, revision, deny);
   const current = useMemo<GalleryDay>(() => {
@@ -92,14 +92,14 @@ function GalleryWindow({ session, catalog, data, today, anchors }: Omit<Props, "
     (catalog.status === "loading" ? "업체명 확인 중" : "업체명 확인 불가"), [names, catalog.status]);
   const groups = useMemo(() => {
     const result = new Map<string, DeliveryPhotoMetadata[]>();
-    const photos = days.flatMap((day) => day.photos).sort((a, b) =>
+    const photos = [...current.photos, ...previous.photos].sort((a, b) =>
       b.deliveryDateKey.localeCompare(a.deliveryDateKey) || b.createdAt.localeCompare(a.createdAt) || b.photoId.localeCompare(a.photoId));
     for (const photo of photos) {
       const row = result.get(photo.createdByEmployeeId);
       if (row) row.push(photo); else result.set(photo.createdByEmployeeId, [photo]);
     }
     return result;
-  }, [days]);
+  }, [current.photos, previous.photos]);
   const [order, setOrder] = useState<string[]>([]);
   const rows = useMemo(() => {
     const kept = order.filter((id) => groups.has(id));
@@ -131,7 +131,7 @@ function GalleryWindow({ session, catalog, data, today, anchors }: Omit<Props, "
     </div>
     {finding && <GalleryCustomer session={session} today={today} yesterday={yesterday} days={days} pool={pool}
       customers={catalog.customers} status={catalog.status} retryCatalog={catalog.retry} onClose={() => setFinding(false)} sync={data.accept}
-      revision={revision + (data.snapshot?.refreshedAt ?? 0)} refresh={refresh} onDenied={deny} />}
+      revision={revision} refresh={refresh} onDenied={deny} />}
     {showViewer && <DeliveryPhotoHistoryLoader key={viewer.photo.photoId}
       customer={{ name: caption(viewer.photo), customerId: viewer.photo.customerId }} session={session}
       inspection={viewer} onClose={() => setViewer(null)} />}

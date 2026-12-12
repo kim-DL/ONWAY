@@ -36,8 +36,8 @@ export function isDeliveryPhotoManagedPath(path: string) {
   return /^delivery-photos\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\/attempts\/[0-9a-f-]{36}\/(?:evidence|thumbnail)\.webp$/.test(path);
 }
 
-export function deliveryPhotoFromDocument(data: DocumentData): StoredDeliveryPhoto {
-  const parsed = deliveryPhotoSchema.parse({
+function parseDeliveryPhotoDocument(data: DocumentData): DeliveryPhoto {
+  return deliveryPhotoSchema.parse({
     ...data,
     createdAt: data.createdAt instanceof Timestamp ? data.createdAt.toDate().toISOString() : data.createdAt,
     expiresAt: data.expiresAt instanceof Timestamp ? data.expiresAt.toDate().toISOString() : data.expiresAt,
@@ -49,31 +49,45 @@ export function deliveryPhotoFromDocument(data: DocumentData): StoredDeliveryPho
       },
     } : {}),
   });
-  const { createdAt, expiresAt, cleanupAfter, deletion, ...rest } = parsed;
+}
+
+export function deliveryPhotoFromDocument(data: DocumentData): StoredDeliveryPhoto {
+  const { createdAt, expiresAt, cleanupAfter, deletion, ...rest } = parseDeliveryPhotoDocument(data);
   const stored: StoredDeliveryPhoto = {
     ...rest,
-    createdAt: Timestamp.fromDate(new Date(parsed.createdAt)),
-    expiresAt: Timestamp.fromDate(new Date(parsed.expiresAt)),
+    createdAt: Timestamp.fromDate(new Date(createdAt)),
+    expiresAt: Timestamp.fromDate(new Date(expiresAt)),
   };
   if (cleanupAfter !== undefined) {
     stored.cleanupAfter = cleanupAfter === null ? null : Timestamp.fromDate(new Date(cleanupAfter));
   }
   if (deletion) stored.deletion = { ...deletion, deletedAt: Timestamp.fromDate(new Date(deletion.deletedAt)) };
-  void createdAt;
-  void expiresAt;
   return stored;
 }
 
-export function deliveryPhotoMetadata(photo: StoredDeliveryPhoto): DeliveryPhotoMetadata {
+// Listings already have ISO dates after validation. Avoid reconstructing Firestore
+// timestamps for every record just to serialize them again.
+export function listedDeliveryPhoto(data: DocumentData, nowMillis: number, dateKey?: string): DeliveryPhotoMetadata | null {
+  const photo = parseDeliveryPhotoDocument(data);
+  if (photo.status !== "active" || (dateKey && photo.deliveryDateKey !== dateKey)) return null;
+  const expiresAt = Date.parse(photo.expiresAt);
+  if (!Number.isFinite(expiresAt) || expiresAt <= nowMillis) return null;
+  // Preserve the millisecond precision of the stored-photo path for legacy ISO fields.
+  if (!(data.createdAt instanceof Timestamp)) photo.createdAt = new Date(photo.createdAt).toISOString();
+  if (!(data.expiresAt instanceof Timestamp)) photo.expiresAt = new Date(expiresAt).toISOString();
+  return deliveryPhotoMetadata(photo);
+}
+
+export function deliveryPhotoMetadata(photo: StoredDeliveryPhoto | DeliveryPhoto): DeliveryPhotoMetadata {
   return {
     photoId: photo.photoId,
     customerId: photo.customerId,
     deliveryDateKey: photo.deliveryDateKey,
     source: photo.source,
-    createdAt: photo.createdAt.toDate().toISOString(),
+    createdAt: typeof photo.createdAt === "string" ? photo.createdAt : photo.createdAt.toDate().toISOString(),
     createdByEmployeeId: photo.createdByEmployeeId,
     createdByName: photo.createdByName,
-    expiresAt: photo.expiresAt.toDate().toISOString(),
+    expiresAt: typeof photo.expiresAt === "string" ? photo.expiresAt : photo.expiresAt.toDate().toISOString(),
     thumbnail: { width: photo.thumbnail.width, height: photo.thumbnail.height },
   };
 }

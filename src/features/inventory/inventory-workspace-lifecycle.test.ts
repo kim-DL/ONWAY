@@ -2,7 +2,7 @@ import { isValidElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthenticatedSession } from "@/features/auth/auth-context";
 import { inventoryLocationMap, type InventoryContext, type InventoryProduct } from "@/domain/inventory";
-import { clearInventoryWorkspaceSnapshot, getInventoryWorkspaceSession, updateInventoryWorkspaceUi } from "./inventory-workspace-snapshot";
+import { clearInventoryWorkspaceSnapshot, getInventoryWorkspaceSession, subscribeInventoryCatalog, updateInventoryWorkspaceUi } from "./inventory-workspace-snapshot";
 import { reportInventoryAccessFailure } from "./inventory-access-boundary";
 import { SearchField } from "@/components/ui/search-field";
 
@@ -197,7 +197,7 @@ describe("inventory in-memory draft lifecycle", () => {
     secondCleanup();
   });
 
-  it("queues one settings reread when its forced refresh joins a pending catalog load", async () => {
+  it.each([false, true])("queues one settings reread when joining a pending catalog load (reconnect: %s)", async (reconnect) => {
     const product = { productId: "old", name: "이전 품목", unitLabel: "봉", status: "active", revision: 1, stockRevision: 1,
       createdAt: "2026-09-06T00:00:00Z", defaultLocationId: "refrigerated", quantityByLocation: inventoryLocationMap(0),
       nearestExpiryByLocation: inventoryLocationMap(null), lastCountByLocation: inventoryLocationMap(null) } as InventoryProduct;
@@ -213,11 +213,61 @@ describe("inventory in-memory draft lifecycle", () => {
     (settings.onSaved as () => void)(); firstCleanup();
     render(); const secondCleanup = harness.effects[0]!() as () => void; await settle();
     expect(harness.list).toHaveBeenCalledOnce();
+    if (reconnect) {
+      Object.assign(navigator, { onLine: false }); windowEvents.get("offline")!();
+      Object.assign(navigator, { onLine: true }); windowEvents.get("online")!();
+    }
     finish([product]); await settle(); await settle();
     expect(harness.list).toHaveBeenCalledTimes(2);
     expect(harness.context).toHaveBeenCalledTimes(2);
     expect(catalog()?.products).toEqual([]); expect(card(product.productId)).toBeNull();
     expect(isLoading()).toBe(false); secondCleanup();
+  });
+
+  it("publishes each page once when the context is ready, including the final 1,000 products", async () => {
+    const products = Array.from({ length: 1_000 }, (_, index) => ({ productId: String(index), status: "active" } as InventoryProduct));
+    let finish!: () => void;
+    harness.list.mockImplementationOnce((push: (rows: InventoryProduct[], state: { pageCount: number; complete: boolean }) => void) =>
+      new Promise<InventoryProduct[]>(resolve => {
+        finish = () => {
+          for (let pageCount = 1; pageCount <= 10; pageCount++) {
+            push(products.slice(0, pageCount * 100), { pageCount, complete: pageCount === 10 });
+          }
+          resolve(products);
+        };
+      }));
+    render();
+    const namespace = "employee-1:1:1";
+    const publications: number[] = [];
+    const unsubscribe = subscribeInventoryCatalog(namespace, snapshot => publications.push(snapshot.products.length));
+    const reconcile = vi.spyOn(getInventoryWorkspaceSession(namespace).reconciler, "reconcile");
+    const cleanup = harness.effects[0]!() as () => void;
+    await settle();
+    finish(); await settle();
+    expect(publications).toEqual([100, 200, 300, 400, 500, 600, 700, 800, 900, 1_000]);
+    expect(reconcile).toHaveBeenCalledTimes(10);
+    expect(catalog()?.freshness).toBe("fresh");
+    cleanup(); unsubscribe(); reconcile.mockRestore();
+  });
+
+  it("locates a confirmed edit once in a 1,000 item catalog without another list read", async () => {
+    let idReads = 0;
+    const products = Array.from({ length: 1_000 }, (_, index) => ({
+      get productId() { idReads++; return String(index); },
+      name: String(index), status: "active", revision: 1, stockRevision: 1,
+    } as InventoryProduct));
+    harness.list.mockResolvedValueOnce(products);
+    const cleanup = await openEditor();
+    const editor = find(render(), (type) => typeof type === "function" && type.name === "InventoryProductEditor")!;
+    const saved = { ...products[999]!, revision: 2 };
+    idReads = 0;
+    (editor.onSaved as (product: InventoryProduct) => void)(saved);
+    expect(idReads).toBeLessThanOrEqual(products.length);
+    expect(catalog()?.products[999]).toBe(saved);
+    expect(catalog()?.products[0]).toBe(products[0]);
+    expect(products[999]?.revision).toBe(1);
+    expect(harness.list).toHaveBeenCalledOnce();
+    cleanup();
   });
 
   it("does not restore an old private response after the permission namespace changes", async () => {
@@ -566,6 +616,26 @@ describe("inventory in-memory draft lifecycle", () => {
     expect(harness.context).toHaveBeenCalledTimes(2); // cold and one return
     expect(harness.list).toHaveBeenCalledTimes(2);
     stopCalendar(); stopCatalog(); now.mockRestore();
+  });
+
+  it("keeps the new Korean day's context when yesterday's last catalog page arrives late", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T14:59:45Z"));
+    const tomorrow = { ...context, today: "2026-09-14" };
+    harness.context.mockResolvedValueOnce(context).mockResolvedValueOnce(tomorrow);
+    let finish!: (rows: InventoryProduct[]) => void;
+    harness.list.mockImplementationOnce((push: (rows: InventoryProduct[], progress: { pageCount: number; complete: boolean }) => void) => {
+      push([], { pageCount: 1, complete: false });
+      return new Promise<InventoryProduct[]>(resolve => { finish = resolve; });
+    });
+    render(); const stopCatalog = harness.effects[0]!() as () => void; await settle();
+    render(); const stopCalendar = harness.effects[1]!() as () => void; await settle();
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(catalog()?.context?.today).toBe(tomorrow.today);
+    finish([]); await settle();
+    expect(catalog()).toMatchObject({ context: tomorrow, observedDate: tomorrow.today, freshness: "fresh" });
+    expect(harness.context).toHaveBeenCalledTimes(2);
+    stopCalendar(); stopCatalog();
   });
 
   it("coalesces focus, visibility, and online bursts after one stale refresh", async () => {

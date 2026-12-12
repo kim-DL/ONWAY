@@ -79,7 +79,12 @@ describe("inventory callable boundary", () => {
   it("publishes each accumulated page without adding requests", async () => {
     mock.invoke.mockResolvedValueOnce({ data: { products: [product()], nextCursor: "product-1" } }).mockResolvedValueOnce({ data: { products: [product("product-2")], nextCursor: null } });
     const progress: Array<{ ids: string[]; pageCount: number; complete: boolean }> = [];
-    const rows = await inventoryRepository.list((products, state) => progress.push({ ids: products.map((item) => item.productId), ...state }));
+    let lastPage: InventoryProduct[] | undefined;
+    const rows = await inventoryRepository.list((products, state) => {
+      if (state.complete) lastPage = products;
+      progress.push({ ids: products.map((item) => item.productId), ...state });
+    });
+    expect(rows).toBe(lastPage);
     expect(progress).toEqual([
       { ids: ["product-1"], pageCount: 1, complete: false },
       { ids: ["product-1", "product-2"], pageCount: 2, complete: true },
