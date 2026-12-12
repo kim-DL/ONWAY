@@ -3,9 +3,7 @@
   flex: none;
   min-width: 0;
   padding-bottom: max(18px, env(safe-area-inset-bottom));
-  border-top: 1px solid #e5ebf1;
-  background: white;
-  box-shadow: 0 -8px 24px #2746630a;
+  border-top: 1px solid rgb(94 130 173 / .18);
   letter-spacing: -.025em;
   touch-action: pan-x pinch-zoom;
 }
@@ -17,21 +15,21 @@
   width: 100%;
   min-height: 52px;
   padding: 0 var(--shelf-inset);
-  color: #192434;
+  color: #192940;
   letter-spacing: inherit;
   border: 0;
   background: none;
 }
 
 .heading strong { font-size: 1.25rem; font-weight: 755; }
-.heading small { font-size: .875rem; color: #607086; font-weight: 540; }
+.heading small { font-size: .875rem; color: #485f7a; font-weight: 540; }
 .heading span {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   margin-left: auto;
   font-size: .90625rem;
-  color: #1b64da;
+  color: #1551bf;
   font-weight: 620;
 }
 
