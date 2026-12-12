@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PHASE3_TEST_PINS } from "../../scripts/fixtures/phase3-auth";
 
+const customerHomeHeading = process.env.NEXT_PUBLIC_ENABLE_DELIVERY_PHOTOS === "true"
+  ? /^납품사진$/u : /거래처 정보를.*한눈에/u;
+
 async function submitPin(page: Page) {
   await page.getByLabel("직원 PIN", { exact: true }).fill(PHASE3_TEST_PINS.delivery);
   await page.getByRole("button", { name: "급식길 시작하기" }).click();
@@ -22,7 +25,7 @@ test("service failure is not reported as a bad PIN and a retry succeeds", async 
   await expect(page.getByLabel("직원 PIN", { exact: true })).toHaveValue("");
   await page.unroute("**/employeeLogin");
   await submitPin(page);
-  await expect(page.getByRole("heading", { name: /거래처 정보를.*한눈에/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: customerHomeHeading })).toBeVisible({ timeout: 30_000 });
 });
 
 test("failed custom-token exchange keeps the form and actionable error visible", async ({ page }) => {
@@ -54,7 +57,7 @@ test("failed custom-token exchange keeps the form and actionable error visible",
     await expect(page.getByLabel("직원 PIN", { exact: true })).toBeFocused();
     await page.unroute("**/accounts:signInWithCustomToken*");
     await submitPin(page);
-    await expect(page.getByRole("heading", { name: /거래처 정보를.*한눈에/ })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: customerHomeHeading })).toBeVisible({ timeout: 30_000 });
   } finally {
     release();
   }

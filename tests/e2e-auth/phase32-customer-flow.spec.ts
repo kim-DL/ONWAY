@@ -59,6 +59,18 @@ test.afterAll(async () => {
   await batch.commit();
 });
 
+const photos = process.env.NEXT_PUBLIC_ENABLE_DELIVERY_PHOTOS === "true";
+const workspace = photos ? "[data-delivery-photo-workspace]" : "[data-customer-workspace]";
+const results = photos ? '[data-photo-list="search"] li' : "[data-customer-card]";
+const homeTitle = photos ? /^납품사진$/ : /거래처 정보를.*한눈에/;
+const customerSearch = (page: Page) => page.getByRole("searchbox", { name: photos ? "납품사진 거래처 검색" : "거래처명 또는 초성 검색" });
+
+async function openCustomer(page: Page, name: string) {
+  if (!photos) return page.getByRole("button", { name: `${name} 상세 정보`, exact: true }).click();
+  await page.getByRole("button", { name: `${name} 사진 기록`, exact: true }).click();
+  if (name !== "폐업유통") await page.getByRole("button", { name: "거래처 상세정보", exact: true }).click();
+}
+
 async function login(page: Page, mockMap = true, openSearch = true) {
   if (mockMap) await page.addInitScript(installCustomerMapMock);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -66,7 +78,11 @@ async function login(page: Page, mockMap = true, openSearch = true) {
   await page.getByLabel("직원 PIN", { exact: true }).fill(PHASE3_TEST_PINS.delivery);
   await page.getByRole("button", { name: "급식길 시작하기" }).click();
   await chooseMode(page, "customer");
-  await expect(page.getByRole("heading", { name: /거래처 정보를.*한눈에/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: homeTitle })).toBeVisible();
+  if (photos) {
+    await expect(page.getByRole("button", { name: "최근 거래처", exact: true })).toBeVisible({ timeout: 20_000 });
+    return;
+  }
   await expect(page.getByRole("heading", { name: "최근 검색 거래처" })).toBeVisible();
   if (openSearch) await page.getByRole("button", { name: /이름으로 찾기/ }).click();
 }
@@ -88,31 +104,42 @@ test("name-only search shows all field information, map controls and private sel
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await login(page);
-  const search = page.getByRole("searchbox", { name: "거래처명 또는 초성 검색" });
-  await expect(page.locator("[data-customer-card]")).toHaveCount(0);
+  const search = customerSearch(page);
+  await expect(page.locator(results)).toHaveCount(0);
   for (const query of ["강은유통", "강은", "강 은"]) {
     await search.fill(query);
-    await expect(page.locator("[data-customer-card]")).toHaveCount(1);
+    await expect(page.locator(results)).toHaveCount(1);
   }
   await search.fill("ㄱㅇㅇㅌ");
-  await expect(page.locator("[data-customer-card]")).toHaveCount(2);
+  await expect(page.locator(results)).toHaveCount(2);
   for (const excluded of ["0012*", "010-0000-1234", "탄방동", "좌측 창고"]) {
     await search.fill(excluded);
-    await expect(page.getByText("등록된 거래처를 찾을 수 없습니다.")).toBeVisible();
+    await expect(page.getByText(photos ? "일치하는 거래처가 없습니다." : "등록된 거래처를 찾을 수 없습니다.")).toBeVisible();
   }
   await search.fill("강은");
-  const card = page.locator("[data-customer-card]");
-  for (const info of ["강은유통", "테스트 후면 창고 주소", "0012*", "건물 뒤편 좌측 창고", "가상담당 현장 담당자", "010-0000-1234", "정보변경"]) await expect(card).toContainText(info);
-  await expect(card).not.toContainText("탄방동");
-  await page.screenshot({ path: testInfo.outputPath("customer-search-card.png"), fullPage: true });
-  const phone = card.getByRole("link", { name: /전화/ });
+  const card = page.locator(results);
+  const dialog = page.getByRole("dialog", { name: "강은유통", exact: true });
+  if (photos) {
+    await expect(card).toContainText("탄방동");
+    await expect(card).toContainText("출입비번 0012*");
+    await expect(card).not.toContainText(/테스트 후면 창고 주소|테스트 공식 주소|010-0000/);
+    await expect(card.getByRole("button", { name: "강은유통 카메라 촬영" })).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath("customer-search-card.png"), fullPage: true });
+    await openCustomer(page, "강은유통");
+  }
+  const infoView = photos ? dialog : card;
+  for (const info of ["강은유통", "테스트 후면 창고 주소", "0012*", "건물 뒤편 좌측 창고", "가상담당 현장 담당자", "010-0000-1234", "정보변경"]) await expect(infoView).toContainText(info);
+  if (!photos) {
+    await expect(card).not.toContainText("탄방동");
+    await page.screenshot({ path: testInfo.outputPath("customer-search-card.png"), fullPage: true });
+  }
+  const phone = infoView.getByRole("link", { name: /전화/ }).first();
   await expect(phone).toHaveAttribute("href", "tel:01000001234");
   // Block OS navigation in this test only. The real React click handler still runs.
   await phone.evaluate((link) => link.addEventListener("click", (event) => event.preventDefault(), { once: true }));
   await phone.click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await card.getByRole("button", { name: "강은유통 상세 정보" }).click();
-  const dialog = page.getByRole("dialog", { name: "강은유통", exact: true });
+  await expect(page.getByRole("dialog")).toHaveCount(photos ? 1 : 0);
+  if (!photos) await openCustomer(page, "강은유통");
   const canvas = dialog.locator("[data-customer-map-canvas]");
   await expect(canvas).toHaveAttribute("data-mock-center", "36.35,127.38");
   await expect(canvas.locator("[data-mock-marker]")).toHaveCount(1);
@@ -137,9 +164,12 @@ test("name-only search shows all field information, map controls and private sel
   await expect(dialog).toHaveCount(0);
   await expect(search).toHaveValue("강은");
   await page.reload();
-  await expect(page.getByRole("heading", { name: /거래처 정보를.*한눈에/ })).toBeVisible();
-  await expect(search).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /이름으로 찾기/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: homeTitle })).toBeVisible();
+  if (photos) await expect(search).toHaveValue("");
+  else {
+    await expect(search).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /이름으로 찾기/ })).toBeVisible();
+  }
   await chooseMode(page, "delivery");
   await expect(page.getByRole("heading", { name: /학교를 찾고.*현장으로/ })).toBeVisible();
   expect(errors).toEqual([]);
@@ -147,20 +177,26 @@ test("name-only search shows all field information, map controls and private sel
 
 test("closed-customer actions confirm and missing coordinates never invent a map pin", async ({ page }, testInfo) => {
   await login(page);
-  const search = page.getByRole("searchbox", { name: "거래처명 또는 초성 검색" });
+  const search = customerSearch(page);
   await search.fill("폐업");
-  const card = page.locator("[data-customer-card]");
+  const card = page.locator(results);
+  if (photos) {
+    await expect(card).toContainText("영업 종료");
+    await expect(card.getByRole("button", { name: /카메라 촬영/ })).toHaveCount(0);
+    await openCustomer(page, "폐업유통");
+  }
   const confirmation = page.waitForEvent("dialog").then(async (prompt) => {
     expect(prompt.message()).toContain("폐업");
     await prompt.dismiss();
   });
-  await card.getByRole("link", { name: /전화/ }).click();
+  await (photos ? page.getByRole("dialog", { name: "폐업유통" }) : card).getByRole("link", { name: /전화/ }).first().click();
   await confirmation;
+  if (photos) await page.goBack();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await search.fill("위치없는");
   await expect(card).toContainText("없음");
   await expect(card.getByRole("link", { name: /전화/ })).toHaveCount(0);
-  await card.getByRole("button", { name: /상세 정보/ }).click();
+  await openCustomer(page, "위치없는유통");
   const detail = page.getByRole("dialog", { name: "위치없는유통" });
   await expect(detail).toContainText("실제 납품 위치가 등록되지 않았습니다.");
   await expect(detail.locator("[data-customer-map-canvas]")).toHaveCount(0);
@@ -177,7 +213,7 @@ test("map failure keeps access information, delivery address and telephone avail
   await page.route("**/dapi.kakao.com/**", (route) => route.abort());
   await login(page, false);
   await page.getByRole("searchbox").fill("강은");
-  await page.getByRole("button", { name: "강은유통 상세 정보" }).click();
+  await openCustomer(page, "강은유통");
   const detail = page.getByRole("dialog", { name: "강은유통" });
   await expect(detail.getByText(/지도 연결 설정이 필요합니다\.|지도를 불러오지 못했습니다\./)).toBeVisible({ timeout: 20_000 });
   for (const text of ["0012*", "건물 뒤편 좌측 창고", "테스트 후면 창고 주소"]) await expect(detail).toContainText(text);
@@ -187,7 +223,7 @@ test("map failure keeps access information, delivery address and telephone avail
 test("mobile network handoff preserves the current customer and explicit logout clears private state", async ({ page, context }) => {
   await login(page);
   await page.getByRole("searchbox").fill("강은");
-  await page.getByRole("button", { name: "강은유통 상세 정보" }).click();
+  await openCustomer(page, "강은유통");
   await expect(page.getByRole("dialog", { name: "강은유통" })).toBeVisible();
   await context.setOffline(true);
   await expect(page.getByRole("dialog", { name: "강은유통" })).toBeVisible();
@@ -201,45 +237,68 @@ test("mobile network handoff preserves the current customer and explicit logout 
   await page.getByRole("button", { name: "로그아웃", exact: true }).click();
   await page.getByRole("dialog", { name: "로그아웃할까요?" }).getByRole("button", { name: "로그아웃", exact: true }).click();
   await expect(page.getByRole("region", { name: "직원 PIN 로그인", exact: true })).toBeVisible();
-  await expect(page.locator("[data-customer-workspace]")).toHaveCount(0);
+  await expect(page.locator(workspace)).toHaveCount(0);
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("onnuriway:private:")).length)).toBe(0);
 });
 
 test("recent customers keep selected results within the ten-row limit, deduplicate, survive return and clear safely", async ({ page }, testInfo) => {
   await login(page, true, false);
-  await expect(page.getByRole("button", { name: "전체보기", exact: true })).toBeEnabled();
-  await expect(page.locator("[data-customer-workspace] [data-freshness]")).toHaveCount(0);
-  await expect(page.locator("[data-customer-card]")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /자주 찾는 거래처/ })).toBeVisible();
+  if (photos) {
+    await page.getByRole("button", { name: "최근 거래처", exact: true }).click();
+    await expect(page.getByText("최근 본 거래처가 없어요.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "전체 거래처 보기" })).toBeEnabled();
+  } else {
+    await expect(page.getByRole("button", { name: "전체보기", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: /자주 찾는 거래처/ })).toBeVisible();
+  }
+  await expect(page.locator(workspace).locator("[data-freshness]")).toHaveCount(0);
+  await expect(page.locator(results)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("customer-home-empty.png"), fullPage: true });
-  await page.getByRole("button", { name: /이름으로 찾기/ }).click();
-  const search = page.getByRole("searchbox", { name: "거래처명 또는 초성 검색" });
+  if (!photos) await page.getByRole("button", { name: /이름으로 찾기/ }).click();
+  const search = customerSearch(page);
   const names = ["강은유통", "가온유통", "폐업유통", "위치없는유통", "한빛상회", "푸른식품"];
   for (const name of names) {
     await search.fill(name);
-    await page.getByRole("button", { name: `${name} 상세 정보`, exact: true }).click();
+    await openCustomer(page, name);
     await expect(page.getByRole("dialog", { name, exact: true })).toBeVisible();
     await page.goBack();
     await expect(page.getByRole("dialog")).toHaveCount(0);
   }
   await search.fill("");
-  const recents = page.locator("[data-customer-recents]");
-  const rows = recents.getByRole("button", { name: /다시 열기/ });
+  const recents = page.locator(photos ? '[data-photo-list="recent"]' : "[data-customer-recents]");
+  const rows = recents.getByRole("button", { name: photos ? /사진 기록$/ : /다시 열기$/ });
+  const firstName = photos ? "푸른식품 사진 기록" : "푸른식품 다시 열기";
+  const otherName = photos ? "한빛상회 사진 기록" : "한빛상회 다시 열기";
   await expect(rows).toHaveCount(6);
-  await expect(rows.first()).toHaveAccessibleName("푸른식품 다시 열기");
-  await expect(rows.first()).toHaveAccessibleDescription("주소 미등록 출입비번 0012*");
+  await expect(rows.first()).toHaveAccessibleName(firstName);
+  await expect(rows.first()).toHaveAccessibleDescription(photos ? "행정동 미등록 · 출입비번 0012*" : "주소 미등록 출입비번 0012*");
   await expect(recents).toContainText("강은유통");
-  await expect(recents).toContainText("한빛상회 공식 주소");
-  await expect(recents).toContainText("주소 미등록");
-  await recents.getByRole("button", { name: "한빛상회 다시 열기" }).click();
+  if (photos) {
+    await expect(recents).not.toContainText("한빛상회 공식 주소");
+    await openCustomer(page, "한빛상회");
+  } else {
+    await expect(recents).toContainText("한빛상회 공식 주소");
+    await expect(recents).toContainText("주소 미등록");
+    await recents.getByRole("button", { name: otherName }).click();
+  }
   await expect(page.getByRole("dialog", { name: "한빛상회" })).toBeVisible();
   await page.goBack();
   await expect(rows).toHaveCount(6);
-  await expect(rows.first()).toHaveAccessibleName("한빛상회 다시 열기");
-  await expect(rows.first()).toHaveAccessibleDescription("한빛상회 공식 주소 출입비번 0012*");
+  if (photos) {
+    // The active capture list stays still, but a fresh search must promote the selected customer.
+    await expect(rows.first()).toHaveAccessibleName(firstName);
+    await search.fill("한빛상회");
+    await openCustomer(page, "한빛상회");
+    await expect(page.getByRole("dialog", { name: "한빛상회" })).toBeVisible();
+    await page.goBack();
+    await search.clear();
+    await expect(rows).toHaveCount(6);
+  }
+  await expect(rows.first()).toHaveAccessibleName(otherName);
+  await expect(rows.first()).toHaveAccessibleDescription(photos ? "행정동 미등록 · 출입비번 0012*" : "한빛상회 공식 주소 출입비번 0012*");
   await page.reload();
   await expect(rows).toHaveCount(6);
-  await expect(rows.first()).toHaveAccessibleName("한빛상회 다시 열기");
+  await expect(rows.first()).toHaveAccessibleName(otherName);
   await chooseMode(page, "delivery");
   await page.getByRole("navigation", { name: "주요 메뉴" }).getByRole("button", { name: "설정", exact: true }).click();
   await chooseMode(page, "customer");
@@ -248,26 +307,30 @@ test("recent customers keep selected results within the ten-row limit, deduplica
   for (const width of [320, 390, 768]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect((await new AxeBuilder({ page }).include("[data-customer-workspace]").analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({ page }).include(workspace).analyze()).violations).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath(`customer-home-recents-${width}.png`), fullPage: true });
   }
   const saved = await page.evaluate(() => JSON.stringify({ ...localStorage }));
   expect(saved).not.toMatch(/푸른식품|한빛상회|0012\*|010-0000|36\.35|탄방동/);
-  page.once("dialog", (dialog) => void dialog.dismiss());
-  await recents.getByRole("button", { name: "기록 지우기" }).click();
+  const clear = async (accept: boolean) => {
+    if (photos) await page.getByRole("button", { name: "납품처 관리", exact: true }).click();
+    const confirmation = page.waitForEvent("dialog").then(dialog => accept ? dialog.accept() : dialog.dismiss());
+    await page.getByRole("button", { name: "기록 지우기", exact: true }).click();
+    await confirmation;
+  };
+  await clear(false);
   await expect(rows).toHaveCount(6);
-  page.once("dialog", (dialog) => void dialog.accept());
-  await recents.getByRole("button", { name: "기록 지우기" }).click();
+  await clear(true);
   await expect(rows).toHaveCount(0);
-  await page.getByRole("button", { name: /이름으로 찾기/ }).click();
+  if (!photos) await page.getByRole("button", { name: /이름으로 찾기/ }).click();
   await search.fill("강은유통");
-  await expect(page.locator("[data-customer-card]")).toHaveCount(1);
+  await expect(page.locator(results)).toHaveCount(1);
 });
 
 test("active customer view disappears immediately when employee authorization is revoked", async ({ page }) => {
   await login(page);
   await page.getByRole("searchbox").fill("강은");
-  await page.getByRole("button", { name: "강은유통 상세 정보" }).click();
+  await openCustomer(page, "강은유통");
   await expect(page.locator("[data-customer-detail]")).toBeVisible();
   await db().doc("authz/uid-delivery").update({ active: false });
   try {
@@ -333,6 +396,7 @@ test("employee registers and edits from customer home with audit and a single gu
   const firstPng = await sharp({ create: { width: 120, height: 90, channels: 3, background: "#246b76" } }).png().toBuffer();
   const secondPng = await sharp({ create: { width: 160, height: 100, channels: 3, background: "#c68852" } }).png().toBuffer();
   try {
+    if (photos) await page.getByRole("button", { name: "납품처 관리", exact: true }).click();
     await page.getByRole("button", { name: "거래처 등록", exact: true }).click();
     let editor = page.getByRole("dialog", { name: "거래처 등록", exact: true });
     await editor.locator('input[name="name"]').fill("직원등록검증유통");

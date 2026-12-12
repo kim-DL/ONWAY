@@ -102,7 +102,7 @@ export function DeliveryPhotoWorkspace({ session, CustomerPanels, initialDetailI
     // Keep the list under the driver's finger still. New selections in search
     // can join recents without reordering the visible capture targets.
     setTab(currentTab);
-    if (!recents.recentCustomers.slice(0, 10).some((c) => c.customerId === id)) recents.rememberCustomer(id);
+    if (searching || currentTab !== "recent" || !recents.recentCustomers.slice(0, 10).some((c) => c.customerId === id)) recents.rememberCustomer(id);
   }
   const history = historyId ? byId.get(historyId) : undefined;
   const capture = (customer: Customer) => { setSaved(null); inputs.current?.openCamera(customer.customerId); };

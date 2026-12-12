@@ -3,6 +3,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { PHASE3_TEST_PINS } from "../../scripts/fixtures/phase3-auth";
 
+const customerHomeHeading = process.env.NEXT_PUBLIC_ENABLE_DELIVERY_PHOTOS === "true"
+  ? /^납품사진$/u : /거래처 정보를.*한눈에/u;
+
 async function setAuthzSessionVersion(uid: string, sessionVersion: number) {
   const response = await fetch(
     `http://127.0.0.1:8080/v1/projects/demo-onnuriway/databases/(default)/documents/authz/${uid}?updateMask.fieldPaths=sessionVersion`,
@@ -53,12 +56,12 @@ test("valid PIN persists through reopen and explicit logout clears the session",
   await expect(page.getByRole("region", { name: "직원 PIN 로그인", exact: true })).toBeVisible();
   await submitPin(page, PHASE3_TEST_PINS.delivery);
 
-  await expect(page.getByRole("heading", { name: /거래처 정보를.*한눈에/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: customerHomeHeading })).toBeVisible({ timeout: 15_000 });
 
   await page.close();
   const reopened = await context.newPage();
   await reopened.goto("/");
-  await expect(reopened.getByRole("heading", { name: /거래처 정보를.*한눈에/ })).toBeVisible({ timeout: 15_000 });
+  await expect(reopened.getByRole("heading", { name: customerHomeHeading })).toBeVisible({ timeout: 15_000 });
   await expect(reopened.getByRole("region", { name: "직원 PIN 로그인", exact: true })).toHaveCount(0);
 
   await reopened.evaluate(() => localStorage.setItem("onnuriway:private:e2e", "remove-me"));
@@ -111,7 +114,7 @@ test("disabled employee cannot sign in", async ({ page }) => {
 test("authz revocation invalidates an active session without waiting for token expiry", async ({ page }) => {
   await page.goto("/");
   await submitPin(page, PHASE3_TEST_PINS.salesA);
-  await expect(page.getByRole("heading", { name: /거래처 정보를.*한눈에/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: customerHomeHeading })).toBeVisible({ timeout: 15_000 });
 
   await setAuthzSessionVersion("uid-sales-a", 2);
   try {
