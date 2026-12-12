@@ -32,16 +32,15 @@ export function decodeDeliveryPhoto(input: z.infer<typeof createDeliveryPhotoInp
 }
 
 async function variant(input: Buffer, maxEdge: number, quality: number): Promise<ProcessedPhotoVariant> {
-  const buffer = await sharp(input, { limitInputPixels: MAX_PHOTO_INPUT_PIXELS, animated: false })
+  const { data: buffer, info } = await sharp(input, { limitInputPixels: MAX_PHOTO_INPUT_PIXELS, animated: false })
     .rotate()
     .resize({ width: maxEdge, height: maxEdge, fit: "inside", withoutEnlargement: true })
     .webp({ quality, effort: 5, smartSubsample: true })
-    .toBuffer();
-  const metadata = await sharp(buffer).metadata();
-  if (!metadata.width || !metadata.height || buffer.length > DELIVERY_PHOTO_MAX_BYTES || detectPhotoContentType(buffer) !== "image/webp") {
+    .toBuffer({ resolveWithObject: true });
+  if (info.format !== "webp" || !info.width || !info.height || buffer.length > DELIVERY_PHOTO_MAX_BYTES || detectPhotoContentType(buffer) !== "image/webp") {
     throw new InvalidPhotoError("처리된 사진 형식과 크기를 확인할 수 없습니다.");
   }
-  return { buffer, width: metadata.width, height: metadata.height, bytes: buffer.length };
+  return { buffer, width: info.width, height: info.height, bytes: buffer.length };
 }
 
 export async function processDeliveryPhoto(input: Buffer): Promise<ProcessedDeliveryPhoto> {

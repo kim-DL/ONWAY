@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Timestamp, type Firestore } from "firebase-admin/firestore";
+import { FieldPath, Timestamp, type Firestore } from "firebase-admin/firestore";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -73,7 +73,7 @@ function fixture() {
   type Snapshot = ReturnType<typeof snapshot>;
   type FakeQuery = {
     where(field: string, operator: string, boundary: unknown): FakeQuery;
-    orderBy(field: string, direction?: "asc" | "desc"): FakeQuery;
+    orderBy(field: string | FieldPath, direction?: "asc" | "desc"): FakeQuery;
     limit(limit: number): FakeQuery;
     startAfter(doc: Snapshot): FakeQuery;
     get(): Promise<{ docs: Snapshot[]; size: number }>;
@@ -86,9 +86,10 @@ function fixture() {
     update(reference: Ref, value: Value): void;
     delete(reference: Ref): void;
   };
-  const makeQuery = (path: string, filters: Array<[string, string, unknown]> = [], order?: [string, "asc" | "desc"], maximum = Number.POSITIVE_INFINITY, after?: string): FakeQuery => ({
+  type Order = [string | FieldPath, "asc" | "desc"];
+  const makeQuery = (path: string, filters: Array<[string, string, unknown]> = [], order: Order[] = [], maximum = Number.POSITIVE_INFINITY, after?: string): FakeQuery => ({
     where: (field: string, operator: string, boundary: unknown) => makeQuery(path, [...filters, [field, operator, boundary]], order, maximum),
-    orderBy: (field: string, direction: "asc" | "desc" = "asc") => makeQuery(path, filters, [field, direction], maximum),
+    orderBy: (field, direction = "asc") => makeQuery(path, filters, [...order, [field, direction]], maximum),
     limit: (limit: number) => makeQuery(path, filters, order, limit),
     startAfter: (doc) => makeQuery(path, filters, order, maximum, doc.id),
     get: async () => {
@@ -97,12 +98,21 @@ function fixture() {
         const comparison = compare(valueAt(value, field), boundary);
         return operator === "==" ? comparison === 0 : operator === ">=" ? comparison >= 0 : operator === "<=" ? comparison <= 0 : operator === "<" && comparison < 0;
       }));
-      if (order) entries.sort(([, left], [, right]) => compare(valueAt(left, order[0]), valueAt(right, order[0])) * (order[1] === "desc" ? -1 : 1));
+      if (order.length) entries.sort(([leftPath, left], [rightPath, right]) => {
+        for (const [field, direction] of order) {
+          const difference = field instanceof FieldPath
+            ? compare(leftPath, rightPath)
+            : compare(valueAt(left, field), valueAt(right, field));
+          if (difference) return direction === "desc" ? -difference : difference;
+        }
+        return 0;
+      });
       const offset = after ? entries.findIndex(([key]) => key === `${path}/${after}`) + 1 : 0;
       const docs = entries.slice(offset, offset + maximum).map(([key]) => snapshot(ref(key)));
       return { docs, size: docs.length };
     },
   });
+  const transactionReads: string[][] = [];
   let transactionQueue = Promise.resolve();
   let failAfterCommit: (() => boolean) | undefined;
   const db = {
@@ -111,9 +121,15 @@ function fixture() {
     runTransaction<T>(action: (transaction: FakeTransaction) => Promise<T>): Promise<T> {
       const run = transactionQueue.then(async () => {
         const writes: Array<() => void> = [];
+        const reads: string[] = [];
+        transactionReads.push(reads);
+        const read = (reference: Ref) => {
+          reads.push(reference.path);
+          return snapshot(reference);
+        };
         const transaction = {
-          get: async (reference: Ref) => snapshot(reference),
-          getAll: async (...references: Ref[]) => references.map(snapshot),
+          get: async (reference: Ref) => read(reference),
+          getAll: async (...references: Ref[]) => references.map(read),
           set: (reference: Ref, value: Value) => writes.push(() => data.set(reference.path, value)),
           create: (reference: Ref, value: Value) => writes.push(() => { if (data.has(reference.path)) throw new Error("exists"); data.set(reference.path, value); }),
           update: (reference: Ref, value: Value) => writes.push(() => applyUpdate(data.get(reference.path)!, value)),
@@ -180,7 +196,7 @@ function fixture() {
   };
   const service = new DeliveryPhotoService(db, storage, () => clock);
   return {
-    data, files, db, service, storage,
+    data, files, db, service, storage, transactionReads,
     setClock(value: Timestamp) { clock = value; },
     setStorage(value: DeliveryPhotoStorage) {
       (service as unknown as { storageInstance: DeliveryPhotoStorage }).storageInstance = value;
@@ -288,7 +304,20 @@ describe("delivery photo contracts and processing", () => {
     expect(() => decodeDeliveryPhoto({ ...upload(), fileBase64: "not-base64" })).toThrow();
   });
 
+  it("reports encoded dimensions for both rotated and resized WebP outputs", async () => {
+    const source = await sharp({ create: { width: 2880, height: 1440, channels: 3, background: "#5b8da8" } })
+      .withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    const { evidence, thumbnail } = await processDeliveryPhoto(source);
+    expect(evidence).toMatchObject({ width: 1280, height: 2560 });
+    expect(thumbnail).toMatchObject({ width: 320, height: 640 });
+    for (const output of [evidence, thumbnail]) {
+      expect(output.bytes).toBe(output.buffer.length);
+      expect(await sharp(output.buffer).metadata()).toMatchObject({ format: "webp", width: output.width, height: output.height });
+    }
+  });
+
   it("derives the authoritative Seoul date at the UTC boundary", () => {
+    expect(deliveryDateKeyInSeoul(new Date("2026-09-21T14:59:59.999Z"))).toBe("2026-09-21");
     expect(deliveryDateKeyInSeoul(new Date("2026-09-21T15:00:00.000Z"))).toBe("2026-09-22");
   });
 
@@ -389,6 +418,19 @@ describe("private delivery photo lifecycle", () => {
     const created = await state.service.create(upload(randomUUID(), "customer-a"), member, now);
     expect(created.createdByEmployeeId).toBe(member.employeeId);
     expect((await state.service.list({ scope: "customer", customerId: "customer-a", limit: 10 }, member, now)).photos).toHaveLength(1);
+  });
+
+  it("reads the employee once per transaction and rechecks it after upload and on replay", async () => {
+    const state = fixture();
+    const request = upload();
+    const path = `employees/${actor.employeeId}`;
+    state.data.get(path)!.displayName = "  테스트 담당  ";
+    const created = await state.service.create(request, actor, now);
+    expect(created.createdByName).toBe("테스트 담당");
+    expect(await state.service.create(request, actor, now)).toEqual(created);
+    expect(state.transactionReads.map((reads) => reads.filter((item) => item === path).length)).toEqual([1, 1, 1]);
+    state.data.get(path)!.displayName = "  ";
+    await expect(state.service.create(request, actor, now)).rejects.toMatchObject({ code: "failed-precondition" });
   });
 
   it("creates server-owned objects/metadata, replays once, lists aggregates, and relays bytes", async () => {
@@ -1036,6 +1078,41 @@ describe("private delivery photo lifecycle", () => {
     expect((await state.service.list(input, actor, now)).photos).toHaveLength(30);
     expect((await state.service.list({ ...input, deliveryDateKey: "2026-09-21" }, actor, now)).photos.map((photo) => photo.photoId)).toEqual([retained.photoId]);
     expect((await state.service.list({ ...input, deliveryDateKey: "2026-09-20" }, actor, now)).photos).toEqual([]);
+  });
+
+  it("returns the same public metadata in every listing and keeps the latest valid photo per customer", async () => {
+    const state = fixture();
+    const first = await state.service.create(upload(), actor, now);
+    const second = await state.service.create(upload(), actor, Timestamp.fromMillis(now.toMillis() + 1000));
+    const firstDoc = state.data.get(`companies/onnuri/deliveryPhotos/${first.photoId}`)!;
+    firstDoc.expiresAt = first.expiresAt.replace(".000Z", "Z");
+    const today = await state.service.list({ scope: "today" }, actor, now);
+    expect(today).toEqual({
+      scope: "today", deliveryDateKey: first.deliveryDateKey, truncated: false, photos: [second, first],
+      customers: [{ customerId: first.customerId, count: 2, latest: second }],
+    });
+    const gallery = { scope: "gallery" as const, deliveryDateKey: first.deliveryDateKey };
+    const customer = { scope: "customer" as const, customerId: first.customerId, limit: 30 };
+    for (const input of [gallery, customer]) {
+      expect(await state.service.list(input, actor, now)).toMatchObject({ photos: [second, first] });
+    }
+    firstDoc.createdAt = first.createdAt.replace(".000Z", "Z");
+    expect(await state.service.list(gallery, actor, now)).toMatchObject({ photos: expect.arrayContaining([first]) });
+    firstDoc.expiresAt = now;
+    expect(await state.service.list(gallery, actor, now)).toMatchObject({ photos: [second] });
+    const secondDoc = state.data.get(`companies/onnuri/deliveryPhotos/${second.photoId}`)!;
+    secondDoc.evidence = { ...secondDoc.evidence as Value, objectPath: "invalid" };
+    await expect(state.service.list(gallery, actor, now)).rejects.toMatchObject({ name: "ZodError" });
+  });
+
+  it("checks the gallery date before both version probes and paginated queries", async () => {
+    const state = fixture();
+    const gallery = { scope: "gallery" as const, deliveryDateKey: "2026-09-20" };
+    const cursor = { seconds: now.seconds, nanoseconds: 0, photoId: randomUUID() };
+    for (const input of [gallery, { ...gallery, checkVersion: true }, { ...gallery, checkVersion: true, cursor }]) {
+      await expect(state.service.list(input, actor, now)).rejects.toMatchObject({ code: "out-of-range" });
+    }
+    expect(await state.service.list({ ...gallery, deliveryDateKey: "2026-09-21" }, actor, now)).toMatchObject({ photos: [] });
   });
 
   it.each([101, 160, 500])("returns a bounded today aggregate for %i distinct customers", async (count) => {

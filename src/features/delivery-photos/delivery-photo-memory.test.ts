@@ -24,6 +24,25 @@ describe("delivery photo memory snapshot", () => {
     expect(commitDeliveryPhotoRead(key, generation, snapshot)?.refreshedAt).toBe(20);
   });
 
+  it("rejects old reads after a permission reset, even if the same key is reopened", () => {
+    const key = "employee-a:2026-09-23";
+    const oldRead = beginDeliveryPhotoRead(key);
+    clearDeliveryPhotoSnapshot(key);
+    const active = beginDeliveryPhotoRead(key);
+    expect(commitDeliveryPhotoRead(key, oldRead, snapshot)).toBeNull();
+    expect(commitDeliveryPhotoRead(key, active, snapshot)).toBe(snapshot);
+  });
+
+  it("keeps another employee's newly fetched change when an older request finishes last", () => {
+    const key = "employee-a:2026-09-23";
+    const first = beginDeliveryPhotoRead(key);
+    const second = beginDeliveryPhotoRead(key);
+    const updated = { ...snapshot, refreshedAt: 50 };
+    commitDeliveryPhotoRead(key, second, updated);
+    expect(commitDeliveryPhotoRead(key, first, snapshot)).toBe(updated);
+    expect(readDeliveryPhotoSnapshot(key)).toBe(updated);
+  });
+
   it("merges confirmed metadata by photo ID without double-counting a replay", () => {
     const photo = { photoId: "eb12d3e0-35f3-400e-9165-32938939afc8", customerId: "a", deliveryDateKey: "2026-09-23",
       source: "camera" as const, createdAt: "2026-09-23T01:18:00.000Z", createdByEmployeeId: "employee_1", createdByName: "등록자",
@@ -31,6 +50,8 @@ describe("delivery photo memory snapshot", () => {
     const once = mergeConfirmedDeliveryPhoto(snapshot, photo, "2026-09-23");
     const replay = mergeConfirmedDeliveryPhoto(once, photo, "2026-09-23");
     expect(once.today.photos).toEqual([photo]);
+    expect(once.refreshedAt).toBe(snapshot.refreshedAt);
+    expect(replay).toBe(once);
     expect(replay.today.customers).toEqual([{ customerId: "a", count: 1, latest: photo }]);
   });
 

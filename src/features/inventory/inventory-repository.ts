@@ -53,6 +53,7 @@ async function list(onProgress?: (products: contract.InventoryProduct[], progres
   const cursors = new Set<string>();
   let afterId: string | null = null;
   let pageCount = 0;
+  let rows: contract.InventoryProduct[] = [];
   do {
     const page: z.infer<typeof contract.inventoryListPageSchema> = await call("listInventoryProducts", { afterId, includeSummary: true, includePackaging: true }, contract.inventoryListPageSchema, assertCurrent);
     page.products.forEach((product) => products.set(product.productId, product));
@@ -60,10 +61,12 @@ async function list(onProgress?: (products: contract.InventoryProduct[], progres
     if (afterId && (cursors.has(afterId) || products.size >= 5_000)) throw new Error("Inventory pagination limit");
     if (afterId) cursors.add(afterId);
     pageCount += 1;
-    onProgress?.(Array.from(products.values()), { pageCount, complete: afterId === null });
+    // Each page is a distinct snapshot. Its final array is also the list result.
+    if (onProgress || !afterId) rows = Array.from(products.values());
+    onProgress?.(rows, { pageCount, complete: afterId === null });
     assertCurrent();
   } while (afterId);
-  return Array.from(products.values());
+  return rows;
 }
 export const inventoryRepository = {
   list,

@@ -116,13 +116,9 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
   }
   const currentReconciler = workspaceSession.reconciler;
   const applyProduct = useCallback((product: InventoryProduct, wasListed = false) => {
-    const current = workspaceSession.snapshot.catalog?.products.find(item => item.productId === product.productId);
-    if (wasListed && !current) return;
-    if (current && (current.stockRevision > product.stockRevision || current.revision > product.revision)) return;
-    if (!currentReconciler.record(sessionKey, product)) return;
-    const updated = updateInventorySnapshotProduct(sessionKey, product);
+    const updated = updateInventorySnapshotProduct(sessionKey, product, currentReconciler, wasListed);
     if (updated) setProducts(updated);
-  }, [sessionKey, workspaceSession, currentReconciler]);
+  }, [sessionKey, currentReconciler]);
   const closeEditor = () => setEditorOpen(false);
   const newLocation = location === "all" ? "refrigerated" : location;
   const assigned = context?.assignedLocations;
@@ -140,14 +136,13 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
   useEffect(() => {
     let cancelled = false;
     let pending = false;
-    let queuedAfterFlight = false;
     let queuedForce = false;
     let accessLost = false;
     const { coordinator, reconciler } = workspaceSession;
     const unsubscribeCatalog = subscribeInventoryCatalog(sessionKey, acceptCatalog);
     const revokeAccess = (cause: unknown) => {
       if (cancelled) return;
-      accessLost = true; queuedAfterFlight = false; queuedForce = false;
+      accessLost = true; queuedForce = false;
       discardInventoryWorkspaceCatalog(sessionKey); catalogReady.current = false;
       setContext(null); setProducts([]); setSelected(null); setEditorOpen(false); setSettingsOpen(false); setOptionsOpen(false);
       setQuery(""); setLocation("all"); setUrgentOnly(false); setShowInactive(false); setLimit(60);
@@ -162,7 +157,7 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
     // is no persistent cache or queued write, and an auth failure still clears it.
     const clear = () => {
       coordinator.invalidate();
-      if (pending) queuedAfterFlight = true;
+      if (pending) queuedForce = true;
       if (!cancelled) {
         if (catalogReady.current) {
           updateInventoryCatalogFreshness(sessionKey, "stale-error");
@@ -180,35 +175,40 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
         let acceptingProgress = true;
         let contextRequest: Promise<InventoryContext> | undefined;
         try {
-          const baselineCatalog = workspaceSession.snapshot.catalog;
-          const baselineProducts = baselineCatalog?.products ?? [];
-          let progressiveContext = baselineCatalog?.context ?? null;
-          let progressiveProducts: InventoryProduct[] | null = null;
-          let progressiveComplete = false;
-          const publishProgress = () => {
-            if (!acceptingProgress || !progressiveProducts || !requestIsCurrent()) return;
-            const mergedProducts = reconciler.reconcile(progressiveProducts, progressiveComplete ? [] : baselineProducts);
-            if (!mergedProducts) return;
-            commitInventoryCatalog(sessionKey, {
-              context: progressiveContext, products: mergedProducts, observedDate: inventoryKoreaDate(),
-              freshness: "refreshing", complete: coordinator.hasSuccessfulRead(),
+          const baseline = workspaceSession.snapshot.catalog;
+          const requestedDate = inventoryKoreaDate();
+          let nextContext: InventoryContext | null = null;
+          let partial = false;
+          const publish = (products: InventoryProduct[], fresh = false) => {
+            // A midnight calendar refresh can finish between catalog pages.
+            // Keep its paired day and settings even when the old list finishes last.
+            const current = workspaceSession.snapshot.catalog;
+            const { context, observedDate } = current && (!nextContext || current.context !== baseline?.context && current.observedDate !== requestedDate)
+              ? current : { context: nextContext, observedDate: requestedDate };
+            return commitInventoryCatalog(sessionKey, {
+              context, products, observedDate, freshness: fresh ? "fresh" : "refreshing",
+              complete: fresh || coordinator.hasSuccessfulRead(),
             }, reconciler);
           };
           contextRequest = loadContext(force);
-          const contextPromise = contextRequest.then((nextContext) => {
-            progressiveContext = nextContext; publishProgress(); return nextContext;
+          const contextPromise = contextRequest.then((value) => {
+            nextContext = value;
+            const current = workspaceSession.snapshot.catalog;
+            if (partial && current && acceptingProgress && requestIsCurrent()) publish(current.products);
           });
           const listPromise = inventoryRepository.list((nextProducts, progress) => {
-            progressiveProducts = nextProducts; progressiveComplete = progress.complete; publishProgress();
+            if (!acceptingProgress || !requestIsCurrent()) return;
+            partial = !progress.complete;
+            // Publish the last page below once, unless context is still pending.
+            if (!partial && nextContext) return;
+            const products = reconciler.reconcile(nextProducts, partial ? baseline?.products : undefined);
+            if (products) publish(products);
           }, () => acceptingProgress && requestIsCurrent());
-          const [nextContext, nextProducts] = await Promise.all([contextPromise, listPromise]);
-          const mergedProducts = reconciler.reconcile(nextProducts);
-          if (!mergedProducts) throw new Error("Inventory revalidation disposed");
-          const observedDate = inventoryKoreaDate();
-          if (!requestIsCurrent() || !commitInventoryCatalog(sessionKey, { context: nextContext, products: mergedProducts, observedDate, freshness: "fresh", complete: true }, reconciler)) {
+          const [, nextProducts] = await Promise.all([contextPromise, listPromise]);
+          const mergedProducts = requestIsCurrent() && reconciler.reconcile(nextProducts);
+          if (!mergedProducts || !publish(mergedProducts, true)) {
             throw new Error("Inventory revalidation superseded");
           }
-          return { nextContext, mergedProducts, observedDate };
         } finally {
           acceptingProgress = false;
           // A failed list must not lend its late context to the next catalog walk.
@@ -225,14 +225,13 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
       }
       setCalendarRefreshing(true);
       try {
-        const { nextContext, mergedProducts, observedDate } = await run.promise;
-        if (!cancelled && !accessLost && navigator.onLine) {
-          catalogReady.current = true;
-          acceptContext(nextContext); setProducts(workspaceSession.snapshot.catalog?.products ?? mergedProducts); setError(""); setCalendarObservedDate(observedDate); setCalendarError(""); setCalendarRefreshing(false);
-          setFreshness("fresh"); setCatalogComplete(true);
+        await run.promise;
+        // A remount can join just after the final subscription notification.
+        if (run.kind === "joined" && !cancelled && requestIsCurrent() && workspaceSession.snapshot.catalog) {
+          acceptCatalog(workspaceSession.snapshot.catalog);
         }
       } catch (cause) {
-        if (!cancelled) {
+        if (!cancelled && requestIsCurrent()) {
           if (isInventoryAccessFailure(cause)) revokeAccess(cause);
           if (catalogReady.current) {
             updateInventoryCatalogFreshness(sessionKey, "stale-error");
@@ -246,7 +245,6 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
         pending = false;
         if (!cancelled) { setLoading(false); setCalendarRefreshing(false); }
         if (queuedForce && !cancelled) { queuedForce = false; void load(true); }
-        else if (queuedAfterFlight && !cancelled) { queuedAfterFlight = false; void load(true); }
       }
     };
     // A cold mount already bypasses the TTL. A remount can join that read
@@ -261,7 +259,7 @@ export function InventoryWorkspace({ session, admin = false, onOpenAppSettings }
     window.addEventListener("online", onOnline); window.addEventListener("focus", firstVisible); window.addEventListener("offline", clear);
     document.addEventListener("visibilitychange", firstVisible);
     return () => { cancelled = true; unsubscribeCatalog(); unsubscribeAccess(); window.removeEventListener("online", onOnline); window.removeEventListener("focus", firstVisible); window.removeEventListener("offline", clear); document.removeEventListener("visibilitychange", firstVisible); };
-  }, [refreshKey, sessionKey, session.uid, acceptContext, acceptCatalog, workspaceSession, loadContext]);
+  }, [refreshKey, sessionKey, session.uid, acceptCatalog, workspaceSession, loadContext]);
   useEffect(() => {
     if (!hasCalendarContext || !calendarObservedDate) return;
     const watcher = watchInventoryCalendar({

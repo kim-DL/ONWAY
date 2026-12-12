@@ -28,6 +28,7 @@ import {
   type saveDeliveryPhotoRouteInputSchema,
   type DeliveryPhoto,
   type DeliveryPhotoDay,
+  type DeliveryPhotoMetadata,
   type DeliveryPhotoRoute,
 } from "./delivery-photo-contract.js";
 import { decodeDeliveryPhoto, processDeliveryPhoto } from "./delivery-photo-processor.js";
@@ -38,6 +39,7 @@ import {
   deliveryPhotoFromDocument,
   deliveryPhotoMetadata,
   deliveryPhotoPath,
+  listedDeliveryPhoto,
   GoogleDeliveryPhotoStorage,
   type DeliveryPhotoStorage,
   type InspectedDeliveryPhotoObject,
@@ -70,10 +72,12 @@ function fingerprint(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+const seoulDateFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
 export function deliveryDateKeyInSeoul(now: Date) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(now);
+  const parts = seoulDateFormatter.formatToParts(now);
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
   return `${values.year}-${values.month}-${values.day}`;
 }
@@ -411,15 +415,14 @@ export class DeliveryPhotoService {
     const uploadAttemptToken = randomUUID();
 
     const prepare = () => this.db.runTransaction(async (transaction) => {
-      await verifyCustomerTransactionActor(this.db, transaction, actor);
-      const [lock, customer, employee, rate] = await transaction.getAll(
+      const employee = await verifyCustomerTransactionActor(this.db, transaction, actor);
+      const [lock, customer, rate] = await transaction.getAll(
         lockRef,
         this.db.doc(`${CUSTOMER_COLLECTION_PATH}/${input.customerId}`),
-        this.db.doc(`employees/${actor.employeeId}`),
         this.db.doc(`deliveryPhotoUploadRates/${actor.uid}`),
       );
       activeCustomerOrThrow(customer!, input.customerId);
-      const employeeName = typeof employee!.get("displayName") === "string" ? employee!.get("displayName").trim() : "";
+      const employeeName = typeof employee?.displayName === "string" ? employee.displayName.trim() : "";
       if (!employeeName || employeeName.length > 120) throw new HttpsError("failed-precondition", "직원 이름을 확인할 수 없습니다.");
       if (lock!.exists) {
         const data = lock!.data()!;
@@ -595,11 +598,14 @@ export class DeliveryPhotoService {
   async list(input: z.infer<typeof listDeliveryPhotosInputSchema>, actor: CustomerActor, now = Timestamp.now()) {
     await this.verifyRead(actor);
     const today = deliveryDateKeyInSeoul(now.toDate());
+    const nowMillis = now.toMillis();
+    if (input.scope === "gallery" && input.deliveryDateKey !== today
+      && input.deliveryDateKey !== deliveryDateKeyInSeoul(new Date(nowMillis - 86_400_000))) {
+      throw new HttpsError("out-of-range", "갤러리의 등록일 범위가 바뀌었습니다.");
+    }
     let version: string | undefined;
     if (input.scope !== "customer" && input.checkVersion && !(input.scope === "gallery" && input.cursor)) {
       const date = input.scope === "today" ? today : input.deliveryDateKey;
-      const yesterday = deliveryDateKeyInSeoul(new Date(now.toMillis() - 86_400_000));
-      if (date !== today && date !== yesterday) throw new HttpsError("out-of-range", "갤러리의 등록일 범위가 바뀌었습니다.");
       // Within these two days records are immutable except for active -> deleted.
       // Both counters are monotone: physical expiry begins only after seven days.
       const query = this.db.collection(DELIVERY_PHOTO_PATH).where("deliveryDateKey", "==", date);
@@ -614,10 +620,6 @@ export class DeliveryPhotoService {
     }
     if (input.scope === "gallery") {
       const date = input.deliveryDateKey;
-      const yesterday = deliveryDateKeyInSeoul(new Date(now.toMillis() - 86_400_000));
-      if (date !== yesterday && date !== deliveryDateKeyInSeoul(now.toDate())) {
-        throw new HttpsError("out-of-range", "갤러리의 등록일 범위가 바뀌었습니다.");
-      }
       const collection = this.db.collection(DELIVERY_PHOTO_PATH);
       const start = Date.parse(`${date}T00:00:00+09:00`);
       const range = input.customerId
@@ -632,35 +634,34 @@ export class DeliveryPhotoService {
       const timestamp = last?.get("createdAt") as Timestamp | undefined;
       const nextCursor = docs.length > records.length && last && timestamp
         ? { seconds: timestamp.seconds, nanoseconds: timestamp.nanoseconds, photoId: last.id } : null;
-      const photos = records.map((doc) => deliveryPhotoFromDocument(doc.data())).filter((photo) =>
-        photo.deliveryDateKey === date && photo.status === "active" && photo.expiresAt.toMillis() > now.toMillis());
+      const photos = records.map((doc) => listedDeliveryPhoto(doc.data(), nowMillis, date)).filter((photo) => photo !== null);
       await this.verifyRead(actor);
       return listDeliveryPhotosResultSchema.parse({ scope: "gallery", deliveryDateKey: date, customerId: input.customerId ?? null,
-        ...(version && { version }), photos: photos.map(deliveryPhotoMetadata), nextCursor });
+        ...(version && { version }), photos, nextCursor });
     }
     if (input.scope === "today") {
-      const dateKey = deliveryDateKeyInSeoul(now.toDate());
       const snapshot = await this.db.collection(DELIVERY_PHOTO_PATH)
-        .where("deliveryDateKey", "==", dateKey).orderBy("createdAt", "desc").limit(501).get();
+        .where("deliveryDateKey", "==", today).orderBy("createdAt", "desc").limit(501).get();
       const truncated = snapshot.docs.length > 500;
-      const photos = snapshot.docs.slice(0, 500).map((doc) => deliveryPhotoFromDocument(doc.data()))
-        .filter((photo) => photo.status === "active" && photo.expiresAt.toMillis() > now.toMillis());
-      await this.verifyRead(actor);
-      const summaries = new Map<string, { customerId: string; count: number; latest: ReturnType<typeof deliveryPhotoMetadata> }>();
-      for (const photo of photos) {
-        const metadata = deliveryPhotoMetadata(photo);
+      const photos: DeliveryPhotoMetadata[] = [];
+      const summaries = new Map<string, { customerId: string; count: number; latest: DeliveryPhotoMetadata }>();
+      for (const doc of snapshot.docs.slice(0, 500)) {
+        const photo = listedDeliveryPhoto(doc.data(), nowMillis);
+        if (!photo) continue;
+        photos.push(photo);
         const current = summaries.get(photo.customerId);
         if (current) current.count += 1;
-        else summaries.set(photo.customerId, { customerId: photo.customerId, count: 1, latest: metadata });
+        else summaries.set(photo.customerId, { customerId: photo.customerId, count: 1, latest: photo });
       }
+      await this.verifyRead(actor);
       return listDeliveryPhotosResultSchema.parse({
-        scope: "today", deliveryDateKey: dateKey, truncated, ...(version && { version }),
-        photos: photos.map(deliveryPhotoMetadata), customers: [...summaries.values()],
+        scope: "today", deliveryDateKey: today, truncated, ...(version && { version }),
+        photos, customers: [...summaries.values()],
       });
     }
-    const from = Timestamp.fromMillis(now.toMillis() - DELIVERY_PHOTO_RETENTION_HOURS * 60 * 60 * 1000);
+    const from = Timestamp.fromMillis(nowMillis - DELIVERY_PHOTO_RETENTION_HOURS * 60 * 60 * 1000);
     const fromDateKey = deliveryDateKeyInSeoul(from.toDate());
-    if (input.deliveryDateKey && (input.deliveryDateKey < fromDateKey || input.deliveryDateKey > deliveryDateKeyInSeoul(now.toDate()))) {
+    if (input.deliveryDateKey && (input.deliveryDateKey < fromDateKey || input.deliveryDateKey > today)) {
       return listDeliveryPhotosResultSchema.parse({ scope: "customer", customerId: input.customerId, fromDateKey, photos: [] });
     }
     const start = input.deliveryDateKey ? Date.parse(`${input.deliveryDateKey}T00:00:00+09:00`) : from.toMillis();
@@ -669,19 +670,19 @@ export class DeliveryPhotoService {
     if (input.deliveryDateKey) range = range.where("createdAt", "<", Timestamp.fromMillis(start + 86_400_000));
     const query = range.orderBy("createdAt", "desc").limit(input.limit);
     let page = query;
-    const photos: StoredDeliveryPhoto[] = [];
+    const photos: DeliveryPhotoMetadata[] = [];
     while (photos.length < input.limit) {
       const { docs } = await page.get();
       for (const doc of docs) {
-        const photo = deliveryPhotoFromDocument(doc.data());
-        if (photo.status === "active" && photo.expiresAt.toMillis() > now.toMillis()) photos.push(photo);
+        const photo = listedDeliveryPhoto(doc.data(), nowMillis);
+        if (photo) photos.push(photo);
         if (photos.length === input.limit) break;
       }
       if (docs.length < input.limit) break;
       page = query.startAfter(docs[docs.length - 1]!);
     }
     await this.verifyRead(actor);
-    return listDeliveryPhotosResultSchema.parse({ scope: "customer", customerId: input.customerId, fromDateKey, photos: photos.map(deliveryPhotoMetadata) });
+    return listDeliveryPhotosResultSchema.parse({ scope: "customer", customerId: input.customerId, fromDateKey, photos });
   }
 
   /** Preserve legacy customer pagination, including cursors across deleted records. */

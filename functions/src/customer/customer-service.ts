@@ -198,15 +198,18 @@ export class CustomerService {
     const lockRef = this.db.doc(`requestLocks/customer-${input.requestId}`);
     return this.db.runTransaction(async (transaction) => {
       await verifyCustomerTransactionActor(this.db, transaction, actor);
-      const lock = await transaction.get(lockRef);
+      // Both references are known before the read. A retried creation may
+      // generate a different ID, so its receipt still selects the saved row.
+      const [lock, snapshot] = await transaction.getAll(lockRef, ref);
+      if (!lock || !snapshot) throw new Error("Incomplete customer transaction read");
       if (lock.exists) {
         const stored = lock.data();
         if (stored?.operation !== "saveCustomer" || stored.actorUid !== actor.uid || stored.requestFingerprint !== fingerprint) throw new CustomerRequestCollision();
-        const saved = await transaction.get(this.db.doc(`${CUSTOMER_COLLECTION_PATH}/${stored.customerId}`));
+        const saved = stored.customerId === customerId ? snapshot
+          : await transaction.get(this.db.doc(`${CUSTOMER_COLLECTION_PATH}/${stored.customerId}`));
         if (!saved.exists) throw new CustomerNotFound();
         return customerFromDocument(saved.data()!);
       }
-      const snapshot = await transaction.get(ref);
       if (input.customerId && !snapshot.exists) throw new CustomerNotFound();
       if (!input.customerId && snapshot.exists) throw new CustomerRequestCollision();
       const current = snapshot.exists ? customerFromDocument(snapshot.data()!) : null;

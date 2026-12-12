@@ -11,7 +11,7 @@ import { DeliveryPhotoHistoryLoader } from "../delivery-photo-history-loader";
 import type { DeliveryPhotoDeleteUpdate } from "../delivery-photo-delete-model";
 import { GalleryTrack, galleryDateLabel } from "./gallery-track";
 import type { GalleryThumbnails } from "./gallery-thumbnails";
-import { useGalleryDay, type GalleryDay } from "./use-gallery-day";
+import { useGalleryCustomerDay, type GalleryDay } from "./use-gallery-day";
 import styles from "./gallery.module.css";
 
 type CompareProps = {
@@ -23,13 +23,12 @@ function Comparison({ customer, session, today, yesterday, days, pool, revision,
   const [history, setHistory] = useState(false);
   const [viewer, setViewer] = useState<{ photo: DeliveryPhotoMetadata; origin: HTMLElement } | null>(null);
   const [retry, setRetry] = useState(0);
-  const current = useGalleryDay(session, today, today, true, revision + retry, onDenied, customer.customerId);
-  const previous = useGalleryDay(session, today, yesterday, true, revision + retry, onDenied, customer.customerId);
-  const sections = [current, previous].map((day, i) => ({ ...day, photos: day.loading && !day.photos.length
-    ? days[i]!.photos.filter((photo) => photo.customerId === customer.customerId) : day.photos }));
+  const current = useGalleryCustomerDay(session, today, today, days[0]!, revision + retry, onDenied, customer.customerId);
+  const previous = useGalleryCustomerDay(session, today, yesterday, days[1]!, revision + retry, onDenied, customer.customerId);
+  const sections = [current, previous];
   // The company request can find yesterday's first photo before the all-staff list reaches it.
   const [firstDay, setFirstDay] = useState<0 | 1 | null>(null);
-  const firstWithPhotos = sections[0]!.photos.length ? 0 : !current.loading && sections[1]!.photos.length ? 1 : null;
+  const firstWithPhotos = current.photos.length ? 0 : !current.loading && previous.photos.length ? 1 : null;
   if (firstDay === null && firstWithPhotos !== null) setFirstDay(firstWithPhotos);
   return <>
     {(firstDay === 1 ? [1, 0] : [0, 1]).map((index) => {

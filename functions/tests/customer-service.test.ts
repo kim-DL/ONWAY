@@ -23,14 +23,15 @@ function database(member: CustomerActor = actor) {
   ]);
   const doc = (path: string) => ({ path, id: path.split("/").at(-1) });
   const snapshot = (ref: { path: string }) => ({ exists: values.has(ref.path), data: () => values.get(ref.path) });
+  const reads: string[][] = [];
   const transaction = {
-    get: async (ref: { path: string }) => snapshot(ref),
-    getAll: async (...refs: Array<{ path: string }>) => refs.map(snapshot),
+    get: async (ref: { path: string }) => { reads.push([ref.path]); return snapshot(ref); },
+    getAll: async (...refs: Array<{ path: string }>) => { reads.push(refs.map(ref => ref.path)); return refs.map(snapshot); },
     set: (ref: { path: string }, value: Record<string, unknown>) => { values.set(ref.path, value); },
     create: (ref: { path: string }, value: Record<string, unknown>) => { if (values.has(ref.path)) throw new Error("already exists"); values.set(ref.path, value); },
   };
   const db = { doc, collection: (path: string) => ({ doc: () => doc(`${path}/created-customer`) }), runTransaction: async (operation: (tx: typeof transaction) => Promise<unknown>) => operation(transaction) };
-  return { values, db: db as unknown as Firestore };
+  return { values, reads, db: db as unknown as Firestore };
 }
 
 describe("customer trusted mutation contract", () => {
@@ -130,6 +131,20 @@ describe("customer atomic storage", () => {
     expect(await service.read("missing", actor, true)).toBeNull();
     fixture.values.get("authz/uid-admin")!.active = false;
     await expect(service.read(created.customerId, actor, true)).rejects.toMatchObject({ code: "permission-denied" });
+  });
+  it("uses one batch after authorization and replays a creation even when the generated id changes", async () => {
+    const fixture = database();
+    const service = new CustomerService(fixture.db);
+    const created = await service.save(input, actor);
+    expect(fixture.reads.map(batch => batch.length)).toEqual([2, 2]);
+    const savedPath = fixture.reads[1]![1]!;
+    const retried = new CustomerService({ ...fixture.db, collection: (path: string) => ({
+      doc: () => ({ path: `${path}/new-id`, id: "new-id" }),
+    }) } as unknown as Firestore);
+    const before = new Map(fixture.values);
+    expect(await retried.save(input, actor)).toEqual(created);
+    expect(fixture.reads.at(-1)).toEqual([savedPath]);
+    expect(fixture.values).toEqual(before);
   });
   it("uses canonical employee roles with a version-only authz document and rejects role changes without a version bump", async () => {
     const staff: CustomerActor = { ...actor, uid: "uid-staff", employeeId: "EMP-STAFF", isAdmin: false, roleScopes: ["delivery"] };
