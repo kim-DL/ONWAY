@@ -75,8 +75,32 @@ it("revalidates after reconnect even inside the freshness window and drops denie
   seed(0);
   repo.listToday.mockRejectedValueOnce("auth");
   useDeliveryPhotoData(session);
+  vi.stubGlobal("navigator", { onLine: false });
+  window.dispatchEvent(new Event("offline"));
+  vi.stubGlobal("navigator", { onLine: true });
   window.dispatchEvent(new Event("online"));
   await settle();
   expect(repo.listToday).toHaveBeenCalledExactlyOnceWith(today);
   expect(readDeliveryPhotoSnapshot(key)).toBeNull();
+});
+
+it("ignores duplicate focus and online signals until a real reconnection, including while hidden", async () => {
+  seed(0);
+  useDeliveryPhotoData(session);
+  window.dispatchEvent(new Event("focus"));
+  window.dispatchEvent(new Event("online"));
+  await settle();
+  expect(repo.listToday).not.toHaveBeenCalled();
+  Object.assign(document, { visibilityState: "hidden" });
+  vi.stubGlobal("navigator", { onLine: false });
+  window.dispatchEvent(new Event("offline"));
+  vi.stubGlobal("navigator", { onLine: true });
+  window.dispatchEvent(new Event("online"));
+  expect(repo.listToday).not.toHaveBeenCalled();
+  Object.assign(document, { visibilityState: "visible" });
+  document.dispatchEvent(new Event("visibilitychange"));
+  window.dispatchEvent(new Event("focus"));
+  await settle();
+  expect(repo.listToday).toHaveBeenCalledExactlyOnceWith(today);
+  expect(repo.getRoute).not.toHaveBeenCalled();
 });

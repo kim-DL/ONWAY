@@ -61,14 +61,19 @@ export function useDeliveryPhotoData(session: AuthenticatedSession, galleryOpen 
           : "최신 정보를 불러오지 못했습니다.", false, auth);
       } finally { pending = false; }
     };
-    const resume = (event?: Event) => {
-      if (document.visibilityState !== "visible" || navigator.onLine === false) return;
+    // Foreground events can arrive together. Only a real offline interval
+    // forces revalidation of a fresh snapshot, even if it ended while hidden.
+    let offline = navigator.onLine === false;
+    const resume = () => {
+      if (navigator.onLine === false) { offline = true; return; }
+      if (document.visibilityState !== "visible") return;
       if (dateKey !== deliveryPhotoDateKey()) refresh();
-      else if (!gallery.current) void load(event?.type === "online" ? { photos: true } : null);
+      else if (!gallery.current) void load(offline ? { photos: true } : null);
+      offline = false;
     };
     void load(request);
-    window.addEventListener("focus", resume);
-    window.addEventListener("online", resume);
+    const events = ["focus", "online", "offline"];
+    for (const event of events) window.addEventListener(event, resume);
     document.addEventListener("visibilitychange", resume);
     document.addEventListener("resume", resume);
     const midnight = Date.parse(`${dateKey}T00:00:00+09:00`) + 86_400_000;
@@ -76,8 +81,7 @@ export function useDeliveryPhotoData(session: AuthenticatedSession, galleryOpen 
     return () => {
       active = false;
       window.clearTimeout(rollover);
-      window.removeEventListener("focus", resume);
-      window.removeEventListener("online", resume);
+      for (const event of events) window.removeEventListener(event, resume);
       document.removeEventListener("visibilitychange", resume);
       document.removeEventListener("resume", resume);
     };
