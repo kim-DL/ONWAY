@@ -12,6 +12,12 @@ export const scanFieldLabels: Record<ScanField, string> = {
 };
 export const compactScanText = (text: string) => text.normalize("NFKC").replace(/\s/g, "").toLocaleLowerCase("ko");
 export const sameText = (a: string, b: string) => compactScanText(a) === compactScanText(b);
+export function printedExpiry(reading: LabelReading) {
+  if (reading.kind !== "single") return;
+  if (reading.expiry) return { ...reading.expiry, confirm: false };
+  const mark = reading.expiryMark;
+  if (mark?.kind === "stamp") return { value: mark.value, quote: mark.quote, confirm: !/까\s*지\s*$/u.test(mark.quote) };
+}
 export function labelSuggestions(reading: LabelReading, source: string, fields: RegionFields = "all"): Suggestion[] {
   if (reading.kind !== "single") return [];
   const result: Suggestion[] = [];
@@ -28,6 +34,9 @@ export function labelSuggestions(reading: LabelReading, source: string, fields: 
   if (pack) result.push({ field: "boxPackSize", value: String(pack.count), unit: pack.unit, evidence: pack.quote, source });
   if (fields === "package") return result.filter(item => item.field === "specification" || item.field === "boxPackSize");
   if (fields === "origin") return result.filter(item => item.field === "origin");
+  // A product photo may be from another delivery. Only suggest an explicit end date.
+  const date = printedExpiry(reading);
+  if (date && !date.confirm) result.push({ field: "expiry", value: date.value, evidence: date.quote, source });
   return result;
 }
 export function supplementSpecification(previous: Suggestion[], next: Suggestion): Suggestion {
@@ -76,7 +85,7 @@ export function needsPackChoice(s: Suggestion, current: string, touched: boolean
   return !touched && !!s.replaces && sameText(current, s.replaces) && !!printedInnerUnit(s);
 }
 export function autoFillAllowed(s: Suggestion, current: string, touched: boolean) {
-  return !touched && !printedInnerUnit(s) && (!current || (!!s.replaces && sameText(current, s.replaces))) && ["name", "origin", "specification", "expiry"].includes(s.field);
+  return !touched && !printedInnerUnit(s) && (!current || (!!s.replaces && sameText(current, s.replaces))) && ["name", "origin", "specification"].includes(s.field);
 }
 export function similarProducts(products: InventoryProduct[], name: string) {
   const key = compactScanText(name);

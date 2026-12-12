@@ -189,7 +189,7 @@ describe("compact inventory detail actions", () => {
   });
   it("defaults counting off with a visible reason and requires both mode and the trusted calendar", async () => {
     let tree = await load();
-    expect(button(tree, "수량 일치 확인")?.disabled).toBe(true); expect(text(tree)).toContain("실사 모드에서 사용");
+    expect(button(tree, "수량 일치 확인")?.disabled).toBe(true); expect(text(tree)).toContain("목록 옵션 → 재고조사");
     (button(tree, "수량 일치 확인")!.onClick as () => void)();
     expect(find(render(), (type) => typeof type === "function" && type.name === "InventoryCountForm")).toBeNull();
     tree = render(context, { countMode: true, calendarReady: false });

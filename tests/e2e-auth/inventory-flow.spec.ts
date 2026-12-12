@@ -783,6 +783,7 @@ test("360px list options keep readable row toggles and a persistent count-mode s
   await inactive.locator("..").click(); await expect(inactive).toBeChecked();
   await inactive.locator("..").click(); await expect(inactive).not.toBeChecked();
   await urgent.locator("..").click(); await expect(urgent).toBeChecked();
+  await countMode.uncheck();
   await countMode.locator("..").click(); await expect(countMode).toBeChecked();
   await capture(page, info, "inventory-list-options-360");
   await closeListOptions(sheet);
@@ -1129,7 +1130,10 @@ test("AI scan registration holds a different visual candidate and frees its phot
   await discard.click();
   await readFace(4);
   await expect(expiry).toHaveValue("");
+  await review.getByRole("button", { name: "같은 품목 · 후보 확인" }).click();
   await expect(expiry).toHaveValue("");
+  await review.getByRole("button", { name: "이번 입고 소비·유통기한 2031-08-01 확인" }).click();
+  await expect(expiry).toHaveValue("2031-08-01");
   await expect(origin).toHaveValue("브라질");
   await expect(review.getByText(/촬영 사진 3장/)).toBeVisible();
   await review.getByText(/촬영 사진 3장/).click();
@@ -1164,8 +1168,13 @@ test("AI scan registration keeps the packaging choice and saves without a photo 
   await draft.getByLabel("제품 앨범 사진").setInputFiles({ name: "product.jpg", mimeType: "image/jpeg", buffer: firstPhoto });
   await expect(draft.getByLabel(/품목명.*필수/)).toHaveValue("현장 봉지면");
   await expect(draft.getByRole("radio", { name: "국내산", exact: true })).toBeChecked();
-  await draft.getByLabel("유통기한 촬영 파일").setInputFiles({ name: "date.jpg", mimeType: "image/jpeg", buffer: replacementPhoto });
+  const datePicker = await chooseScanPhoto(page, draft, "유통기한만 촬영");
+  expect(await datePicker.element().getAttribute("aria-label")).toBe("유통기한 촬영 파일");
+  await datePicker.setFiles({ name: "date.jpg", mimeType: "image/jpeg", buffer: replacementPhoto });
   await expect(draft.getByLabel("첫 유통기한 날짜", { exact: true })).toHaveValue("2030-05-01");
+  await expect(draft.getByLabel("첫 유통기한 날짜", { exact: true })).toBeInViewport();
+  await expect(draft.getByRole("button", { name: "닫기", exact: true })).toBeInViewport();
+  await expect(draft.locator(".bottom-sheet")).toHaveJSProperty("scrollTop", 0);
   await expect(draft.getByRole("button", { name: "규격 선택하기", exact: true })).toBeVisible();
   const units = draft.getByRole("group", { name: "규격에 적용할 포장" });
   const single = units.getByRole("button", { name: "한 봉지 120 g" });
@@ -1246,7 +1255,7 @@ test("AI scan registration places the expiry camera beside the calendar and prot
   await expect(form.getByLabel(/품목명.*필수/)).toHaveValue("");
   await expect(form.getByRole("group", { name: "원산지", exact: true }).locator("input:checked")).toHaveCount(0);
   await scan();
-  await expect(form.getByText(/유통기한을 확인하지 못했어요/)).toBeVisible();
+  await expect(form.getByText("포장 밑면에 적힌 날짜를 찍어주세요.")).toBeVisible();
   await expect(date).toHaveValue("2028-02-16");
   await date.fill("2028-04-20");
   await scan();
@@ -1309,6 +1318,7 @@ test("AI scan registration matches a printed size, follows staff corrections and
   const small = scanResults.getByRole("button", { name: /750 g · 입고하기/ });
   const large = scanResults.getByRole("button", { name: /1\.2 kg · 입고하기/ });
   await expect(small).toBeVisible();
+  await expect(small).toBeInViewport();
   await expect(large).toHaveCount(0);
   await review.getByLabel("규격 직접입력").fill("1.2 kg");
   await expect(large).toBeVisible();
@@ -1620,6 +1630,7 @@ test.describe.configure({ mode: "serial" });
 test("PIN user registers a photographed product, receives/counts/issues stock, and replaces/removes its private photo", async ({ page }, info) => {
   const token = await login(page, PHASE3_TEST_PINS.delivery);
   let listOptions = await openListOptions(page);
+  await listOptions.getByRole("switch", { name: "재고조사 모드", exact: true }).uncheck();
   await expect(listOptions.getByRole("switch", { name: "재고조사 모드", exact: true })).not.toBeChecked();
   await closeListOptions(listOptions);
   let manufacturerListRequests = 0;
@@ -1736,7 +1747,7 @@ test("PIN user registers a photographed product, receives/counts/issues stock, a
   expect(hintGeometry.hint.top).toBeGreaterThan(hintGeometry.button.top + hintGeometry.button.height / 2);
   await verifyDetailActions(detail);
   await expect(detail.getByRole("button", { name: "수량 일치 확인", exact: true })).toBeDisabled();
-  await expect(detail.getByText("실사 모드에서 사용", { exact: true })).toBeVisible();
+  await expect(detail.getByText("목록 옵션 → 재고조사", { exact: true })).toBeVisible();
   await expect(detail.getByRole("group", { name: "상세 보관 장소", exact: true })).toHaveCount(0);
   await expect(detail.getByRole("combobox", { name: "상세 보관 장소", exact: true })).toHaveCount(0);
   await photoButton.click();
@@ -1799,6 +1810,14 @@ test("PIN user registers a photographed product, receives/counts/issues stock, a
   await page.setViewportSize({ width: 768, height: 900 });
   await capture(page, info, "count-768");
   await page.setViewportSize({ width: 360, height: 800 });
+  await count.getByRole("button", { name: "수량이 달라요" }).click();
+  await expect(count.getByRole("button", { name: "수량 일치 · 실사 완료" })).toHaveCount(0);
+  await count.getByRole("button", { name: /첫 입고 .*수량 조정/ }).click();
+  const mismatch = page.getByRole("dialog", { name: "수량 조정", exact: true });
+  await expect(mismatch.getByText(expiry.replaceAll("-", "."), { exact: true })).toBeVisible();
+  await expect(mismatch.getByRole("combobox", { name: "유통기한 선택" })).toHaveCount(0);
+  await mismatch.getByRole("button", { name: "취소", exact: true }).click();
+  await detail.getByRole("button", { name: "수량 일치 확인", exact: true }).click();
   await submitMutation(page, count, "수량 일치 · 실사 완료", "recordInventoryCount");
   // Successful count continues or returns to the list; reopen for the remaining
   // independent stock/lot/history assertions in this broad scenario.
@@ -2266,8 +2285,7 @@ test("all locations sum one product and require each location's count, with prog
     await captureInventoryList(page, info, "survey-day-long-name-360");
     await searchForLongName.fill("");
     let listOptions = await openListOptions(page);
-    await expect(listOptions.getByRole("switch", { name: "재고조사 모드", exact: true })).not.toBeChecked();
-    await listOptions.getByRole("switch", { name: "재고조사 모드", exact: true }).check();
+    await expect(listOptions.getByRole("switch", { name: "재고조사 모드", exact: true })).toBeChecked();
     await closeListOptions(listOptions);
     await card.click();
     let detail = page.getByRole("dialog", { name: fixtureName, exact: true });
@@ -2290,13 +2308,14 @@ test("all locations sum one product and require each location's count, with prog
     await expect(card).toHaveCount(1);
     await expect(article).toHaveAttribute("data-count-state", "pending");
     await expect(progress).toHaveJSProperty("value", initialComplete);
+    await expect(article.getByText(/냉장 마지막 확인/)).toBeVisible();
     await locations.getByRole("button", { name: "냉장", exact: true }).click();
     const refrigerated = page.getByRole("button", { name: `${fixtureName}, 5 봉, 상세 보기`, exact: true });
     await expect(page.locator("article").filter({ has: refrigerated })).toHaveAttribute("data-count-state", "done");
     await locations.getByRole("button", { name: "전체", exact: true }).click();
     await card.click();
     detail = page.getByRole("dialog", { name: fixtureName, exact: true });
-    await detail.getByRole("combobox", { name: "상세 보관 장소", exact: true }).selectOption("freezer1");
+    await expect(detail.getByRole("combobox", { name: "상세 보관 장소", exact: true })).toHaveValue("freezer1");
     await detail.getByRole("button", { name: "수량 일치 확인", exact: true }).click();
     const secondCount = page.getByRole("dialog", { name: "실물 수량 확인", exact: true });
     await expectReadOnlyCount(secondCount, 1);
@@ -2332,6 +2351,7 @@ test("all locations sum one product and require each location's count, with prog
     await chooseMode(page, "inventory");
     await expect(card).toHaveCount(1);
     await page.waitForTimeout(150);
+    await expect(page.getByText("재고조사 ON", { exact: true })).toHaveCount(0);
     expect(warmContextRequests).toBe(0);
     page.off("request", countWarmContext);
 
@@ -2346,6 +2366,7 @@ test("all locations sum one product and require each location's count, with prog
     await expect(page.getByRole("progressbar")).toHaveCount(0);
     await expect(page.getByText("오늘은 재고조사일", { exact: true })).toHaveCount(0);
     await expect(article).not.toHaveAttribute("data-count-indicator", /.+/);
+    await expect(article.getByText(/마지막 확인/)).toBeVisible();
     await capture(page, info, "all-locations-non-count-day-360");
   } finally {
     for (const item of densityProducts) {
@@ -2398,7 +2419,7 @@ for (const scenario of [
     await login(page, PHASE3_TEST_PINS.salesA);
     const listOptions = await openListOptions(page);
     const mode = listOptions.getByRole("switch", { name: "재고조사 모드", exact: true });
-    await expect(mode).not.toBeChecked();
+    await expect(mode).toBeChecked({ checked: scenario.scheduled });
     if (scenario.manual) await mode.check();
     await closeListOptions(listOptions);
     expect((await settingsRef.get()).data(), "personal inspection mode must not alter the team's scheduled count day").toEqual(settings);
@@ -2415,7 +2436,7 @@ for (const scenario of [
     }
     await card.click();
     const detail = page.getByRole("dialog", { name, exact: true });
-    if (!scenario.manual) await expect(detail.getByRole("button", { name: "수량 일치 확인", exact: true })).toBeDisabled();
+    await expect(detail.getByRole("button", { name: "수량 일치 확인", exact: true })).toBeEnabled({ enabled: scenario.scheduled || scenario.manual });
     await detail.getByRole("button", { name: `${expiryAfter(10).replaceAll("-", ".")} 유통기한 수정`, exact: true }).click();
     const lotEditor = page.getByRole("dialog", { name: "유통기한 수정", exact: true });
     await lotEditor.getByRole("button", { name: "조정", exact: true }).click();
@@ -2425,7 +2446,7 @@ for (const scenario of [
     await adjust.getByRole("spinbutton", { name: "조정 후 최종 수량 (봉)", exact: true }).fill("4");
     const first = await submitMutation(page, adjust, "수량 조정", "recordInventoryMovement");
     expect(first.input.lotId).toBe(`${fixtureId}-0`); expect(first.input.reason).toBe("");
-    expect(first.input.inspectionCycleId).toBe(scenario.manual ? `week-${expiryAfter(-1)}` : undefined);
+    expect(first.input.inspectionCycleId).toBe(scenario.scheduled ? `week-${today}` : scenario.manual ? `week-${expiryAfter(-1)}` : undefined);
     let saved = (await ref.get()).data()!;
     expect(saved.quantityByLocation.refrigerated).toBe(11);
     expect(saved.lastCountByLocation.refrigerated, "one changed date must not confirm the other date").toBeNull();
@@ -2524,6 +2545,8 @@ test(`confirmed counts continue to the next product without stale writes or extr
     await search.fill(prefix);
     const cards = page.getByRole("button", { name: new RegExp(`^${prefix} [12], .*상세 보기$`) });
     await expect(cards).toHaveCount(2);
+    await page.getByRole("button", { name: "미확인만 보기", exact: true }).click();
+    await expect(cards).toHaveCount(2);
     const first = page.getByRole("dialog", { name: fixtures[0]!.name, exact: true });
     const second = page.getByRole("dialog", { name: fixtures[1]!.name, exact: true });
     await cards.first().click();
@@ -2559,6 +2582,9 @@ test(`confirmed counts continue to the next product without stale writes or extr
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => history.state?.onnuriwaySheet ?? null)).toBeNull();
     await expect(search).toHaveValue(prefix);
+    await expect(cards).toHaveCount(0);
+    await page.getByRole("button", { name: "모두 보기", exact: true }).click();
+    await expect(cards).toHaveCount(2);
     for (const [index, fixture] of fixtures.entries()) {
       const stored = (await refs[index]!.get()).data()!;
       expect(stored.quantityByLocation).toEqual(fixture.quantityByLocation);

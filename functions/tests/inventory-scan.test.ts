@@ -10,6 +10,39 @@ const raw = (fields: object) => ({ status: "completed", output: [{ type: "messag
 const fetchResult = (body: unknown) => vi.fn(async () => Response.json(body));
 const printed = (value: string) => ({ value, quote: value });
 describe("inventory scan evidence", () => {
+  it.each(["20270503까지", "27.05.03까지 14:22 F2", "27.05.03 까 지 F2", "2027. 5. 3.까지.", "2027년 5월 3일 까지 09:04:21"])(
+    "recognizes a single end stamp including a printed time or spacing: %s", quote => {
+      const mark = readLabelResponse(raw({ kind: "single", expiry: null, expiryMark: quote }), "expiry").expiryMark;
+      expect(mark).toMatchObject({ kind: "stamp", value: "2027-05-03" });
+      expect(mark?.quote).toMatch(/까\s*지$/u);
+      const expiry = { value: "2027-05-03", quote };
+      expect(readLabelResponse(raw({ kind: "single", expiry }), "expiry").expiry).toEqual(expiry);
+    });
+  it.each(["2027.05.03 F2", "2027-05-03 12:20", "2027.05.03 01:12:30 A1"])(
+    "offers a complete date without a caption for confirmation only in the date camera: %s", expiryMark => {
+      const response = raw({ kind: "single", expiry: null, expiryMark });
+      expect(readLabelResponse(response, "expiry")).toMatchObject({ expiry: null, expiryMark: { kind: "stamp", value: "2027-05-03" } });
+      expect(readLabelResponse(response)).not.toHaveProperty("expiryMark");
+    });
+  it.each(["소 비 기 한 27.05.03까지", "2027.05.03. (소비기한)", "EXP2027.05.03", "EXP20270503", "EXP20270503 LOT A13", "유 통 기 한 2027년 5월 3일"])(
+    "matches the model value against the complete printed date: %s", quote => {
+      const read = (value: string) => readLabelResponse(raw({ kind: "single", expiry: { quote, value } }), "expiry").expiry;
+      expect(read("2027-05-03")?.quote).toBe(quote);
+      expect(read("2027-05-08")).toBeNull();
+    });
+  it.each(["소비기한 별도 날인 / 2027.05.03", "소비기한 바닥면 표기일까지 / 2027.05.03", "EXP LOT: 20270503",
+    "소비기한 LOT 20270503", "소비기한 2027.05.03 20270504", "소비기한 03/05/07", "EXP2027.05.03 EXP2027.05.04",
+    "2027.05.03. (소비기한 별도표기)", "소비기한 밑면에 표시 / 2027.05.03", "EXP 2027.05.03 EXP 2027.05.04 LOT 1",
+    "EXP MFG20270503", "EXP L20270503", "EXP 20270503A", "EXP20270503/18/05/2028",
+    "20270503", "20270230까지", "2027.05.03까지 27:00", "27.05.03 14:22", "2027.05.03까지 2027.05.04", "27.05.03까지 12:34 LOT 25",
+    "2027.05.03 11", "제조일 20270503까지", "제 조 일 2027.05.03 (소비기한)", "2027.05.03까지 12:34 20270504"])(
+    "refuses separate guides, codes, uncertain dates or another date: %s", quote => {
+      const value = quote.endsWith("03/05/07") ? "2003-05-07" : "2027-05-03";
+      for (const purpose of ["expiry", undefined] as const) {
+        expect(readLabelResponse(raw({ kind: "single", expiry: { quote, value } }), purpose).expiry).toBeNull();
+        expect(readLabelResponse(raw({ kind: "single", expiry: null, expiryMark: quote }), purpose)).not.toHaveProperty("expiryMark");
+      }
+    });
   it.each([false, true])("declares the optional food Secret only when lookup is enabled (%s)", async enabled => {
     const declared: string[] = [];
     vi.resetModules(); vi.stubEnv("FUNCTIONS_EMULATOR", "false"); vi.stubEnv("INVENTORY_FOOD_LOOKUP_ENABLED", String(enabled));
@@ -80,6 +113,7 @@ describe("inventory scan evidence", () => {
     const date = (value: string, quote: string, purpose?: "expiry") =>
       readLabelResponse(raw({ kind: "single", expiry: { value, quote } }), purpose).expiry?.value;
     expect(date("2021-05-18", "EXP:18/05/2021", "expiry")).toBe("2021-05-18");
+    expect(date("2021-05-18", "EXP.18/05/2021", "expiry")).toBe("2021-05-18");
     expect(date("2021-05-18", "USE BY 05/18/2021", "expiry")).toBe("2021-05-18");
     expect(date("2027-03-03", "EXP 03.03.2027", "expiry")).toBe("2027-03-03");
     expect(date("2021-05-18", "MFG 18/11/2019 EXP 18/05/2021", "expiry")).toBe("2021-05-18");

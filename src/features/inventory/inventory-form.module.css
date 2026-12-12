@@ -13,14 +13,15 @@
 .presetChoices:has(label:nth-child(5)) > div { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .presetWide { grid-column: span 2; }
 .confirmQuestion { margin: 0; font-size: 16px; line-height: 1.65; font-weight: 650; color: #304257; }
-.countList { list-style: none; margin: 0; padding: 0; border: 1px solid #dce5ed; border-radius: 8px; overflow: hidden; background: #f7fafdc9; }
+.countList { list-style: none; margin: 0; padding: 0; }
+.countList, .zeroCount { border: 1px solid #dce5ed; border-radius: 8px; overflow: hidden; background: #f7fafdc9; }
 .countList li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 58px; padding: 12px; }
 .countList li + li { border-top: 1px solid #dce5ed; }
 .countList li > span { min-width: 0; color: #374c62; font-size: 14px; font-weight: 600; }
 .countList li > span small { display: block; margin-top: 4px; color: #66768a; font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
 .countList strong { color: #285b87; font-size: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .countList strong small, .zeroCount small { font-size: 13px; color: #60758b; font-weight: 500; }
-.zeroCount { padding: 18px; text-align: center; border-radius: 8px; border: 1px solid #dce5ed; background: #f7fafdc9; }
+.zeroCount { padding: 18px; text-align: center; }
 .zeroCount strong { color: #285b87; font-size: 28px; }
 .zeroCount p { margin: 6px 0 0; font-size: 13px; color: #60758b; }
 .lotActions { grid-column: 1 / -1; display: grid; gap: 6px; }

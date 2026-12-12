@@ -8,9 +8,10 @@ export interface AppReleaseNotes {
 // arrive before a device reopens the app.
 export const releaseNotesRequest = "ONNURIWAY_RELEASE_NOTES";
 export const appRelease: AppReleaseNotes = {
-  id: "2026-12-12.3",
+  id: "2026-12-12.4",
   date: "2026-12-12",
   changes: [
-    { title: "카카오맵 길안내가 빨라졌어요", text: "휴대폰에서 화면에 보이는 납품처의 주소를 미리 확인해요. 길안내를 누르면 연결 상태가 바로 보여요." },
+    { title: "유통기한만 바로 찍을 수 있어요", text: "AI 스캔에서 날짜만 촬영하거나 제품 사진에 함께 찍힌 기한을 확인해 적용하세요. 기존 품목과 이번 입고 장소도 대조할 수 있어요." },
+    { title: "재고조사일에 실사 모드가 자동으로 켜져요", text: "마지막 확인일을 계속 볼 수 있어요. 미확인 품목을 모아 보고 기한별 수량이 다르면 바로 조정하세요." },
   ],
 };

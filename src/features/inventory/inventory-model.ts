@@ -1,4 +1,5 @@
-import { INVENTORY_LOCATIONS, INVENTORY_MAX_QUANTITY, inventoryExpiryDays, type InventoryContext, type InventoryLocation, type InventoryLot, type InventoryProduct } from "@/domain/inventory";
+import { INVENTORY_LOCATIONS, INVENTORY_LOCATION_LABELS, INVENTORY_MAX_QUANTITY, inventoryExpiryDays, type InventoryContext, type InventoryLocation, type InventoryLot, type InventoryProduct } from "@/domain/inventory";
+import { inventoryKoreaDate } from "./inventory-calendar";
 
 import { inventorySearchText } from "../../../functions/src/inventory/inventory-search";
 export { inventoryInitials, inventorySearchText, inventorySearchMatcher, matchesInventorySearch } from "../../../functions/src/inventory/inventory-search";
@@ -57,6 +58,22 @@ export function inventoryScopeIsUrgent(product: InventoryProduct, location: Inve
   return INVENTORY_LOCATIONS.some((item) => inventoryIsUrgent(product, item, today, urgentDays));
 }
 export const INVENTORY_COUNT_LABELS = { done: "이번 주 확인", changed: "변동 후 미확인", pending: "미확인" } as const;
+/** A recorded check is still useful after a stock change or cycle rollover. Only the badge state determines completion. */
+export function inventoryLastCount(product: InventoryProduct, locations: readonly InventoryLocation[], today?: string) {
+  let latest: InventoryLocation | undefined;
+  let time = -Infinity;
+  for (const place of locations) {
+    const count = product.lastCountByLocation[place];
+    if (!count) continue;
+    const checked = Date.parse(count.checkedAt);
+    if (checked > time) { latest = place; time = checked; }
+  }
+  if (!latest) return null;
+  const date = inventoryKoreaDate(time);
+  const short = `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일`;
+  const place = locations.length > 1 ? INVENTORY_LOCATION_LABELS[latest] + " " : "";
+  return { date: short, label: `${place}마지막 확인 ${today?.startsWith(date.slice(0, 4)) ? short : date.replaceAll("-", ".")}` };
+}
 export function inventoryCountBadgeState(product: InventoryProduct, location: InventoryLocationFilter, context: InventoryContext | null, countMode = false): InventoryCountState | null {
   if (!context || product.status !== "active") return null;
   const state = inventoryScopeCountState(product, location, context.cycle.cycleId);

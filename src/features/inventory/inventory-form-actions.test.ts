@@ -18,7 +18,8 @@ vi.mock("client-only", () => ({}));
 vi.mock("@/lib/firebase/client", () => ({ getFirebaseClientServices: () => null }));
 vi.mock("./use-inventory-connection", () => ({ useInventoryConnection: () => harness.online, INVENTORY_OFFLINE_DRAFT_MESSAGE: "인터넷이 끊겨 저장할 수 없어요. 이 창의 입력은 유지돼요." }));
 vi.mock("./inventory-repository", () => ({ inventoryRepository: { movement: harness.movement, count: harness.count, updateLot: harness.updateLot }, inventoryErrorMessage: () => "다시 확인해주세요." }));
-import { InventoryCountForm, InventoryLotEditor, InventoryMovementForm } from "./inventory-forms";
+import InventoryCountForm from "./inventory-count-form";
+import { InventoryLotEditor, InventoryMovementForm } from "./inventory-forms";
 
 const product = inventoryProductSchema.parse({ productId: "product-1", companyId: "onnuri", name: "가상 품목", manufacturer: "", specification: "", origin: "", unitLabel: "봉", unitsPerBox: 12, defaultLocationId: "refrigerated", note: "", urgent: false, status: "active", revision: 2, stockRevision: 3, hasHistory: true, quantityByLocation: { ...inventoryLocationMap(0), refrigerated: 29 }, nearestExpiryByLocation: inventoryLocationMap(null), lastCountByLocation: inventoryLocationMap(null), photo: null, createdAt: "2026-09-10T01:00:00.000Z", updatedAt: "2026-09-10T01:00:00.000Z", createdBy: "employee-1", updatedBy: "employee-1" });
 const lot: InventoryLot = { lotId: "lot-1", productId: product.productId, locationId: "refrigerated", originLotId: "lot-1", quantity: 29, revision: 1, label: "입고", expiryState: "dated", expiryDate: "2026-09-20", createdAt: product.createdAt, updatedAt: product.updatedAt };
@@ -119,6 +120,23 @@ describe("inventory form action safety", () => {
     const tree = InventoryCountForm({ detail, location: "refrigerated", context, ...(countMode === undefined ? {} : { countMode }), onClose: noop, onSaved: noop });
     submit(tree); expect(harness.count).not.toHaveBeenCalled();
     expect(find(tree, (type) => typeof type === "function" && type.name === "FormFooter")!.disabled).toBe(true);
+  });
+
+  it("takes a mismatch to the selected lot without submitting a match or changing stock", () => {
+    const onMovement = vi.fn();
+    const rows = [{ ...lot, quantity: 19 }, { ...lot, lotId: "lot-2", quantity: 10, expiryDate: "2026-09-25" }];
+    const render = () => {
+      harness.stateCursor = 0; harness.refCursor = 0;
+      return InventoryCountForm({ detail: { product, lots: rows }, location: "refrigerated", context, countMode: true, onClose: noop, onSaved: noop, onMovement });
+    };
+    (find(render(), (_, props) => props.children === "수량이 달라요")!.onClick as () => void)();
+    expect(onMovement).not.toHaveBeenCalled();
+    const choosing = render();
+    submit(choosing);
+    expect(harness.count).not.toHaveBeenCalled();
+    (find(choosing, (_, props) => String(props["aria-label"]).includes("2026.09.25"))!.onClick as () => void)();
+    expect(onMovement).toHaveBeenCalledWith("adjust", "lot-2");
+    expect(harness.movement).not.toHaveBeenCalled();
   });
 
   it("submits unchanged quantities for every positive lot only, as a server-verified match", async () => {

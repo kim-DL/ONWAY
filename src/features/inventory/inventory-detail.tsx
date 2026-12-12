@@ -7,8 +7,8 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { LoadingStatus } from "@/components/ui/loading-status";
 import { INVENTORY_LOCATION_LABELS, inventoryExpiryDays, type InventoryContext, type InventoryLocation, type InventoryLot, type InventoryProduct, type InventoryProductDetail } from "@/domain/inventory";
 import { inventoryRepository, inventoryErrorMessage } from "./inventory-repository";
-import { INVENTORY_COUNT_LABELS, inventoryCountBadgeState, inventoryExpiryLabel, inventoryLocationsFor, inventoryLotDateLabel, inventoryUnitDisplayLabel } from "./inventory-model";
-import { InventoryCountForm, InventoryLotEditor, InventoryMovementForm, InventoryProductEditor, InventoryStatusForm } from "./inventory-forms";
+import { INVENTORY_COUNT_LABELS, inventoryCountBadgeState, inventoryExpiryLabel, inventoryLastCount, inventoryLocationsFor, inventoryLotDateLabel, inventoryUnitDisplayLabel } from "./inventory-model";
+import { InventoryCountForm, InventoryLotEditor, InventoryMovementForm, InventoryProductEditor, InventoryStatusForm, loadCountForm } from "./inventory-forms";
 import { InventoryPhoto } from "./inventory-photo";
 import { useInventoryConnection } from "./use-inventory-connection";
 import { InventoryIcon } from "./inventory-icon";
@@ -97,12 +97,19 @@ export function InventoryDetail({ productId, initialProduct, initialDetail, init
   const confirmed = detail?.product.productId === productId && !loading;
   const canWrite = online && writeAllowed && confirmed;
   const canCount = canWrite && countMode && calendarReady && (lots.length > 0 || location === product?.defaultLocationId);
-  const countHint = !countMode ? "실사 모드에서 사용" : !calendarReady ? "날짜 기준 확인 필요" : !online ? "온라인에서 사용" : loading ? "최신 재고 확인 중" : null;
+  // Fetch the confirmation sheet alongside the detail, only during a stocktake.
+  useEffect(() => { if (countMode) void loadCountForm().catch(() => undefined); }, [countMode]);
+  const countHint = !online ? "온라인에서 사용" : !calendarReady ? "날짜 기준 확인 필요" : !countMode ? "목록 옵션 → 재고조사" : loading ? "최신 재고 확인 중" : null;
   const countState = product ? inventoryCountBadgeState(product, location, calendarReady ? context : null, countMode) : null;
+  const lastCount = product && inventoryLastCount(product, [location], calendarReady ? context.today : undefined);
   function openMovement(kind: "receive" | "issue" | "adjust", lotId?: string) {
     if (!canWrite || (lotId && !lots.some((lot) => lot.lotId === lotId))) return;
     setEditingLot(null); setMovementLotId(lotId); setAction(kind);
   }
+  const facts = product && <>
+    <dl className={styles.productFacts}>{[["제조사", product.manufacturer], ["규격", product.specification], ["원산지", product.origin], ["기준 단위", inventoryUnitDisplayLabel(product.unitLabel)], ["박스 입수량", product.boxPackSize ? `1박스 · ${product.boxPackSize}${inventoryUnitDisplayLabel(product.unitLabel)}` : "미등록"]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || "미등록"}</dd></div>)}</dl>
+    {product.note ? <p className={styles.note}><Icon name="clipboard" size={16} />{product.note}</p> : null}
+  </>;
   return <><div className={styles.detailSurface}><BottomSheet open title={product?.name ?? "품목 상세"} onClose={onClose}>
     <div className={`${styles.sheet} ${styles.detailBody}`}>
       {loading ? <LoadingStatus key={`${openingKey}:${version}`} label="최신 재고 확인 중" detail="선택한 품목의 현재 수량과 유통기한 정보를 확인하고 있습니다." /> : null}
@@ -114,15 +121,20 @@ export function InventoryDetail({ productId, initialProduct, initialDetail, init
       {product ? <>
         <div className={styles.detailSummary}>
           <div className={styles.detailPhoto}>{detail?.product.photo ? <InventoryPhoto key={`${productId}:${detail.product.photo.photoId}`} product={detail.product} expandable /> : <span className={styles.detailPhotoEmpty}><Icon name="camera" size={28} /><span>제품 사진</span></span>}</div>
-          <div className={styles.detailStock}>{locations.length > 1 ? <label className={styles.detailLocation}><span className={styles.detailLocationControl}><select aria-label="상세 보관 장소" value={location} onChange={(event) => setLocation(event.target.value as InventoryLocation)}>{locations.map((item) => <option key={item} value={item}>{INVENTORY_LOCATION_LABELS[item]}</option>)}</select><Icon name="chevron-right" size={14} /></span><span>현재 재고</span></label> : <span>{INVENTORY_LOCATION_LABELS[location]} 현재 재고</span>}<strong>{product.quantityByLocation[location].toLocaleString("ko-KR")}<small>{inventoryUnitDisplayLabel(product.unitLabel)}</small></strong>{countState ? <StatusBadge tone={countState === "done" ? "success" : "neutral"}>{INVENTORY_COUNT_LABELS[countState]}</StatusBadge> : null}</div>
+          <div className={styles.detailStock}>
+            {locations.length > 1 ? <label className={styles.detailLocation}><span className={styles.detailLocationControl}><select aria-label="상세 보관 장소" value={location} onChange={(event) => setLocation(event.target.value as InventoryLocation)}>{locations.map((item) => <option key={item} value={item}>{INVENTORY_LOCATION_LABELS[item]}</option>)}</select><Icon name="chevron-right" size={14} /></span><span>현재 재고</span></label> : <span>{INVENTORY_LOCATION_LABELS[location]} 현재 재고</span>}
+            <strong>{product.quantityByLocation[location].toLocaleString("ko-KR")}<small>{inventoryUnitDisplayLabel(product.unitLabel)}</small></strong>
+            {countState ? <StatusBadge tone={countState === "done" ? "success" : "neutral"}>{INVENTORY_COUNT_LABELS[countState]}</StatusBadge> : null}
+            {lastCount && <span>{lastCount.label}</span>}
+          </div>
         </div>
-        <dl className={styles.productFacts}>{[["제조사", product.manufacturer], ["규격", product.specification], ["원산지", product.origin], ["기준 단위", inventoryUnitDisplayLabel(product.unitLabel)], ["박스 입수량", product.boxPackSize ? `1박스 · ${product.boxPackSize}${inventoryUnitDisplayLabel(product.unitLabel)}` : "미등록"]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || "미등록"}</dd></div>)}</dl>
-        {product.note ? <p className={styles.note}><Icon name="clipboard" size={16} />{product.note}</p> : null}
+        {!countMode && facts}
         {product.status !== "active" ? <StatusBadge tone="neutral">비활성 품목</StatusBadge> : null}
         {lots.length ? <><div className={styles.sectionHeading}><h3>유통기한별 수량 <span>{lots.length}</span></h3></div><div className={styles.dateStockList}>{lots.map((lot) => {
           const days = calendarReady ? inventoryExpiryDays(lot.expiryDate, context.today) : null;
           return <article key={lot.lotId} className={styles.dateStockRow}><div><strong>{inventoryLotDateLabel(lot)}</strong>{lot.label ? <p className={styles.muted}>{lot.label}</p> : null}{days !== null && days <= context.settings.urgentDays ? <span className={styles.expiryBadge} data-urgent>{inventoryExpiryLabel(lot.expiryDate, context.today)}</span> : null}</div><strong className={styles.dateStockQuantity}>{lot.quantity.toLocaleString("ko-KR")} <small>{inventoryUnitDisplayLabel(product.unitLabel)}</small></strong>{canWrite ? <GlassButton className={styles.dateStockEdit} compact variant="quiet" onClick={() => setEditingLot(lot)} aria-label={`${inventoryLotDateLabel(lot)} 유통기한 수정`}>수정</GlassButton> : null}</article>;
         })}</div></> : null}
+        {countMode && facts}
         {!calendarReady ? <p role="status" className={styles.notice}>날짜 기준 확인이 필요해요. 기준을 확인한 뒤 이번 주 실사를 저장할 수 있어요.</p> : null}
       </> : null}
     </div>
@@ -133,14 +145,14 @@ export function InventoryDetail({ productId, initialProduct, initialDetail, init
         <GlassButton disabled={!canWrite || !lots.length} onClick={() => openMovement("adjust")}><InventoryIcon name="adjust" /><span className={styles.detailActionText} data-kind="adjust">조정</span></GlassButton>
         <GlassButton aria-label="품목 정보 수정" disabled={!canWrite} onClick={() => setAction("edit")}><InventoryIcon name="edit" />정보 수정</GlassButton>
       </div> : null}
-      <div className={styles.detailSecondaryActions}>
+      <div className={styles.detailSecondaryActions} style={{ gridTemplateColumns: "minmax(0, 1fr) auto" }}>
         {writeAllowed ? <GlassButton className={styles.detailActionCount} aria-label="수량 일치 확인" aria-describedby={countHint ? `inventory-count-hint-${productId}` : undefined} disabled={!canCount} onClick={() => { if (canCount) setAction("count"); }}><InventoryIcon name="confirmed" /><span className={styles.detailActionLabel}><span className={styles.detailActionText} data-kind="count">수량 일치 확인</span>{countHint ? <small id={`inventory-count-hint-${productId}`}>{countHint}</small> : null}</span></GlassButton> : null}
         <GlassButton aria-label="더보기" aria-haspopup="dialog" aria-expanded={action === "more"} onClick={() => setAction("more")}><InventoryIcon name="more" />더보기</GlassButton>
       </div>
     </BottomSheetActions> : null}
   </BottomSheet></div>
     {confirmed && detail && (action === "receive" || action === "issue" || action === "adjust") ? <InventoryMovementForm detail={detail} location={location} kind={action} {...(movementLotId ? { initialLotId: movementLotId } : {})} {...(countMode && calendarReady ? { inspectionCycleId: context.cycle.cycleId } : {})} onClose={() => { setAction(null); setMovementLotId(undefined); }} onSaved={saved} /> : null}
-    {confirmed && detail && action === "count" ? <InventoryCountForm detail={detail} location={location} context={context} calendarReady={calendarReady} countMode={countMode} continueAfterSave={!!onCountSaved} onClose={() => setAction(null)} onSaved={(product, next) => saved(product, next, location)} /> : null}
+    {confirmed && detail && action === "count" ? <InventoryCountForm onMovement={openMovement} detail={detail} location={location} context={context} calendarReady={calendarReady} countMode={countMode} continueAfterSave={!!onCountSaved} onClose={() => setAction(null)} onSaved={(product, next) => saved(product, next, location)} /> : null}
     {confirmed && product && action === "edit" ? <InventoryProductEditor product={product} location={location} canCreateManufacturer={context.canWrite} canManageManufacturers={context.canAdmin} onClose={() => setAction(null)} onSaved={saved} /> : null}
     {confirmed && detail && editingLot ? <InventoryLotEditor detail={detail} lot={editingLot} onMovement={openMovement} onClose={() => setEditingLot(null)} onSaved={saved} /> : null}
     {product && action === "more" ? <BottomSheet open title="품목 더보기" onClose={() => setAction(null)}><div className={styles.detailMoreActions}>

@@ -11,7 +11,8 @@ vi.mock("@/features/auth/auth-context", () => ({ useAuth: () => ({ state: { stat
 vi.mock("./inventory-repository", () => ({ inventoryRepository: {}, inventoryErrorMessage: () => "검증용 오류" }));
 import { InventoryCard } from "./inventory-card";
 import InventorySettingsForm from "./inventory-settings-form";
-import { InventoryCountForm, InventoryMovementForm } from "./inventory-forms";
+import InventoryCountForm from "./inventory-count-form";
+import { InventoryMovementForm } from "./inventory-forms";
 import { InventoryProductEditorImpl as InventoryProductEditor } from "./inventory-product-editor";
 import { ShellHeader } from "@/features/app-shell/app-shell-header";
 import { Icon } from "@/components/ui/icon";
@@ -56,6 +57,11 @@ describe("inventory UI contracts", () => {
     const html = renderToStaticMarkup(h(InventoryCountForm, { detail: { product, lots: [lot] }, location: "refrigerated", context, countMode: true, onClose: noop, onSaved: noop }));
     expect(html).toContain("재고 수량과 실제 수량이 일치하나요?"); expect(html).toContain("29 <small>봉</small>");
     expect(html).not.toContain('<input'); expect(html).not.toContain('<textarea');
+    const packed = { ...product, boxPackSize: 10 };
+    const multi = renderToStaticMarkup(h(InventoryCountForm, { detail: { product: packed, lots: [{ ...lot, quantity: 18 }, { ...lot, lotId: "next", quantity: 11 }] }, location: "refrigerated", context, countMode: true, onClose: noop, onSaved: noop }));
+    expect(multi).toContain("합계 29봉");
+    expect(multi).toContain("2박스 + 낱개 9봉");
+    expect(html).not.toContain("박스 +");
     const zero = renderToStaticMarkup(h(InventoryCountForm, { detail: { product: { ...product, quantityByLocation: inventoryLocationMap(0) }, lots: [] }, location: "refrigerated", context, countMode: true, onClose: noop, onSaved: noop }));
     expect(zero).toContain("0 <small>봉</small>"); expect(zero).toContain("실제 재고도 없는지 확인해주세요");
   });

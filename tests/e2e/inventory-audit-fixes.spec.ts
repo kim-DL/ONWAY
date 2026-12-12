@@ -35,6 +35,7 @@ async function saveEvidence(page: Page, testInfo: TestInfo, result: Record<strin
 }
 
 test("the list shows the Korean count date beside empty stock and retains the weekly badge in detail", async ({ page }, testInfo) => {
+  await page.clock.setFixedTime(new Date("2026-12-01T00:00:00Z"));
   const errors = await open(page, "confirmed-date");
   const card = page.getByRole("button", { name: /재고 확인 날짜가 표시되는 긴 제품 이름.*상세 보기/ });
   const date = card.getByText("11월 30일 확인", { exact: true });
@@ -63,7 +64,7 @@ test("the list shows the Korean count date beside empty stock and retains the we
   await card.click();
   const detail = page.getByRole("dialog", { name: "재고 확인 날짜가 표시되는 긴 제품 이름", exact: true });
   await expect(detail.getByText("이번 주 확인", { exact: true })).toBeVisible();
-  await expect(detail.getByText("11월 30일 확인", { exact: true })).toHaveCount(0);
+  await expect(detail.getByText("마지막 확인 11월 30일", { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
   await saveEvidence(page, testInfo, { measurements, errors });
 });

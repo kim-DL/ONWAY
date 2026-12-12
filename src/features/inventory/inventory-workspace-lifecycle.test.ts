@@ -46,6 +46,13 @@ const catalog = () => getInventoryWorkspaceSession("employee-1:1:1").snapshot.ca
 const isLoading = () => find(render(), (type, props) => typeof type === "function" && type.name === "LoadingStatus" && props.label === "재고 불러오는 중") !== null;
 const searchField = () => find(render(), (type, props) => type === SearchField && props.label === "품목 검색")!;
 const card = (productId: string) => find(render(), (type, props) => type === InventoryCard && (props.product as InventoryProduct).productId === productId);
+const countToggle = () => find(render(), (_type, props) => props.role === "switch" && props["aria-label"] === "재고조사 모드");
+const progress = () => find(render(), type => type === "progress");
+function press(label: string) {
+  const button = find(render(), (type, props) => type === "button" && textContent(props.children) === label);
+  expect(button, label).not.toBeNull();
+  (button!.onClick as () => void)();
+}
 function expectNoPrivateSurfaces() {
   const tree = render();
   expect(catalog()).toBeNull();
@@ -461,26 +468,180 @@ describe("inventory in-memory draft lifecycle", () => {
     expect(find(tree, (_type, props) => props.children === "품목 더 보기")).not.toBeNull();
     expect(harness.list).toHaveBeenCalledOnce();
   });
-  it("updates the snapshot and resets the personal count preference at the KST date boundary without rereading products", async () => {
+  it("switches on at the verified KST cycle start and off the next day without rereading products", async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-09-13T14:59:59Z"));
     const product = { productId: "calendar-kept", name: "날짜 갱신 품목", unitLabel: "봉", status: "active", revision: 1, stockRevision: 1,
       createdAt: "2026-09-06T00:00:00Z", defaultLocationId: "refrigerated", quantityByLocation: inventoryLocationMap(0),
       nearestExpiryByLocation: inventoryLocationMap(null), lastCountByLocation: inventoryLocationMap(null) } as InventoryProduct;
     harness.list.mockResolvedValue([product]);
     const catalogCleanup = await openEditor();
-    const toggle = find(render(), (_type, props) => props["aria-label"] === "재고조사 모드")!;
-    (toggle.onChange as (event: { target: { checked: boolean } }) => void)({ target: { checked: true } });
-    expect(find(render(), (_type, props) => props["aria-label"] === "재고조사 모드")?.checked).toBe(true);
+    expect(countToggle()?.checked).toBe(false);
     const nextContext = { ...context, today: "2026-09-14", cycle: { ...context.cycle, cycleId: "week-2026-09-14", startDate: "2026-09-14", nextDate: "2026-09-21" } };
     harness.context.mockResolvedValue(nextContext);
     const calendarCleanup = harness.effects[1]!() as () => void;
     await vi.advanceTimersByTimeAsync(1_250);
     expect(catalog()).toMatchObject({ context: nextContext, products: [product], observedDate: "2026-09-14" });
     expect(card(product.productId)?.context).toEqual(nextContext);
-    expect(find(render(), (_type, props) => props["aria-label"] === "재고조사 모드")?.checked).toBe(false);
+    expect(countToggle()?.checked).toBe(true);
+    expect(card(product.productId)?.countMode).toBe(true);
+    press("미확인만 보기");
     expect(find(render(), (_type, props) => props.role === "status" && props.children === "유통기한과 이번 주 실사 기준을 갱신했어요.")).not.toBeNull();
     expect(harness.list).toHaveBeenCalledOnce(); expect(harness.context).toHaveBeenCalledTimes(2);
+    harness.context.mockResolvedValue({ ...nextContext, today: "2026-09-15" });
+    await vi.advanceTimersByTimeAsync(86_400_000);
+    expect(countToggle()?.checked).toBe(false);
+    (countToggle()!.onChange as (event: { target: { checked: boolean } }) => void)({ target: { checked: true } });
+    press("미확인만 보기");
+    expect(harness.list).toHaveBeenCalledOnce();
     calendarCleanup(); catalogCleanup(); expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("preserves a writer's explicit off and on across same-day warm re-entry without any extra reads", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-09-07T01:00:00Z"));
+    let stored: string | null = null;
+    Object.assign(window, { sessionStorage: { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } } });
+    harness.context.mockResolvedValue({ ...context, today: context.cycle.startDate });
+    render(); const cleanup = harness.effects[0]!() as () => void; await settle();
+    expect(countToggle()?.checked).toBe(true);
+    expect(stored).toBeNull();
+    cleanup();
+    for (const checked of [false, true]) {
+      (countToggle()!.onChange as (event: { target: { checked: boolean } }) => void)({ target: { checked } });
+      resetMountedInstance();
+      expect(countToggle()?.checked).toBe(checked);
+      const unmount = harness.effects[0]!() as () => void; await settle();
+      expect(countToggle()?.checked).toBe(checked);
+      unmount();
+    }
+    expect(harness.context).toHaveBeenCalledOnce();
+    expect(harness.list).toHaveBeenCalledOnce();
+  });
+
+  it("does not infer a new period from the weekday during a pending schedule change", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-09-14T01:00:00Z"));
+    harness.context.mockResolvedValue({ ...context, today: "2026-09-14", cycle: { ...context.cycle, nextDate: "2026-09-16" },
+      settings: { ...context.settings, pendingWeekday: 3, effectiveDate: "2026-09-16", pendingCycleStartDate: context.cycle.startDate } });
+    const cleanup = await openEditor();
+    expect(countToggle()?.checked).toBe(false);
+    cleanup();
+  });
+
+  it("never enables scheduled counting for read-only staff", async () => {
+    harness.context.mockResolvedValue({ ...context, today: context.cycle.startDate, canWrite: false });
+    render(); const cleanup = harness.effects[0]!() as () => void; await settle();
+    expect(countToggle()).toBeNull();
+    expect(textContent(render())).not.toContain("재고조사 ON");
+    cleanup();
+  });
+
+  it.each(["pending", "changed", "done"])("opens the remaining %s location only from all locations during counting", async (state) => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-09-07T01:00:00Z"));
+    harness.context.mockResolvedValue({ ...context, today: context.cycle.startDate });
+    const count = { cycleId: context.cycle.cycleId, checkedAt: "2026-09-07T00:00:00Z", checkedBy: "employee-1", stockRevision: 1, changed: false, stockChangedSinceCount: false };
+    const product = { productId: "multiple-storage", name: "여러 장소 품목", unitLabel: "봉", status: "active", revision: 1, stockRevision: 1,
+      createdAt: "2026-09-06T00:00:00Z", defaultLocationId: "refrigerated", quantityByLocation: { ...inventoryLocationMap(0), refrigerated: 1, freezer1: 5 },
+      nearestExpiryByLocation: inventoryLocationMap(null), lastCountByLocation: { ...inventoryLocationMap(null), refrigerated: count,
+        freezer1: state === "pending" ? null : { ...count, stockChangedSinceCount: state === "changed" } } } as InventoryProduct;
+    harness.list.mockResolvedValue([product]);
+    render(); const cleanup = harness.effects[0]!() as () => void; await settle();
+    const open = () => {
+      (card(product.productId)!.onOpen as (item: InventoryProduct) => void)(product);
+      return find(render(), type => typeof type === "function" && type.name === "InventoryDetail")?.initialLocation;
+    };
+    const select = (tab: string) => (find(render(), (type, props) => type === "button" && textContent(props.children) === tab)!.onClick as () => void)();
+    expect(open()).toBe(state === "done" ? "refrigerated" : "freezer1");
+    select("냉장");
+    expect(open()).toBe("refrigerated");
+    select("전체");
+    (countToggle()!.onChange as (event: { target: { checked: boolean } }) => void)({ target: { checked: false } });
+    expect(open()).toBe("refrigerated");
+    cleanup();
+  });
+
+  it("suspends scheduled counting when offline and on re-entry with yesterday's cached calendar", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-09-07T14:59:59Z"));
+    harness.context.mockResolvedValue({ ...context, today: context.cycle.startDate });
+    const cleanup = await openEditor();
+    expect(countToggle()?.checked).toBe(true);
+    harness.online = false;
+    expect(countToggle()).toMatchObject({ checked: false, disabled: true });
+    harness.online = true;
+    cleanup(); resetMountedInstance();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(countToggle()).toMatchObject({ checked: false, disabled: true });
+    harness.context.mockRejectedValueOnce({ code: "functions/unavailable" });
+    const stopCalendar = harness.effects[1]!() as () => void; await settle();
+    expect(countToggle()).toMatchObject({ checked: false, disabled: true });
+    stopCalendar();
+  });
+
+  it("filters unfinished stock in the selected location while preserving search, progress and an exit from zero results", async () => {
+    const count = { cycleId: context.cycle.cycleId, checkedAt: "2026-09-07T00:00:00Z", checkedBy: "employee-1", stockRevision: 1, changed: false, stockChangedSinceCount: false };
+    const product = { productId: "waiting", name: "간장", unitLabel: "병", status: "active", revision: 1, stockRevision: 1,
+      createdAt: "2026-09-06T00:00:00Z", defaultLocationId: "refrigerated", quantityByLocation: { ...inventoryLocationMap(0), refrigerated: 1, freezer1: 5 },
+      nearestExpiryByLocation: inventoryLocationMap(null), lastCountByLocation: { ...inventoryLocationMap(null), freezer1: count } } as InventoryProduct;
+    harness.list.mockResolvedValue([product,
+      { ...product, productId: "changed", name: "간장 소스", lastCountByLocation: { ...product.lastCountByLocation, freezer1: { ...count, stockChangedSinceCount: true } } },
+      { ...product, productId: "new", name: "간장 신상품", createdAt: "2026-09-10T00:00:00Z", lastCountByLocation: inventoryLocationMap(null) },
+      { ...product, productId: "other", name: "소금", lastCountByLocation: inventoryLocationMap(null) },
+    ]);
+    render(); const cleanup = harness.effects[0]!() as () => void; await settle();
+    const toggle = (checked: boolean) => (countToggle()!.onChange as (event: { target: { checked: boolean } }) => void)({ target: { checked } });
+    const search = (value: string) => (searchField().onChange as (value: string) => void)(value);
+    toggle(true); press("냉동1"); search("간장");
+    expect(progress()).toMatchObject({ value: 1, max: 3 });
+    press("미확인만 보기");
+    expect(progress()).toMatchObject({ value: 1, max: 3 });
+    expect(card("waiting")).toBeNull();
+    expect(card("changed")?.location).toBe("freezer1");
+    expect(textContent(render())).toContain("미확인 1개 품목");
+    expect(card("new")).toBeNull();
+    expect(card("other")).toBeNull();
+    search("신상품");
+    expect(card("new")).toBeNull();
+    press("모두 보기");
+    expect(searchField().value).toBe("신상품");
+    expect(card("new")?.location).toBe("freezer1");
+    press("미확인만 보기");
+    toggle(false); toggle(true);
+    expect(card("new")?.location).toBe("freezer1");
+    expect(harness.list).toHaveBeenCalledOnce();
+    cleanup();
+  });
+
+  it("keeps counting other locations and the next matching product until all unfinished results disappear", async () => {
+    harness.context.mockResolvedValue({ ...context, today: context.cycle.startDate });
+    const count = { cycleId: context.cycle.cycleId, checkedAt: "2026-09-07T00:00:00Z", checkedBy: "employee-1", stockRevision: 1, changed: false, stockChangedSinceCount: false };
+    const first = { productId: "a", name: "가", unitLabel: "병", status: "active", revision: 1, stockRevision: 1,
+      createdAt: "2026-09-06T00:00:00Z", defaultLocationId: "refrigerated", quantityByLocation: { ...inventoryLocationMap(0), refrigerated: 1, freezer1: 5 },
+      nearestExpiryByLocation: inventoryLocationMap(null), lastCountByLocation: inventoryLocationMap(null) } as InventoryProduct;
+    const second = { ...first, productId: "b", name: "나", quantityByLocation: { ...first.quantityByLocation, freezer1: 0 } };
+    harness.list.mockResolvedValue([first, second]);
+    render(); const cleanup = harness.effects[0]!() as () => void; await settle();
+    press("미확인만 보기");
+    (card("a")!.onOpen as (item: InventoryProduct) => void)(first);
+    const detail = () => find(render(), type => typeof type === "function" && type.name === "InventoryDetail");
+    const check = (item: InventoryProduct, location: "refrigerated" | "freezer1") => {
+      const active = detail()!;
+      expect(active).toMatchObject({ productId: item.productId, initialLocation: location });
+      const saved = { ...item, revision: item.revision + 1, lastCountByLocation: { ...item.lastCountByLocation, [location]: count } };
+      (active.onSaved as (product: InventoryProduct) => void)(saved);
+      (active.onCountSaved as (product: InventoryProduct, location: string, detail: unknown) => void)(saved, location, { product: saved, lots: [] });
+      return saved;
+    };
+    const partial = check(first, "refrigerated");
+    expect(progress()).toMatchObject({ value: 0, max: 2 });
+    check(partial, "freezer1");
+    expect(progress()).toMatchObject({ value: 1, max: 2 });
+    expect(card("a")).toBeNull();
+    check(second, "refrigerated");
+    expect(detail()).toBeNull();
+    expect(progress()).toMatchObject({ value: 2, max: 2 });
+    expect(textContent(render())).toContain("미확인 품목이 없어요.");
+    press("모두 보기");
+    expect(card("a")).not.toBeNull();
+    expect(card("b")).not.toBeNull();
+    cleanup();
   });
 
   it("clears private surfaces on a calendar authorization failure while preserving the existing list controls", async () => {

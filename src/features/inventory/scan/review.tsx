@@ -6,6 +6,7 @@ import { Icon } from "@/components/ui/icon";
 import type { InventoryProduct } from "@/domain/inventory";
 import { canonicalGtin, type BarcodeMatch, type FoodCandidate, type FoodQuery, type ScanBarcodeLink } from "@/domain/inventory-scan";
 import { inventoryErrorMessage, inventoryRepository } from "../inventory-repository";
+import { useInventoryConnection } from "../use-inventory-connection";
 import { ProductPhotoInput } from "./product-photo-input";
 import type { ExistingReceipt, ScanEditor } from "./editor-types";
 import type { RegistrationMetrics } from "./metrics";
@@ -37,6 +38,7 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
   onExisting: (item: ExistingReceipt, links: ScanBarcodeLink[]) => void;
 }) {
   const current = useRef(editor);
+  const online = useInventoryConnection();
   const generation = useRef(0);
   const stopReading = useRef<(() => void) | null>(null);
   const foodGeneration = useRef(0);
@@ -219,14 +221,37 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
   const needsPhoto = (field: Suggestion["field"]) => !editorValue(field, editor.draft, editor.lot) && !suggestions.some(item => item.field === field);
   const missing = [needsPhoto("name") && "품목명", needsPhoto("specification") && "내용량", needsPhoto("manufacturer") && "제조원",
     needsPhoto("origin") && "원산지"].filter(Boolean);
+  const barcode = code && <Suspense fallback={null}><BarcodeReview code={code.raw} match={code.match} links={editor.links} disabled={disabled}
+    onLinks={editor.setLinks} onIgnore={resetCode} onExisting={openExisting} /></Suspense>;
   return <section className={styles.panel} aria-label="스캔 검토">
     <div className={styles.heading}><Icon name="camera" size={20} /><strong>촬영한 제품 확인</strong></div>
-    <p role="status">{status || "제품명이나 바코드가 보이는 면을 찍어주세요. 첫 사진이 제품 사진으로 선택돼요."}</p>
+    <p role="status">{status || "제품명이나 바코드가 보이게 찍어주세요. 첫 제품 사진이 대표사진이 돼요."}</p>
     {busy && <button type="button" className={styles.textButton} onClick={() => {
       ++generation.current; stopReading.current?.(); metrics.review(); setBusy(false); setStatus("아래에서 직접 입력을 이어가세요.");
     }}>기다리지 않고 직접 입력</button>}
     <fieldset className={styles.controls} disabled={disabled}>
       {photos.length < 3 && <ProductPhotoInput hasPhotos={photos.length > 0} disabled={disabled || !!conflict} onPreparing={setPreparing} onCapture={capture} onCode={onlyCode} />}
+      {editor.lot.expiryState === "dated" && <GlassButton disabled={!online || !!conflict} onClick={event => {
+        // Reuse this form's native picker, including its pending read and manual-date protections.
+        const camera = event.currentTarget.form?.elements.namedItem("expiryCamera");
+        if (!(camera instanceof HTMLButtonElement) || camera.disabled) return;
+        // Only scroll the form body. Centering every ancestor can move the dialog's close button off screen.
+        const body = camera.closest(".bottom-sheet__body");
+        if (body) body.scrollTop += camera.getBoundingClientRect().top - body.getBoundingClientRect().top - (body.clientHeight - camera.clientHeight) / 2;
+        camera.focus({ preventScroll: true });
+        camera.click();
+      }}>
+        <Icon name="camera" size={17} />유통기한만 촬영
+      </GlassButton>}
+      {editor.lot.expiryDate && <p role="status">이번 입고 유통기한 <strong style={{ whiteSpace: "nowrap" }}>{editor.lot.expiryDate}</strong></p>}
+      {conflict && <div className={styles.group} role="alert"><strong>{conflict.difference.field === "name" ? "품목명이 다르게 읽혔어요"
+        : conflict.difference.field === "barcode" ? "다른 바코드가 보였어요" : conflict.difference.field === "appearance" ? "두 사진의 제품 후보 확인" : "내용량이 다르게 읽혔어요"}</strong>
+        <span>현재 ‘{conflict.difference.before}’ · 새 후보 ‘{conflict.difference.after}’</span>
+        <div className={styles.row}><GlassButton compact onClick={() => resolveConflict(true)}>같은 품목 · 후보 확인</GlassButton>
+        <GlassButton compact onClick={() => resolveConflict(false)}>{conflict.shot && !conflict.shot.region ? "이 사진 제외" : "새 후보 제외"}</GlassButton></div></div>}
+      {code?.match.status !== "missing" && barcode}
+      <Suspense fallback={null}><InternalMatches products={products} name={editor.draft.name} visual={visual} net={net} maker={editor.draft.manufacturer}
+        location={editor.draft.defaultLocationId} linked={editor.links.length > 0} onExisting={openExisting} /></Suspense>
       {photos.map(shot => shot.visual && <div className={styles.group} key={shot.id}>
         <small>AI 제품 추정 · 사진 {shot.ordinal}</small><strong>{shot.visual.name}</strong><span>{shot.visual.clues}</span>
         {!sameText(editor.draft.name, shot.visual.name) && <GlassButton compact onClick={() => {
@@ -237,19 +262,13 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
       </div>)}
       {suggestions.length > 0 && <Suspense fallback={null}><SuggestedFields editor={editor} suggestions={suggestions} /></Suspense>}
       {photos.length > 0 && !busy && missing.length > 0 && <small className={styles.hint}>{missing.join(" · ")} 표시를 확인해 주세요. {photos.length < 3 ? "사진에서 표시를 선택하거나 다른 면을 촬영할 수 있어요." : "사진에서 표시를 선택하거나 아래에서 입력할 수 있어요."}</small>}
-      {code && <Suspense fallback={null}><BarcodeReview code={code.raw} match={code.match} links={editor.links} disabled={disabled}
-        onLinks={editor.setLinks} onIgnore={resetCode} onExisting={openExisting} /></Suspense>}
+      {code?.match.status === "missing" && barcode}
       {editor.links.length > 0 && <details className={styles.matches}><summary>저장할 바코드 {editor.links.length}개</summary>
         {editor.links.map(link => <button type="button" className={styles.choice} key={link.code}
           onClick={() => editor.setLinks(editor.links.filter(other => other.code !== link.code))}>
           {link.level === "case" ? "박스" : "기준 단위"} · {link.code} · 연결 선택 해제</button>)}</details>}
       {foodBusy && <small role="status">식품안전나라 조회 중…</small>}
       {food && <Suspense fallback={null}><FoodResults data={food} onPick={pickFood} /></Suspense>}
-      {conflict && <div className={styles.group} role="alert"><strong>{conflict.difference.field === "name" ? "품목명이 다르게 읽혔어요"
-        : conflict.difference.field === "barcode" ? "다른 바코드가 보였어요" : conflict.difference.field === "appearance" ? "두 사진의 제품 후보 확인" : "내용량이 다르게 읽혔어요"}</strong>
-        <span>현재 ‘{conflict.difference.before}’ · 새 후보 ‘{conflict.difference.after}’</span>
-        <div className={styles.row}><GlassButton compact onClick={() => resolveConflict(true)}>같은 품목 · 후보 확인</GlassButton>
-        <GlassButton compact onClick={() => resolveConflict(false)}>{conflict.shot && !conflict.shot.region ? "이 사진 제외" : "새 후보 제외"}</GlassButton></div></div>}
       <div className={styles.row}>
         {photos.length > 0 && <GlassButton disabled={!!conflict} onClick={() => setRegion("label")}>사진 글씨 확대 판독</GlassButton>}
         {photos.length > 0 && !code && <GlassButton disabled={!!conflict} onClick={() => setRegion("barcode")}>사진에서 바코드 선택</GlassButton>}
@@ -257,7 +276,6 @@ export function ScanReview({ editor, products, metrics, onExisting }: {
         {editor.draft.name.trim().length >= 2 && <GlassButton disabled={foodBusy || !!conflict} onClick={() => void searchFood({ by: "name", value: editor.draft.name.trim().slice(0, 100) })}>식품안전나라 제품명 조회</GlassButton>}
       </div>
       {photos.length > 0 && <Suspense fallback={null}><ScanPhotos photos={photos} cover={cover} disabled={disabled || !!conflict} onCover={chooseCover} onRemove={removePhoto} /></Suspense>}
-      <Suspense fallback={null}><InternalMatches products={products} name={editor.draft.name} visual={visual} net={net} maker={editor.draft.manufacturer} linked={editor.links.length > 0} onExisting={openExisting} /></Suspense>
     </fieldset>
     {photos.length > 0 && !busy && <small className={styles.hint}>실제 입고 수량은 아래에서 입력해주세요.</small>}
     {region && photos.length > 0 && <Suspense fallback={<p role="status">사진 여는 중…</p>}>

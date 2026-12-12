@@ -1,9 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import type { InventoryProduct } from "@/domain/inventory";
+import { inventoryLocationMap, type InventoryProduct } from "@/domain/inventory";
 import InternalMatches from "./internal-matches";
 import { catalogCandidates } from "./catalog-match";
+import { receiptLocationHint } from "./location-hint";
 
 const record = (productId: string, name: string, specification = "", active = true) => ({
   productId, name, manufacturer: "", specification, status: active ? "active" as const : "inactive" as const,
@@ -30,10 +31,26 @@ it("retains a worker choice for lookalikes and treats inner-piece weight separat
 
 it("shows only compatible known sizes for photographed text when the model has no visual guess", () => {
   const products = [record("family", "별뜰 감자만두", "1.2 kg"), record("retail", "별뜰 감자만두", "750 g · 25 g × 30개")];
-  const html = renderToStaticMarkup(createElement(InternalMatches, { products: products as InventoryProduct[],
-    name: "별뜰 감자만두", visual: [], net: "750 g", maker: "", linked: false, onExisting() {} }));
+  const stock = { ...inventoryLocationMap(0), freezer1: 7 };
+  const html = renderToStaticMarkup(createElement(InternalMatches, {
+    products: products.map(p => ({ ...p, quantityByLocation: stock })) as InventoryProduct[],
+    name: "별뜰 감자만두", visual: [], net: "750 g", maker: "", linked: false, location: "refrigerated",
+    onExisting() { throw Error("A suggestion must not select an item"); },
+  }));
   expect(html).toContain("750 g");
   expect(html).not.toContain("1.2 kg");
+  expect(html).toContain("기존 재고 냉동1 · 이번 입고 냉장");
+  expect(html).toContain("품목 등록");
+  expect(html.indexOf("750 g")).toBeLessThan(html.indexOf("기존 품목명 검색"));
+});
+
+it("compares only positive stock with the selected receipt location", () => {
+  const product = { quantityByLocation: inventoryLocationMap(0) };
+  expect(receiptLocationHint(product, "refrigerated")).toBeUndefined();
+  product.quantityByLocation.freezer1 = 4;
+  product.quantityByLocation.freezer2 = 1;
+  expect(receiptLocationHint(product, "freezer2")).toBeUndefined();
+  expect(receiptLocationHint(product, "sample")).toBe("기존 재고 냉동1·냉동2 · 이번 입고 샘플");
 });
 
 it("ranks a confirmed manufacturer first for otherwise identically named packages", () => {

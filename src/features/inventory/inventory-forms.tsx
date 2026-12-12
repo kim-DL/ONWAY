@@ -7,6 +7,7 @@ import { INVENTORY_LOCATIONS, INVENTORY_LOCATION_LABELS, INVENTORY_MAX_QUANTITY,
 import { inventoryLotDateLabel, inventoryTransferPreview, inventoryUnitDisplayLabel } from "./inventory-model";
 import { inventoryRepository, inventoryErrorMessage } from "./inventory-repository";
 import { INVENTORY_OFFLINE_DRAFT_MESSAGE, useInventoryConnection } from "./use-inventory-connection";
+import { receiptLocationHint } from "./scan/location-hint";
 import { InventoryExpiryField } from "./inventory-expiry-field";
 import { isInventoryInputDate } from "./inventory-date-field";
 import styles from "./inventory.module.css";
@@ -69,7 +70,7 @@ export function FormFooter({ id, busy, disabled = false, label, onClose, childre
 export function validLotDraft(draft: InventoryLotDraft, allowLegacy = false) { return (allowLegacy || draft.expiryState !== "not_applicable") && inventoryLotDraftSchema.safeParse(draft).success && (draft.expiryState !== "dated" || isInventoryInputDate(draft.expiryDate ?? "")); }
 export type InventoryProductEditorProps = { product: InventoryProduct | null; location: InventoryLocation; canCreateManufacturer?: boolean; canManageManufacturers?: boolean; scanPanel?: import("./scan/editor-types").ScanSlot; onClose: () => void; onSaved: (product: InventoryProduct, detail?: InventoryProductDetail) => void };
 export function OpeningInventoryForm({ title, onClose }: { title: string; onClose: () => void }) {
-  return <BottomSheet open title={title} onClose={onClose}><p role="status" className={styles.muted}>등록 화면 여는 중</p></BottomSheet>;
+  return <BottomSheet open title={title} onClose={onClose}><p role="status" className={styles.muted}>화면 여는 중</p></BottomSheet>;
 }
 export function InventoryProductEditor(props: InventoryProductEditorProps) {
   // Latch the component type for this form's lifetime. Switching a mounted lazy
@@ -96,6 +97,7 @@ export function InventoryMovementForm({ detail, location, kind, initialLotId, in
   const [toLocation, setToLocation] = useState<InventoryLocation | "">("");
   const title = kind === "receive" ? "입고 기록" : kind === "issue" ? "출고 기록" : kind === "transfer" ? "보관 장소 이동" : "수량 조정";
   const selectedLot = lots.find((lot) => lot.lotId === lotId);
+  const locationHint = onLocationChange && kind === "receive" && receiptLocationHint(detail.product, location);
   const transferPreview = inventoryTransferPreview(detail.product, selectedLot, location, toLocation, quantity);
   const validQuantity = Number.isSafeInteger(quantity) && quantity >= (kind === "adjust" ? 0 : 1) && quantity <= INVENTORY_MAX_QUANTITY;
   const canSubmit = !readingExpiry && validQuantity && (initialLotId === undefined || initialLotId === lotId) && (kind === "receive" && !lotId && initialLotId === undefined ? validLotDraft(draft) : !!selectedLot) && (kind !== "issue" || quantity <= (selectedLot?.quantity ?? 0)) && (kind !== "transfer" || !!transferPreview);
@@ -107,6 +109,7 @@ export function InventoryMovementForm({ detail, location, kind, initialLotId, in
   }
   return <BottomSheet open title={title} description={`${detail.product.name} · ${INVENTORY_LOCATION_LABELS[location]}`} onClose={onClose} dismissible={!action.busy}><form id={id} className={styles.sheet} onSubmit={submit}>
     {onLocationChange && kind === "receive" && <label className={styles.field}>이번 입고 보관 장소<select value={location} disabled={action.busy} onChange={event => { setLotId(""); onLocationChange(event.target.value as InventoryLocation); }}>{INVENTORY_LOCATIONS.map(item => <option key={item} value={item}>{INVENTORY_LOCATION_LABELS[item]}</option>)}</select></label>}
+    {locationHint && <p className={styles.notice} role="status">{locationHint}</p>}
     {initialLotId === undefined && (kind === "receive" || lots.length > 1) ? <label className={styles.field}>유통기한 선택<select value={lotId} required={kind !== "receive"} onChange={(event) => { const nextId = event.target.value; setLotId(nextId); setPackageQuantity(undefined); setQuantity(kind === "adjust" ? lots.find((lot) => lot.lotId === nextId)?.quantity ?? Number.NaN : Number.NaN); }} disabled={action.busy}>{kind === "receive" ? <option value="">새 유통기한으로 추가</option> : null}{lots.map((lot) => <option key={lot.lotId} value={lot.lotId}>{lotOption(lot, detail.product)}</option>)}</select></label> : selectedLot ? <div className={styles.notice}><strong>{inventoryLotDateLabel(selectedLot)}</strong><p className={styles.muted}>현재 {selectedLot.quantity.toLocaleString("ko-KR")} {inventoryUnitDisplayLabel(detail.product.unitLabel)}</p>{selectedLot.label ? <details><summary>추가 구분명</summary><p className={styles.muted}>{selectedLot.label}</p></details> : null}</div> : <p role="status" className={styles.notice}>{initialLotId === undefined ? "이 장소에는 처리할 재고가 없어요." : "선택한 재고를 다시 확인해주세요. 창을 닫고 다시 열어주세요."}</p>}
     {kind === "receive" && !lotId && initialLotId === undefined ? <LotFields key={location} onReadingChange={setReadingExpiry} draft={draft} onChange={setDraft} disabled={action.busy} /> : null}
     {kind === "transfer" ? <label className={styles.field}>도착 보관 장소<select required value={toLocation} disabled={action.busy} onChange={(event) => setToLocation(event.target.value as InventoryLocation | "")}><option value="">이동할 장소 선택</option>{INVENTORY_LOCATIONS.filter((item) => item !== location).map((item) => <option key={item} value={item}>{INVENTORY_LOCATION_LABELS[item]}</option>)}</select></label> : null}
@@ -118,28 +121,10 @@ export function InventoryMovementForm({ detail, location, kind, initialLotId, in
   </form><FormFooter id={id} busy={action.busy} disabled={!canSubmit} onClose={onClose} label={title} /></BottomSheet>;
 }
 
-export function InventoryCountForm({ detail, location, context: initialContext, calendarReady = true, countMode = false, continueAfterSave = false, onClose, onSaved }: { detail: InventoryProductDetail; location: InventoryLocation; context: InventoryContext; calendarReady?: boolean; countMode?: boolean; continueAfterSave?: boolean; onClose: () => void; onSaved: (product: InventoryProduct, detail?: InventoryProductDetail) => void }) {
-  const id = useId(); const action = useInventoryAction();
-  const [context] = useState(initialContext);
-  const cycleChanged = context.cycle.cycleId !== initialContext.cycle.cycleId;
-  const lots = detail.lots.filter((lot) => lot.locationId === location && lot.quantity > 0).sort((a, b) => (a.expiryDate ?? "9999").localeCompare(b.expiryDate ?? "9999"));
-  const counts = lots.map((lot) => ({ lotId: lot.lotId, quantity: lot.quantity }));
-  const validCounts = counts.every((count) => Number.isSafeInteger(count.quantity) && count.quantity >= 0 && count.quantity <= INVENTORY_MAX_QUANTITY);
-  const total = counts.reduce((sum, count) => sum + count.quantity, 0);
-  const quantitiesReady = validCounts && total <= INVENTORY_MAX_QUANTITY && total === detail.product.quantityByLocation[location];
-  const canSubmit = countMode && calendarReady && !cycleChanged && initialContext.canWrite && detail.product.status === "active" && quantitiesReady;
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!canSubmit) return;
-    const input = { productId: detail.product.productId, locationId: location, cycleId: context.cycle.cycleId, expectedStockRevision: detail.product.stockRevision, counts, reason: "", matchOnly: true, includeDetail: true };
-    void action.run(input, (requestId) => inventoryRepository.count({ ...input, requestId }), (result) => onSaved(result.product, result.replayed ? undefined : result.detail));
-  }
-  return <BottomSheet open title="실물 수량 확인" description={`${detail.product.name} · ${INVENTORY_LOCATION_LABELS[location]} · ${context.cycle.startDate} 실사${continueAfterSave ? " · 저장 후 다음 미확인 재고로 이동" : ""}`} onClose={onClose} dismissible={!action.busy}><form id={id} onSubmit={submit} className={styles.sheet}>
-    <p className={formStyles.confirmQuestion}>{lots.length > 1 ? "유통기한별 재고가 실제 수량과 일치하나요?" : "재고 수량과 실제 수량이 일치하나요?"}</p>
-    {cycleChanged ? <p role="alert" className={styles.error}>새 실사 기간이 시작됐어요. 이 창을 닫고 실물 확인을 다시 열어주세요.</p> : !countMode ? <p role="alert" className={styles.error}>실사 모드를 켠 뒤 수량 일치를 확인해주세요.</p> : !calendarReady ? <p role="alert" className={styles.error}>날짜 기준을 다시 확인하고 있어요. 확인이 끝나면 저장할 수 있어요.</p> : !quantitiesReady ? <p role="alert" className={styles.error}>최신 재고를 다시 불러온 뒤 확인해주세요.</p> : null}
-    {lots.length ? <ul className={formStyles.countList} aria-label="확인할 유통기한별 재고">{lots.map((lot) => <li key={lot.lotId}><span>{inventoryLotDateLabel(lot)}{lot.label ? <small>{lot.label}</small> : null}</span><strong>{lot.quantity.toLocaleString("ko-KR")} <small>{inventoryUnitDisplayLabel(detail.product.unitLabel)}</small></strong></li>)}</ul> : <div className={formStyles.zeroCount}><strong>0 <small>{inventoryUnitDisplayLabel(detail.product.unitLabel)}</small></strong><p>실제 재고도 없는지 확인해주세요.</p></div>}
-    {action.error ? <p role="alert" className={styles.error}>{action.error}</p> : null}
-  </form><FormFooter id={id} busy={action.busy} disabled={!canSubmit} onClose={onClose} label={lots.length > 1 ? "수량 일치 · 실사 완료" : "일치 확인"} /></BottomSheet>;
+export const loadCountForm = () => import("./inventory-count-form");
+const CountForm = lazy(loadCountForm);
+export function InventoryCountForm(props: React.ComponentProps<typeof CountForm>) {
+  return <Suspense fallback={<OpeningInventoryForm title="실물 수량 확인" onClose={props.onClose} />}><CountForm {...props} /></Suspense>;
 }
 
 export function InventoryLotEditor({ detail, lot, onClose, onSaved, onMovement }: { detail: InventoryProductDetail; lot: InventoryLot; onClose: () => void; onSaved: (product: InventoryProduct, detail?: InventoryProductDetail) => void; onMovement?: (kind: "receive" | "issue" | "adjust", lotId: string) => void }) {
@@ -152,10 +137,9 @@ export function InventoryLotEditor({ detail, lot, onClose, onSaved, onMovement }
   return <BottomSheet open title="유통기한 수정" onClose={onClose} dismissible={!action.busy}><form id={id} className={styles.sheet} onSubmit={(event) => { event.preventDefault(); if (!valid || !dirty) return; const input = { productId: detail.product.productId, lotId: lot.lotId, expectedStockRevision: detail.product.stockRevision, draft, reason: "", includeDetail: true }; void action.run(input, (requestId) => inventoryRepository.updateLot({ ...input, requestId }), (result) => onSaved(result.product, result.replayed ? undefined : result.detail)); }}><LotFields key={lot.lotId} onReadingChange={setReadingExpiry} draft={draft} onChange={setDraft} disabled={action.busy} />{action.error ? <p className={styles.error} role="alert">{action.error}</p> : null}</form><FormFooter id={id} busy={action.busy} disabled={!valid || !dirty} onClose={onClose} label="변경 저장">{onMovement ? <div className={formStyles.lotActions}>{dirty ? <p role="status">날짜 변경을 먼저 저장해주세요.</p> : null}<div role="group" aria-label="이 유통기한 재고 관리">{([{ kind: "issue", label: "출고", icon: "arrow-up" }, { kind: "receive", label: "입고", icon: "arrow-down" }, { kind: "adjust", label: "조정", icon: "settings" }] as const).map(({ kind, label, icon }) => <GlassButton key={kind} className={formStyles[kind]} disabled={moveDisabled || (kind === "issue" && lot.quantity <= 0)} onClick={() => { if (!moveDisabled && !(kind === "issue" && lot.quantity <= 0)) onMovement(kind, lot.lotId); }}><Icon name={icon} size={17} />{label}</GlassButton>)}</div></div> : null}</FormFooter></BottomSheet>;
 }
 
-export function InventoryStatusForm({ product, remove, onClose, onSaved }: { product: InventoryProduct; remove: boolean; onClose: () => void; onSaved: (product: InventoryProduct) => void }) {
-  const id = useId(); const action = useInventoryAction(); const [reason, setReason] = useState("");
-  const title = remove ? "품목 삭제" : product.status === "active" ? "품목 비활성화" : "품목 다시 활성화";
-  return <BottomSheet open title={title} description={product.name} onClose={onClose} dismissible={!action.busy}><form id={id} onSubmit={(event) => { event.preventDefault(); const input = { productId: product.productId, expectedRevision: product.revision, refreshOnReplay: true, reason }; void action.run({ ...input, remove, status: product.status }, (requestId) => remove ? inventoryRepository.remove({ ...input, requestId }) : inventoryRepository.status({ ...input, requestId, status: product.status === "active" ? "inactive" : "active" }), onSaved); }} className={styles.sheet}><p className={styles.notice}>{remove ? "품목을 목록에서 제외해요. 재고 수량과 입출고·실사 기록은 보관되고, 처리한 직원이 이력에 남아요." : product.status === "active" ? "품목을 일반 목록에서 잠시 숨겨요. 재고와 기록은 그대로 보관되며, 필요할 때 다시 활성화할 수 있어요." : "보관된 재고와 기록을 유지하며 일반 목록에 다시 표시해요."}</p><label className={styles.field}>처리 사유{remove ? " (필수)" : ""}<textarea required={remove} rows={3} maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} disabled={action.busy} /></label>{action.error ? <p className={styles.error} role="alert">{action.error}</p> : null}</form><BottomSheetActions busy={action.busy} className={styles.formActions ?? ""}>{!action.online ? <p role="alert">{INVENTORY_OFFLINE_DRAFT_MESSAGE}</p> : null}<GlassButton onClick={onClose} disabled={action.busy}>취소</GlassButton><GlassButton variant={remove ? "danger" : "primary"} form={id} type="submit" disabled={action.busy || !action.online}>{action.busy ? "처리 중…" : title}</GlassButton></BottomSheetActions></BottomSheet>;
+const StatusForm = lazy(() => import("./inventory-status-form"));
+export function InventoryStatusForm(props: React.ComponentProps<typeof StatusForm>) {
+  return <Suspense fallback={<OpeningInventoryForm title="품목 상태 변경" onClose={props.onClose} />}><StatusForm {...props} /></Suspense>;
 }
 
 export function InventorySettingsForm(props: { context: InventoryContext; onClose: () => void; onSaved: () => void; onAssignmentsSaved?: () => void }) {

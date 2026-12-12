@@ -1,13 +1,26 @@
 import { expect, it } from "vitest";
 import { autoFillAllowed, identityDifference, innerSalesUnit, labelSuggestions, needsPackChoice, supplementSpecification, type Suggestion } from "./review-model";
-it("keeps product photos in the product fields and leaves case packs opt-in", () => {
+it("offers expiry and case packs from a product photo without applying them automatically", () => {
   const printed = (value: string) => ({ value, quote: value });
   const items = labelSuggestions({ kind: "single", name: printed("검증 만두"), manufacturer: null, origin: null,
     netContent: printed("750g"), innerContents: printed("25g × 30개"), casePack: { count: 8, unit: "봉", quote: "1박스 8봉" },
     expiry: printed("2027-02-01") }, "사진 1");
   expect(items.find(i => i.field === "specification")?.value).toBe("750g · 25g × 30개");
+  expect(items.find(i => i.field === "expiry")).toMatchObject({ source: "사진 1", value: "2027-02-01" });
   expect(items.filter(i => autoFillAllowed(i, "", false)).map(i => i.field)).toEqual(["name", "specification"]);
   expect(items.some(i => autoFillAllowed(i, "직원이 쓴 값", false) || autoFillAllowed(i, "", true))).toBe(false);
+});
+it("offers a stamped end only for explicit confirmation and never for a targeted origin or pack crop", () => {
+  const base = { kind: "single" as const, name: null, manufacturer: null, origin: null, expiry: null,
+    netContent: null, innerContents: null, casePack: null };
+  const mark = { kind: "stamp" as const, value: "2027-05-03", quote: "27.05.03 까 지" };
+  const reading = { ...base, expiryMark: mark };
+  const items = labelSuggestions(reading, "사진 1");
+  expect(items).toEqual([{ field: "expiry", value: mark.value, evidence: mark.quote, source: "사진 1" }]);
+  expect(autoFillAllowed(items[0]!, "", false)).toBe(false);
+  for (const fields of ["origin", "package"] as const) expect(labelSuggestions(reading, "사진 1", fields)).toEqual([]);
+  expect(labelSuggestions({ ...reading, kind: "multiple" }, "사진 1")).toEqual([]);
+  expect(labelSuggestions({ ...base, expiryMark: { ...mark, quote: "2027.05.03" } }, "사진 1")).toEqual([]);
 });
 it("offers the printed inner and outer sales units without converting them to case stock", () => {
   const printed = (value: string) => ({ value, quote: value });

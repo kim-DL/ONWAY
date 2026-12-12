@@ -28,8 +28,9 @@ export function SuggestedFields({ suggestions, editor }: { suggestions: Suggesti
             onClick={() => editor.apply(item, true)}>{inner.count}{inner.unit} 묶음 {item.net}</GlassButton>
         </div></div></div>;
     return <div className={styles.field} key={[item.field, item.value, item.unit].join("|")}>
-      <div><small>{scanFieldLabels[item.field]} · {item.source}</small><strong>{item.value}{item.unit}</strong>
+      <div><small>{scanFieldLabels[item.field]} · {item.source.replaceAll("사진 ", "사진\u00a0")}</small><strong>{item.value}{item.unit}</strong>
         {item.evidence !== item.value && <span>{item.evidence}</span>}
+        {item.field === "expiry" && !applied && current && <span>현재 입력값 {current}</span>}
         {wrongUnit && <span>아래 기준 단위를 ‘{item.unit}’로 선택하면 적용할 수 있어요.</span>}</div>
       {applied ? <span className={styles.applied}>반영됨</span> : <GlassButton compact disabled={wrongUnit || editor.busy}
         aria-label={scanFieldLabels[item.field] + " " + item.value + " 확인"} onClick={() => editor.apply(item, true)}>

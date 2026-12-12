@@ -8,9 +8,10 @@
 
 
 :is(.workspace, .sheet) :is(button, input, select, textarea):focus-visible { outline: 3px solid #3182f6; outline-offset: 3px; }
-.progressCard { display: grid; gap: 6px; padding: 9px 11px; border: 1px solid #e9cf9d; border-radius: 7px; background: #fffaf0; }
+.progressCard { display: grid; position: relative; gap: 6px; padding: 9px 11px; border: 1px solid #e9cf9d; border-radius: 7px; background: #fffaf0; font-size: 12px; color: #536174; }
 .progressCard > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; }
-.progressCard > div > span { display: inline-flex; gap: 7px; align-items: center; font-size: 12px; color: #536174; }
+.progressCard button { border: 0; padding: 0; background: transparent; color: #215fac; font-size: 13px; font-weight: 700; }
+.progressCard button::after { content: ""; position: absolute; inset: 0; cursor: pointer; }
 .progressCard strong { font-size: 18px; color: #215fac; font-variant-numeric: tabular-nums; }
 .progressCard small { font-size: 12px; color: #536174; font-weight: 500; }
 .progressCard progress { width: 100%; height: 4px; appearance: none; border: 0; border-radius: 10px; overflow: hidden; background: #edf0f4; }
@@ -29,14 +30,13 @@
 .optionToggle small { display: block; margin-top: 4px; color: #58687c; font-size: 14px; font-weight: 500; line-height: 1.5; }
 .resultCount { margin: 0; color: #4e5968; font-size: 14px; line-height: 1.5; }
 .catalogMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 26px; }
-.countToggle { display: grid; position: relative; grid-template-columns: minmax(0, 1fr) minmax(150px, 46%); align-items: center; gap: 12px; min-height: 64px; padding: 8px 10px; border: 1px solid #d8e1e8; border-radius: 8px; background: #f8fafb; cursor: pointer; }
-.countToggleLabel { color: #2b3b4c; font-size: 16px; font-weight: 720; line-height: 1.3; }
+.countToggle { color: #2b3b4c; font-size: 16px; font-weight: 720; line-height: 1.3; display: grid; position: relative; grid-template-columns: minmax(0, 1fr) minmax(150px, 46%); align-items: center; gap: 12px; min-height: 64px; padding: 8px 10px; border: 1px solid #d8e1e8; border-radius: 8px; background: #f8fafb; cursor: pointer; }
 .countToggle > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.countToggleControl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; padding: 3px; border: 1px solid #cbd6df; border-radius: 9px; background: #e7edf2; }
-.countToggleControl > span { display: grid; place-items: center; min-height: 40px; border-radius: 6px; color: #667689; font-size: 13px; font-weight: 780; letter-spacing: .03em; transition: background 160ms, box-shadow 160ms, color 160ms; }
-.countToggle:not([data-active]) .countToggleControl > span:first-child, .countToggle[data-active] .countToggleControl > span:last-child { background: #fff; box-shadow: 0 1px 4px #30455a24; color: #245a88; }
-.countToggle[data-active] { border-color: #9fc9bb; background: #edf8f3; }
-.countToggle[data-active] .countToggleLabel, .countToggle[data-active] .countToggleControl > span:last-child { color: #20654f; }
+.countToggle > span { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; padding: 3px; border: 1px solid #cbd6df; border-radius: 9px; background: #e7edf2; }
+.countToggle b { display: grid; place-items: center; min-height: 40px; border-radius: 6px; color: #667689; font-size: 13px; font-weight: 780; letter-spacing: .03em; transition: background 160ms, box-shadow 160ms, color 160ms; }
+.countToggle b[data-selected] { background: #fff; box-shadow: 0 1px 4px #30455a24; color: #245a88; }
+.countToggle[data-active] { border-color: #9fc9bb; background: #edf8f3; color: #20654f; }
+.countToggle[data-active] b:last-child { color: #20654f; }
 .countToggle:has(input:focus-visible) { outline: 3px solid #3182f6; outline-offset: 3px; }
 .countToggle:has(input:disabled) { cursor: wait; opacity: .55; }
 .catalogMeta :global(.glass-button) { min-height: 44px; padding: 4px 8px; margin-block: -8px; margin-left: auto; color: #50667f; font-size: 12px; }
@@ -193,5 +193,5 @@
 @media (max-width: 480px) { .sheet .row { flex-wrap: wrap; } }
 @media (min-width: 900px) { .list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 359px) { .workspace { --stock-column: 68px; } .productButton { gap: 6px; } .cardStock strong { font-size: 18px; } .filters { gap: 6px; } }
-@media (prefers-reduced-motion: reduce) { .indicator, .optionToggle, .countToggleControl > span { transition: none; } }
-@media (forced-colors: active) { .tabs [aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -3px; } .indicator { background: Highlight; } .countIndicator[data-state] { color: CanvasText; } .detailActions :global(.glass-button), .detailActions .detailActionCount:global(.glass-button):not(:disabled) { background: ButtonFace; color: ButtonText; border-color: ButtonText; } .detailActions :global(.glass-button):not(:disabled) .detailActionText { color: ButtonText; } .detailActions :global(.glass-button):disabled { color: GrayText; border-color: GrayText; } .countToggle { grid-template-columns: auto 1fr; } .countToggle > input { position: static; width: 22px; height: 22px; opacity: 1; appearance: auto; } .countToggleControl { display: none; } }
+@media (prefers-reduced-motion: reduce) { .indicator, .optionToggle, .countToggle b { transition: none; } }
+@media (forced-colors: active) { .tabs [aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -3px; } .indicator { background: Highlight; } .countIndicator[data-state] { color: CanvasText; } .detailActions :global(.glass-button), .detailActions .detailActionCount:global(.glass-button):not(:disabled) { background: ButtonFace; color: ButtonText; border-color: ButtonText; } .detailActions :global(.glass-button):not(:disabled) .detailActionText { color: ButtonText; } .detailActions :global(.glass-button):disabled { color: GrayText; border-color: GrayText; } .countToggle { grid-template-columns: auto 1fr; } .countToggle > input { position: static; width: 22px; height: 22px; opacity: 1; appearance: auto; } .countToggle > span { display: none; } }
