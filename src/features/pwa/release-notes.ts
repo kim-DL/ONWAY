@@ -8,10 +8,10 @@ export interface AppReleaseNotes {
 // arrive before a device reopens the app.
 export const releaseNotesRequest = "ONNURIWAY_RELEASE_NOTES";
 export const appRelease: AppReleaseNotes = {
-  id: "2026-12-12.4",
-  date: "2026-12-12",
+  id: "2026-12-20.1",
+  date: "2026-12-20",
   changes: [
-    { title: "유통기한만 바로 찍을 수 있어요", text: "AI 스캔에서 날짜만 촬영하거나 제품 사진에 함께 찍힌 기한을 확인해 적용하세요. 기존 품목과 이번 입고 장소도 대조할 수 있어요." },
-    { title: "재고조사일에 실사 모드가 자동으로 켜져요", text: "마지막 확인일을 계속 볼 수 있어요. 미확인 품목을 모아 보고 기한별 수량이 다르면 바로 조정하세요." },
+    { title: "거래처 목록이 더 빨리 열려요", text: "거래처 모드를 처음 열 때 목록과 최신 변경 정보를 한 번에 불러와 기다리는 시간을 줄였어요." },
+    { title: "재고 품목을 더 빨리 확인할 수 있어요", text: "재고 버튼을 누르면 바로 화면을 준비해 첫 품목이 더 빨리 보여요. 검색과 입출고는 그대로 이용하세요." },
   ],
 };
