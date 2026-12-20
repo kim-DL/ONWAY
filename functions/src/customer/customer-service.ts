@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { FieldPath, FieldValue, Timestamp, type DocumentData, type Firestore } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, Timestamp, type DocumentData, type Firestore, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 
 import { getAdminFirestore } from "../shared/firebase-admin.js";
@@ -94,20 +94,30 @@ export function nextCustomer(current: Customer | null, input: SaveCustomerInput,
 export class CustomerService {
   constructor(private readonly db: Firestore = getAdminFirestore()) {}
 
-  async catalogVersion() {
-    const marker = await this.db.doc(customerCatalogMarkerPath).get();
+  async catalogVersion(transaction?: Transaction) {
+    const ref = this.db.doc(customerCatalogMarkerPath);
+    const marker = await observeRead("firestore", () => transaction ? transaction.get(ref) : ref.get());
     // Existing installations need no backfill before their first catalog save.
     return marker.exists ? customerCatalogVersionSchema.parse(marker.get("version")) : "initial";
   }
 
-  async list(afterId: string | null, includeOverviewPhoto = false) {
+  async list(afterId: string | null, includeOverviewPhoto = false, includeCatalogVersion = false) {
     let query = this.db.collection(CUSTOMER_COLLECTION_PATH).orderBy(FieldPath.documentId()).limit(251);
     if (afterId) query = query.startAfter(afterId);
-    const snapshot = await observeRead("firestore", () => query.get(), (value) => value.docs.length);
+    const readPage = (tx?: Transaction) => observeRead("firestore", () => tx ? tx.get(query) : query.get(), (value) => value.docs.length);
+    // A page and its version must describe the same snapshot, including during a save.
+    // Older clients validate a strict two-field response and do not need the marker read.
+    const { snapshot, catalogVersion } = includeCatalogVersion
+      ? await this.db.runTransaction(async (tx) => ({
+        catalogVersion: await this.catalogVersion(tx),
+        snapshot: await readPage(tx),
+      }), { readOnly: true })
+      : { snapshot: await readPage(), catalogVersion: undefined };
     const docs = snapshot.docs.slice(0, 250);
     return {
       customers: docs.map((document) => customerResponse(customerFromDocument(document.data()), includeOverviewPhoto)),
       nextCursor: snapshot.docs.length > 250 ? docs.at(-1)!.id : null,
+      ...(catalogVersion !== undefined && { catalogVersion }),
     };
   }
 

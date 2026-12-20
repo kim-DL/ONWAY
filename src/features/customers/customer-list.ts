@@ -14,25 +14,36 @@ export function servicesForCustomer() {
   return services;
 }
 
-export async function listCustomerPages(assertCurrent?: () => void): Promise<Customer[]> {
+export async function listCustomerPages(
+  assertCurrent?: () => void,
+  protocol?: {
+    input: { includeCatalogVersion: true };
+    parse(data: unknown): ReturnType<typeof customerListPageSchema.parse>;
+  },
+): Promise<Customer[]> {
   const services = servicesForCustomer();
   const uid = services.auth.currentUser!.uid;
-  const callable = httpsCallable<{ afterId: string | null; includeOverviewPhoto: boolean }, unknown>(services.functions, "listCustomers");
+  const callable = httpsCallable<{ afterId: string | null; includeOverviewPhoto: true; includeCatalogVersion?: true }, unknown>(services.functions, "listCustomers");
   const customers: Customer[] = [];
   let afterId: string | null = null;
   const seen = new Set<string>();
   do {
     assertCurrent?.();
-    const result = customerListPageSchema.parse((await callable({ afterId, includeOverviewPhoto: true })).data);
+    const data: unknown = (await callable({
+      afterId, includeOverviewPhoto: true, ...protocol?.input,
+    })).data;
     if (services.auth.currentUser?.uid !== uid) throw customerFailure("unauthenticated");
     assertCurrent?.();
+    const result = (protocol ?? customerListPageSchema).parse(data);
     for (const customer of result.customers) {
       if (!seen.has(customer.customerId)) {
         customers.push(customer);
         seen.add(customer.customerId);
       }
     }
-    if (result.nextCursor === afterId && afterId !== null) throw new Error("Invalid cursor");
+    // The server orders by document ID and the contract only permits ASCII IDs.
+    // Reject backwards and repeated cursors without retaining every previous page.
+    if (afterId && result.nextCursor && result.nextCursor <= afterId) throw customerFailure("unavailable");
     afterId = result.nextCursor;
     // Internal company scale is hundreds. Reject rather than silently truncate
     // an unexpectedly unbounded response or retain megabytes of sensitive data.

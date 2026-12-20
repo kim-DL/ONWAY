@@ -15,7 +15,7 @@ interface ModePress {
   inDetail: boolean;
 }
 
-export function DepthModeControl({ mode, options, inDetail, onModeChange, onActiveModeClick }: ModeControlProps) {
+export function DepthModeControl({ mode, options, inDetail, onModeChange, onModePrepare, onActiveModeClick }: ModeControlProps) {
   const [pending, setPending] = useState<ModePress | null>(null);
 
   function activate(target: WorkMode) {
@@ -31,16 +31,25 @@ export function DepthModeControl({ mode, options, inDetail, onModeChange, onActi
     }
   });
 
+  const preparePress = useEffectEvent((press: ModePress) => {
+    if (pending === press && press.from === mode && press.to !== mode) onModePrepare?.(press.to);
+  });
+
   useEffect(() => {
     if (!pending) return;
     let timer: number | undefined;
+    let preparation: number | undefined;
     // Start the hold once the browser can paint the pressed surface.
     const frame = window.requestAnimationFrame(() => {
       timer = window.setTimeout(() => finishPress(pending), PRESS_FEEDBACK_MS);
+      // An imported stylesheet can block the next frame on a slow connection.
+      // Let the pressed button paint before starting the requested import.
+      preparation = window.setTimeout(() => preparePress(pending), 0);
     });
     const stop = () => {
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
+      window.clearTimeout(preparation);
     };
     const cancelForHistory = () => {
       stop();
@@ -55,6 +64,7 @@ export function DepthModeControl({ mode, options, inDetail, onModeChange, onActi
 
   function chooseMode(target: WorkMode) {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (target !== mode) onModePrepare?.(target);
       setPending(null);
       activate(target);
     } else if (target === mode && !onActiveModeClick) {

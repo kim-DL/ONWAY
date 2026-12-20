@@ -134,7 +134,7 @@ for (const start of ["directory", "photos"]) test(`shared catalog reads with ${s
     return [names.filter(name => name === "listCustomers").length, names.filter(name => name === "getCustomerCatalogVersion").length];
   });
   await page.clock.runFor(180_000);
-  await expect.poll(counts).toEqual([1, 5]);
+  await expect.poll(counts).toEqual([1, 3]);
   await page.getByRole("button", { name: "Switch" }).click();
   await expect(page.getByLabel(start === "directory" ? "photos" : "directory")).toHaveText("228/1");
   await page.clock.runFor(120_000);
@@ -144,7 +144,7 @@ for (const start of ["directory", "photos"]) test(`shared catalog reads with ${s
     window.dispatchEvent(new Event("focus"));
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect.poll(counts).toEqual([1, 8]);
+  await expect.poll(counts).toEqual([1, 6]);
 
   await page.getByRole("button", { name: "Both" }).click();
   await page.evaluate(() => {
@@ -155,6 +155,6 @@ for (const start of ["directory", "photos"]) test(`shared catalog reads with ${s
   await page.clock.runFor(60_000);
   await expect(page.getByLabel("directory")).toHaveText("228/2");
   await expect(page.getByLabel("photos")).toHaveText("228/2");
-  expect(await counts()).toEqual([2, 10]);
+  expect(await counts()).toEqual([2, 8]);
   expect(diagnostics).toEqual({ errors: [], external: [] });
 });

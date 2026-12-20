@@ -7,7 +7,7 @@ import { z } from "zod";
 import { KakaoLocalClient, KakaoLocalClientError } from "../sync/kakao-local-client.js";
 import { requireCustomerActor } from "./customer-authorization.js";
 import {
-  customerListInputSchema, customerLocationCandidateSchema, customerPointSchema, saveCustomerInputSchema,
+  customerListPageSchema, customerLocationCandidateSchema, customerPointSchema, saveCustomerInputSchema,
   type LocationCandidate,
 } from "./customer-contract.js";
 import { CustomerNotFound, CustomerRequestCollision, CustomerRevisionConflict, CustomerService, customerResponse } from "./customer-service.js";
@@ -44,13 +44,22 @@ export const getCustomerCatalogVersion = onCall(options, async (request) => {
   } catch (error) { throw safeCustomerError(error); }
 });
 
+// Only the server validates this request. Reuse the exact pagination cursor
+// contract without shipping the request validator to every customer screen.
+const customerListInputSchema = z.object({
+  afterId: customerListPageSchema.shape.nextCursor.default(null),
+  includeOverviewPhoto: z.boolean().optional(),
+  includeCatalogVersion: z.literal(true).optional(),
+}).strict();
+
 export const listCustomers = onCall(options, async (request) => {
   setPrivateCallableResponse(request);
   try {
     await requireCustomerActor(request);
     const parsed = customerListInputSchema.safeParse(request.data);
     if (!parsed.success) throw new HttpsError("invalid-argument", "목록 요청을 확인해주세요.");
-    const result = await new CustomerService().list(parsed.data.afterId, parsed.data.includeOverviewPhoto);
+    const { afterId, includeOverviewPhoto, includeCatalogVersion } = parsed.data;
+    const result = await new CustomerService().list(afterId, includeOverviewPhoto, includeCatalogVersion);
     // Reject data read while a session was being revoked, rather than returning
     // it based only on authorization checked before the database round-trip.
     await requireCustomerActor(request);

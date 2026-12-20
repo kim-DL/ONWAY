@@ -1,4 +1,4 @@
-import sharp from "sharp";
+import type { SharpConstructor } from "sharp";
 
 import {
   MAX_PHOTO_INPUT_PIXELS,
@@ -31,6 +31,7 @@ export function detectPhotoContentType(buffer: Buffer) {
 }
 
 async function variant(
+  sharp: SharpConstructor,
   input: Buffer,
   width: number,
   height: number,
@@ -59,6 +60,8 @@ async function processPhoto<K extends PhotoVariant>(input: Buffer, variants: rea
   }
   if (!detectPhotoContentType(input)) throw new InvalidPhotoError("지원하지 않는 사진 형식입니다.");
 
+  // Catalog reads share the format checks, but never need the native codec.
+  const { default: sharp } = await import("sharp");
   try {
     const metadata = await sharp(input, { limitInputPixels: MAX_PHOTO_INPUT_PIXELS, animated: false }).metadata();
     if (!metadata.width || !metadata.height || metadata.width * metadata.height > MAX_PHOTO_INPUT_PIXELS) {
@@ -66,7 +69,7 @@ async function processPhoto<K extends PhotoVariant>(input: Buffer, variants: rea
     }
     const processed = await Promise.all(variants.map(async (name) => {
       const [width, height, quality, fit] = variantSettings[name];
-      return [name, await variant(input, width, height, quality, fit)] as const;
+      return [name, await variant(sharp, input, width, height, quality, fit)] as const;
     }));
     return Object.fromEntries(processed) as Record<K, ProcessedPhotoVariant>;
   } catch (error) {

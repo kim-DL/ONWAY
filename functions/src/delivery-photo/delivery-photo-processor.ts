@@ -1,4 +1,4 @@
-import sharp from "sharp";
+import type { SharpConstructor } from "sharp";
 
 import { detectPhotoContentType, InvalidPhotoError, type ProcessedPhotoVariant } from "../photo/photo-processor.js";
 import { MAX_PHOTO_INPUT_PIXELS } from "../photo/photo-contract.js";
@@ -31,7 +31,7 @@ export function decodeDeliveryPhoto(input: z.infer<typeof createDeliveryPhotoInp
   return buffer;
 }
 
-async function variant(input: Buffer, maxEdge: number, quality: number): Promise<ProcessedPhotoVariant> {
+async function variant(sharp: SharpConstructor, input: Buffer, maxEdge: number, quality: number): Promise<ProcessedPhotoVariant> {
   const { data: buffer, info } = await sharp(input, { limitInputPixels: MAX_PHOTO_INPUT_PIXELS, animated: false })
     .rotate()
     .resize({ width: maxEdge, height: maxEdge, fit: "inside", withoutEnlargement: true })
@@ -47,14 +47,15 @@ export async function processDeliveryPhoto(input: Buffer): Promise<ProcessedDeli
   if (input.length === 0 || input.length > DELIVERY_PHOTO_MAX_BYTES || !detectPhotoContentType(input)) {
     throw new InvalidPhotoError("지원하지 않거나 너무 큰 사진입니다.");
   }
+  const { default: sharp } = await import("sharp");
   try {
     const metadata = await sharp(input, { limitInputPixels: MAX_PHOTO_INPUT_PIXELS, animated: false }).metadata();
     if (!metadata.width || !metadata.height || metadata.width * metadata.height > MAX_PHOTO_INPUT_PIXELS) {
       throw new InvalidPhotoError("사진 해상도가 너무 큽니다.");
     }
     const [evidence, thumbnail] = await Promise.all([
-      variant(input, DELIVERY_PHOTO_EVIDENCE_MAX_EDGE, DELIVERY_PHOTO_EVIDENCE_WEBP_QUALITY),
-      variant(input, DELIVERY_PHOTO_THUMBNAIL_MAX_EDGE, DELIVERY_PHOTO_THUMBNAIL_WEBP_QUALITY),
+      variant(sharp, input, DELIVERY_PHOTO_EVIDENCE_MAX_EDGE, DELIVERY_PHOTO_EVIDENCE_WEBP_QUALITY),
+      variant(sharp, input, DELIVERY_PHOTO_THUMBNAIL_MAX_EDGE, DELIVERY_PHOTO_THUMBNAIL_WEBP_QUALITY),
     ]);
     return { evidence, thumbnail };
   } catch (error) {

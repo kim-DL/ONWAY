@@ -110,6 +110,26 @@ test("mode switches keep static glass lighting without starting a border animati
   }
 });
 
+test("a mode prepares during feedback and browser back still cancels the pending navigation", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await liveMotionFixture(page);
+  const inventory = selectedModeControl(page, "inventory");
+  const result = await inventory.evaluate(async (button: HTMLButtonElement) => {
+    const current = () => document.querySelector("main")?.dataset.mode;
+    const prepared: unknown[] = [];
+    window.addEventListener("prepare-mode", event => {
+      prepared.push({ mode: (event as CustomEvent).detail, current: current(), pressed: button.hasAttribute("data-press-feedback") });
+      window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+    });
+    button.click();
+    await new Promise(resolve => setTimeout(resolve, 400));
+    return { prepared, current: current(), pending: button.hasAttribute("data-press-feedback") };
+  });
+  expect(result).toEqual({
+    prepared: [{ mode: "inventory", current: "customer", pressed: true }], current: "customer", pending: false,
+  });
+});
+
 test("a short press shows the full depth before mode navigation", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await liveMotionFixture(page);

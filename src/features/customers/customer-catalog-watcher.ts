@@ -1,7 +1,7 @@
 import "client-only";
 import { onAuthStateChanged } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
-import { customerCatalogVersionSchema, type Customer } from "@/domain/customer";
+import { customerCatalogVersionSchema, customerListPageSchema, type Customer } from "@/domain/customer";
 import { getFirebaseClientServices } from "@/lib/firebase/client";
 import { REVALIDATION_TTL_MS, type RevalidationFreshness } from "@/lib/revalidation-coordinator";
 import {
@@ -18,6 +18,34 @@ type CatalogObserver = {
 
 type CatalogSession = ReturnType<typeof getCustomerWorkspaceSession>;
 const subscriptions = new WeakMap<CatalogSession, ReturnType<typeof watchCatalog>>();
+const customerCatalogPageSchema = customerListPageSchema.extend({ catalogVersion: customerCatalogVersionSchema });
+
+async function loadInitialCustomerCatalog(assertCurrent: () => void) {
+  const changed = new Error("Customer catalog changed during pagination");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let version: string | undefined;
+    try {
+      const customers = await listCustomerPages(assertCurrent, {
+        input: { includeCatalogVersion: true },
+        parse(data) {
+          const page = customerCatalogPageSchema.parse(data);
+          version ??= page.catalogVersion;
+          if (version !== page.catalogVersion) throw changed;
+          return page;
+        },
+      });
+      if (version === undefined) throw customerFailure("unavailable");
+      return { customers, version };
+    } catch (error) {
+      // A writer changed an earlier page. Discard the entire walk before retrying.
+      if (error === changed) continue;
+      // An older strict handler can reject the new field on the first page.
+      if (version === undefined && (error as { code?: string })?.code === "functions/invalid-argument") return null;
+      throw error;
+    }
+  }
+  throw customerFailure("unavailable");
+}
 
 function watchCatalog(session: CatalogSession, services: NonNullable<ReturnType<typeof getFirebaseClientServices>>, uid: string) {
   const { namespace, coordinator } = session;
@@ -52,6 +80,12 @@ function watchCatalog(session: CatalogSession, services: NonNullable<ReturnType<
     const run = coordinator.run(async () => {
       const writeGeneration = beginCustomerCatalogRead(namespace);
       const cached = session.snapshot.catalog;
+      if (!cached) {
+        const initial = await loadInitialCustomerCatalog(assertCurrent);
+        if (initial) return { ...initial, writeGeneration };
+      }
+      // Warm sessions keep the inexpensive version-only check. This also
+      // supports a new client reaching an older, strict listCustomers handler.
       const check = httpsCallable<Record<string, never>, unknown>(services.functions, "getCustomerCatalogVersion");
       const version = async () => {
         assertCurrent();

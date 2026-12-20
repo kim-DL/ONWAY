@@ -3,7 +3,7 @@
 import "@/app/workspace.css";
 import "@/components/ui/search-field.module.css";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import dynamic from "next/dynamic";
 
 import { BottomSheet } from "@/components/ui/bottom-sheet";
@@ -46,6 +46,7 @@ import { useHeaderMotionPreference } from "./header-motion-preference";
 import { DELIVERY_PHOTOS_ENABLED } from "@/features/delivery-photos/delivery-photo-feature";
 import { readShellResume, shellResumeKey, writeShellResume } from "./shell-resume";
 import { WorkspaceFeatureLoading } from "./workspace-feature-loading";
+import { customerCode, inventoryCode, photoCode, prepareWorkspace, type WorkspaceCode } from "./workspace-preload";
 import { InitialWorkspaceTiming } from "./initial-workspace-timing";
 import { readCustomerNavigationContext, type CustomerNavigationContext, type DeliveryPhotoEntry } from "./customer-photo-entry";
 
@@ -78,20 +79,32 @@ const SalesWorkspace = dynamic(
   { loading: () => <WorkspaceFeatureLoading mode="sales" /> },
 );
 
-const CustomerWorkspace = dynamic(
-  () => import("@/features/customers/customer-workspace").then((module) => module.CustomerWorkspace),
-  { loading: () => <WorkspaceFeatureLoading mode="customer" /> },
-);
+// A pending import may outlast the press feedback (or there may be no
+// animation). Keep the usual skeleton and show the screen as soon as the
+// shared import resolves, without suspending the shell a second time.
+function deferredWorkspace<P extends object>(mode: "customer" | "inventory", code: WorkspaceCode<ComponentType<P>>) {
+  return function Workspace(props: P) {
+    const [state, setState] = useState<{ Screen: ComponentType<P> | undefined } | { error: unknown }>(
+      () => ({ Screen: code.loaded() }),
+    );
+    useLayoutEffect(() => {
+      if ("error" in state || state.Screen) return;
+      let active = true;
+      void code.load().then(
+        Screen => { if (active) setState({ Screen }); },
+        error => { if (active) setState({ error }); },
+      );
+      return () => { active = false; };
+    }, [state]);
+    if ("error" in state) throw state.error;
+    const { Screen } = state;
+    return Screen ? <Screen {...props} /> : <WorkspaceFeatureLoading mode={mode} />;
+  };
+}
 
-const DeliveryPhotoWorkspace = dynamic(
-  () => import("@/features/delivery-photos/delivery-photo-workspace").then((module) => module.DeliveryPhotoWorkspace),
-  { loading: () => <WorkspaceFeatureLoading mode="customer" /> },
-);
-
-const InventoryWorkspace = dynamic(
-  () => import("@/features/inventory/inventory-workspace").then((module) => module.InventoryWorkspace),
-  { loading: () => <WorkspaceFeatureLoading mode="inventory" /> },
-);
+const CustomerWorkspace = deferredWorkspace("customer", customerCode);
+const DeliveryPhotoWorkspace = deferredWorkspace("customer", photoCode);
+const InventoryWorkspace = deferredWorkspace("inventory", inventoryCode);
 
 const SchoolSearch = dynamic(
   () => import("@/features/search/school-search").then((module) => module.SchoolSearch),
@@ -536,6 +549,7 @@ function AppShellContent({ session }: { session: AuthenticatedSession }) {
         <ShellHeader
           mode={mode}
           availableModes={availableModes}
+          onModePrepare={prepareWorkspace}
           onModeChange={changeMode}
           onActiveModeClick={mode === "customer" && view === "activity" ? closeCustomerPage : undefined}
           onDetailBack={selectedSchool ? closeSchool : undefined}

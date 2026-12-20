@@ -20,13 +20,15 @@ export interface ModeControlProps {
   mode: WorkMode;
   options: readonly { value: WorkMode; label: string }[];
   inDetail: boolean;
+  onModePrepare?: ((mode: WorkMode) => void) | undefined;
   onModeChange: (mode: WorkMode) => void;
   onActiveModeClick?: (() => void) | undefined;
 }
 
-export function ShellHeader({ mode, availableModes, onModeChange, onDetailBack, onActiveModeClick, ModeControl = DefaultModeControl }: {
+export function ShellHeader({ mode, availableModes, onModeChange, onModePrepare, onDetailBack, onActiveModeClick, ModeControl = DefaultModeControl }: {
   mode: WorkMode;
   availableModes: readonly WorkMode[];
+  onModePrepare?: ModeControlProps["onModePrepare"];
   onModeChange: (mode: WorkMode) => void;
   onDetailBack?: (() => void) | undefined;
   onActiveModeClick?: (() => void) | undefined;
@@ -42,7 +44,7 @@ export function ShellHeader({ mode, availableModes, onModeChange, onDetailBack, 
         </button>
       ) : <NoticeBrand />}
       <div className={`workspace-header__controls ${styles.controls}`}>
-        <ModeControl mode={mode} options={options}
+        <ModeControl mode={mode} options={options} onModePrepare={onModePrepare}
           inDetail={Boolean(onDetailBack)} onModeChange={onModeChange} onActiveModeClick={onActiveModeClick} />
       </div>
     </header>

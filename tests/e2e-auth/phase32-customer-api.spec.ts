@@ -147,6 +147,10 @@ test("verified admin creates, revises, clears notices and closes a retained cust
   const listed = await call("listCustomers", staffToken, { afterId: null });
   expect(listed.result).toMatchObject({ customers: expect.arrayContaining([expect.objectContaining({ customerId: customer.customerId, status: "closed" })]) });
   expect(listed.cacheControl).toContain("no-store");
+  expect(listed.result).not.toHaveProperty("catalogVersion");
+  const versioned = await call("listCustomers", staffToken, { afterId: null, includeCatalogVersion: true });
+  expect(versioned.cacheControl).toContain("no-store");
+  expect(versioned.result).toEqual({ ...(listed.result as object), catalogVersion: (await readVersion()).result });
   const stored = await getFirestore(app).doc(`companies/onnuri/customers/${customer.customerId}`).get();
   expect(stored.get("createdAt")).toBeInstanceOf(Timestamp);
   const logs = await getFirestore(app).collection("auditLogs").where("actorUid", "==", adminUid).get();
@@ -184,6 +188,9 @@ test("customer callables reject outsider and unauthenticated access and malforme
   expect((await call("getCustomerCatalogVersion", null, {})).error?.status).toBe("UNAUTHENTICATED");
   expect((await call("getCustomerCatalogVersion", outsiderToken, {})).error?.status).toBe("FAILED_PRECONDITION");
   expect((await call("listCustomers", null, { afterId: null })).error?.status).toBe("UNAUTHENTICATED");
+  expect((await call("listCustomers", null, { includeCatalogVersion: true })).error?.status).toBe("UNAUTHENTICATED");
+  expect((await call("listCustomers", outsiderToken, { includeCatalogVersion: true })).error?.status).toBe("FAILED_PRECONDITION");
+  expect((await call("listCustomers", staffToken, { includeCatalogVersion: "yes" })).error?.status).toBe("INVALID_ARGUMENT");
   expect((await call("listCustomers", outsiderToken, { afterId: null })).error?.status).toBe("FAILED_PRECONDITION");
   expect((await call("listCustomers", staffToken, { afterId: null, companyId: "another" })).error?.status).toBe("INVALID_ARGUMENT");
   expect((await call("saveCustomer", adminToken, request({ customerId: "../another/customer", expectedRevision: 1 }))).error?.status).toBe("INVALID_ARGUMENT");
@@ -253,6 +260,8 @@ test("customer photo staging, atomic attachment, legacy compatibility, replaceme
   const listed = await call("listCustomers", staffToken, { afterId: null, includeOverviewPhoto: true });
   expect(listed.result).toMatchObject({ customers: expect.arrayContaining([expect.objectContaining({ customerId: customer.customerId, overviewPhoto: customer.overviewPhoto })]) });
   expect(JSON.stringify(listed.result)).not.toMatch(/fileBase64|storagePath|downloadTokens/);
+  const versioned = await call("listCustomers", staffToken, { afterId: null, includeOverviewPhoto: true, includeCatalogVersion: true });
+  expect(versioned.result).toEqual({ ...(listed.result as object), catalogVersion: expect.any(String) });
   const legacyList = await call("listCustomers", staffToken, { afterId: null });
   expect(JSON.stringify(legacyList.result)).not.toContain("overviewPhoto");
   const get = { customerId: customer.customerId, photoId: uploadId, variant: "preview" };
@@ -281,4 +290,44 @@ test("customer photo staging, atomic attachment, legacy compatibility, replaceme
   expect(removed.error).toBeUndefined(); expect(removed.result).toMatchObject({ overviewPhoto: null });
   expect((await call("getCustomerPhoto", staffToken, { ...get, photoId: secondId })).error?.status).toBe("NOT_FOUND");
   expect((await getFirestore(app).doc(`customerPhotoUploads/${secondId}`).get()).get("state")).toBe("retired");
+});
+
+test("versioned pages retain their cursor and expose a save between two reads", async () => {
+  assertEmulators();
+  const saved = customerSchema.parse((await call("saveCustomer", staffToken, request())).result);
+  createdCustomers.add(saved.customerId);
+  const db = getFirestore(app);
+  const prefix = `${FIXTURE_PREFIX}-pages-${randomUUID()}`;
+  const batch = db.batch();
+  const ids = Array.from({ length: 251 }, (_, i) => `${prefix}-${String(i).padStart(3, "0")}`);
+  for (const id of ids) {
+    batch.create(db.doc(`companies/onnuri/customers/${id}`), {
+      ...saved, customerId: id, createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+    });
+  }
+  await batch.commit();
+  try {
+    const read = async (afterId: string) => {
+      const page = await call("listCustomers", staffToken, { afterId, includeCatalogVersion: true });
+      expect(page.error).toBeUndefined();
+      return page.result as { customers: { customerId: string }[]; nextCursor: string; catalogVersion: string };
+    };
+    const first = await read(prefix);
+    expect(first.customers.map(row => row.customerId)).toEqual(ids.slice(0, 250));
+    expect(first.nextCursor).toBe(ids[249]);
+    const last = await read(first.nextCursor);
+    expect(last.customers[0]?.customerId).toBe(ids[250]);
+    expect(last.catalogVersion).toBe(first.catalogVersion);
+    const update = await call("saveCustomer", staffToken, request({
+      customerId: saved.customerId, expectedRevision: saved.revision, draft: { ...draft, changeNote: "페이지 변경 확인" },
+    }));
+    expect(update.error).toBeUndefined();
+    const changed = await read(first.nextCursor);
+    expect(changed.catalogVersion).not.toBe(first.catalogVersion);
+    expect(changed.catalogVersion).toBe((await call("getCustomerCatalogVersion", staffToken, {})).result);
+  } finally {
+    const cleanup = db.batch();
+    for (const id of ids) cleanup.delete(db.doc(`companies/onnuri/customers/${id}`));
+    await cleanup.commit();
+  }
 });

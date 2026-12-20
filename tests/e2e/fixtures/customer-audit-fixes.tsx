@@ -52,7 +52,8 @@ const audit: CustomerAuditFixture = window.customerAudit = {
       if (this.holdList) await new Promise<void>((resolve) => this.pendingLists.push(resolve));
       if (this.listFailure) throw Object.assign(new Error("Synthetic transient read failure"), { code: "functions/unavailable" });
       if (name === "getCustomerCatalogVersion") return { data: this.catalogVersion };
-      return { data: { customers: this.customers, nextCursor: null } };
+      const versioned = (input as { includeCatalogVersion?: boolean }).includeCatalogVersion;
+      return { data: { customers: this.customers, nextCursor: null, ...(versioned && { catalogVersion: this.catalogVersion }) } };
     }
     if (name === "reverseCustomerLocation") return new Promise((resolve) => this.pendingRegions.push(resolve));
     throw new Error(`Unexpected fixture callable ${name}`);
