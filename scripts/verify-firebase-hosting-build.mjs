@@ -109,7 +109,7 @@ async function listFiles(directory, prefix = "") {
 function verifyManifest(manifest) {
   for (const field of ["id", "scope", "start_url"]) check(manifest[field] === "/", `Manifest ${field} must preserve the installed PWA identity (/).`);
   check(manifest.display === "standalone" && manifest.name === "급식길", "Manifest app name or standalone mode changed.");
-  check(manifest.background_color === "#f6fafd" && manifest.theme_color === manifest.background_color, "The installed splash must use the film background.");
+  check(manifest.background_color === "#ffffff" && manifest.theme_color === manifest.background_color, "The installed splash must match the white entry surface.");
   check(manifest.icons?.some((icon) => icon.sizes === "192x192" && icon.purpose === "any"), "Manifest needs the 192px installation icon.");
   check(manifest.icons?.some((icon) => icon.sizes === "512x512" && icon.purpose === "maskable"), "Manifest needs the 512px maskable icon.");
   for (const icon of manifest.icons ?? []) check(expectedIcons.has(icon.src), "Manifest contains an unverified installation icon.");
@@ -138,7 +138,8 @@ async function verifyLocal() {
   const html = await readFile(outputFile("/"), "utf8");
   check(/<!doctype html>/i.test(html) && /manifest\.webmanifest/u.test(html), "Exported index.html is missing the document or PWA manifest.");
   const launchBrand = html.match(/<div class="auth-launch-brand">([\s\S]*?)<\/div>/u)?.[1] ?? "";
-  check(/<video\b/u.test(launchBrand) && !/<(?:img|image)\b|\bposter=/u.test(launchBrand), "First paint must open directly on the film without a preceding logo.");
+  check(launchBrand.includes('class="launch-sweep"') && launchBrand.includes('/icons/onway-motion-v1.1-512.png')
+    && !/<video\b|\bposter=|\.mp4/u.test(launchBrand), "First paint must show the flat logo and wordmark without a video.");
   const missingPage = await readFile(outputFile("/404.html"), "utf8");
   check(/<!doctype html>/i.test(missingPage), "A static 404 document is required.");
   const probe = await readFile(outputFile(probePath), "utf8");

@@ -61,16 +61,29 @@
   inset: 0;
   z-index: 100;
   overflow: auto;
-  background: #f6fafd;
+  background: #ffffff;
 }
-.initial-launch .auth-shell--launch { background: inherit; }
-.initial-launch .auth-launch-brand { gap: .3rem; margin: 0; }
-.initial-launch .launch-motion { display: block; width: min(100%, 21rem); height: auto; aspect-ratio: 2.75; object-fit: cover; }
-.initial-launch video:not([data-playing]) { opacity: 0; }
-.initial-launch .auth-launch-brand h1 { font: 700 clamp(1.5rem, 1.2rem + 1vw, 1.9rem)/1.35 var(--font-sans); letter-spacing: -.035em; color: #253e49; background: none; animation: none; }
-.initial-launch[data-leaving="true"] { opacity: 0; pointer-events: none; transition: opacity 200ms ease-out; }
+.initial-launch .auth-shell--launch { min-height: 100%; padding-inline: 0; background: inherit; }
+.initial-launch .auth-launch-group { width: min(100%, 28rem); }
+.initial-launch .auth-launch-brand { margin: 0; }
+.launch-motion { display: block; width: 100%; height: auto; }
+.launch-sweep { animation: launch-sweep 1s linear both; }
+@keyframes launch-sweep {
+  0%, 2.5% { transform: translateX(-113px); }
+  100% { transform: translateX(997px); }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .launch-motion > g { animation: launch-ink 90ms ease-in-out; }
+}
+@keyframes launch-ink { from { opacity: .86; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  /* Keep the one-second gate with a static wordmark, even with base.css motion reduction. */
+  .launch-sweep { visibility: hidden; animation-duration: 0s; animation-delay: 1s; }
+}
+.initial-launch[data-leaving="true"] { opacity: 0; pointer-events: none; transition: opacity 100ms ease-out; }
 .auth-launch-connection {
   margin: 1.5rem 0 0;
+  padding-inline: 1.5rem;
   color: #526171;
   font-size: .875rem;
   text-align: center;
@@ -79,7 +92,7 @@
    launch; after that only the progress indicator needs to move. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @supports (background-clip: text) or (-webkit-background-clip: text) {
-    .auth-launch-brand h1 {
+    .auth-launch-brand h1:not(.sr-only) {
       background-image: linear-gradient(104deg, #243e4a 40%, #426875 46%, #688b96 50%, #426875 54%, #243e4a 60%);
       background-size: 300% 100%;
       background-position: 100% center;

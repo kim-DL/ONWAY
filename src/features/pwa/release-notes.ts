@@ -8,10 +8,9 @@ export interface AppReleaseNotes {
 // arrive before a device reopens the app.
 export const releaseNotesRequest = "ONNURIWAY_RELEASE_NOTES";
 export const appRelease: AppReleaseNotes = {
-  id: "2026-12-20.1",
-  date: "2026-12-20",
+  id: "2026-12-24.1",
+  date: "2026-12-24",
   changes: [
-    { title: "거래처 목록이 더 빨리 열려요", text: "거래처 모드를 처음 열 때 목록과 최신 변경 정보를 한 번에 불러와 기다리는 시간을 줄였어요." },
-    { title: "재고 품목을 더 빨리 확인할 수 있어요", text: "재고 버튼을 누르면 바로 화면을 준비해 첫 품목이 더 빨리 보여요. 검색과 입출고는 그대로 이용하세요." },
+    { title: "시작 애니메이션이 1초로 짧아졌어요", text: "온누리종합식품 로고가 1초 동안 나타난 뒤 앱이 준비되는 대로 다음 화면이 열려요." },
   ],
 };

@@ -30,8 +30,8 @@ async function fixture(page: Page, view = "launch", clock = true, reducedMotion:
   await page.route("https://loading.fixture/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/brand/onnuri-food-logo-auth.webp") return route.fulfill({ contentType: "image/webp", body: readFileSync(new URL(`../../public${path}`, import.meta.url)) });
-    if (path === "/brand/onway-motion-v1.4.mp4" || path === "/brand/onway-motion-v1.4.webp") {
-      return route.fulfill({ contentType: path.endsWith(".mp4") ? "video/mp4" : "image/webp", body: readFileSync(new URL(`../../public${path}`, import.meta.url)) });
+    if (path === "/icons/onway-motion-v1.1-512.png") {
+      return route.fulfill({ contentType: "image/png", body: readFileSync(new URL(`../../public${path}`, import.meta.url)) });
     }
     if (path !== "/") return route.abort();
     await route.fulfill({ contentType: "text/html", body: `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>급식길 로딩 검증</title><style>${css}</style><style>.fixture-controls{display:flex;gap:12px}.fixture-controls button{min-height:44px;padding:8px}body{margin:0}</style></head><body><div id="root"></div></body></html>` });
@@ -42,14 +42,34 @@ async function fixture(page: Page, view = "launch", clock = true, reducedMotion:
 }
 
 for (const appReadyFirst of [true, false]) {
-  test(`initial launch waits for the film and destination, app ready first=${appReadyFirst}`, async ({ page }, info) => {
-    await page.addInitScript(() => document.addEventListener("ended", event => {
-      if (event.target instanceof HTMLVideoElement) document.documentElement.dataset.filmEnded = String(event.target.currentTime);
-    }, true));
+  test(`initial launch waits for both the one-second sweep and destination, app ready first=${appReadyFirst}`, async ({ page }, info) => {
+    const filmRequests: string[] = [];
+    page.on("request", request => { if (request.url().endsWith(".mp4")) filmRequests.push(request.url()); });
     await fixture(page, "entry", false);
     const cover = page.locator(".initial-launch");
+    const sweep = cover.locator(".launch-sweep");
+    const ready = () => page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
+    const search = page.getByLabel("업무 검색");
+    const timing = await sweep.evaluate(element => {
+      const motion = element.getAnimations()[0]!;
+      motion.pause();
+      motion.currentTime = 999;
+      const { endTime, iterations } = motion.effect!.getComputedTiming();
+      return { endTime, iterations };
+    });
+    expect(timing).toEqual({ endTime: 1000, iterations: 1 });
+    await expect(cover).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(cover.locator("image")).toHaveAttribute("href", "/icons/onway-motion-v1.1-512.png");
+    await expect(cover.locator("video, [data-loading-indicator]")).toHaveCount(0);
+    await expect(cover.getByRole("heading", { name: /^온누리\s*종합식품$/ })).toHaveCount(1);
     const status = cover.getByRole("status");
-    const indicator = cover.locator("[data-loading-indicator]");
+    await expect(status).toHaveText("급식길을 열고 있어요");
+    await expect(status).toHaveCSS("clip", "rect(0px, 0px, 0px, 0px)");
+    const brandOffset = await cover.locator(".launch-motion").evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return Math.abs(rect.top + rect.height / 2 - innerHeight / 2);
+    });
+    expect(brandOffset).toBeLessThanOrEqual(1);
     await cover.evaluate(node => {
       const observer = new MutationObserver(() => {
         if (node.getAttribute("data-leaving") !== "true") return;
@@ -59,96 +79,71 @@ for (const appReadyFirst of [true, false]) {
       });
       observer.observe(node, { attributes: true, attributeFilter: ["data-leaving"] });
     });
-    const ready = () => page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
-    await expect(cover.locator("video")).toHaveAttribute("data-playing", "true");
-    await expect(status).toHaveText("급식길을 열고 있어요");
-    await expect(status).toHaveCSS("clip", "rect(0px, 0px, 0px, 0px)");
-    await expect(indicator).toHaveCount(0);
-    await expect(cover.getByRole("heading", { name: /^온누리\s*종합식품$/ })).toBeVisible();
-    const brandOffset = await cover.locator(".auth-launch-brand").evaluate(el => {
-      const rect = el.getBoundingClientRect();
-      return Math.abs(rect.top + rect.height / 2 - innerHeight / 2);
-    });
-    expect(brandOffset).toBeLessThanOrEqual(1);
     if (appReadyFirst) {
       await ready();
-      await page.waitForFunction(() => (document.querySelector("video")?.currentTime ?? 0) >= 3.1);
-      await expect(status).toHaveCSS("clip", "rect(0px, 0px, 0px, 0px)");
-      await expect(indicator).toHaveCount(0);
-      await expect(page.getByLabel("업무 검색")).toBeHidden();
+      await expect(search).toHaveCount(1);
+      await expect(search).toBeHidden();
       await expect(cover).toHaveAttribute("data-leaving", "false");
+      await sweep.evaluate(el => el.getAnimations()[0]!.finish());
     } else {
-      await expect(page.locator("html")).toHaveAttribute("data-film-ended", "3.8", { timeout: 8000 });
+      await sweep.evaluate(el => el.getAnimations()[0]!.finish());
+      await expect.poll(() => sweep.evaluate(el => el.getAnimations()[0]!.playState)).toBe("finished");
       await expect(cover).toHaveAttribute("data-leaving", "false");
-      await expect(cover.locator("video")).toHaveJSProperty("ended", true);
-      await expect(status).toHaveCSS("clip", "rect(0px, 0px, 0px, 0px)");
-      await expect(indicator).toHaveCount(0);
       await page.screenshot({ path: info.outputPath("completed-logo.png") });
       await ready();
     }
-    await expect(cover).toHaveCount(0, { timeout: 8000 });
+    await expect(search).toBeVisible();
+    await expect(cover).toHaveCount(0);
     await expect(page.locator("html")).toHaveAttribute("data-handoff-landmarks", "1");
-    await expect(page.locator("html")).toHaveAttribute("data-film-ended", "3.8");
-    await expect(page.getByLabel("업무 검색")).toBeEditable();
+    await expect(search).toBeEditable();
+    expect(filmRequests).toEqual([]);
   });
 }
 
-test("connection guidance becomes visible after the film and clears on recovery", async ({ page }) => {
-  await page.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
-  await fixture(page, "entry-auth");
+test("connection guidance becomes visible after the sweep and clears on recovery", async ({ page }) => {
+  await fixture(page, "entry-auth", false);
   const cover = page.locator(".initial-launch");
+  const sweep = cover.locator(".launch-sweep");
+  await sweep.evaluate(el => el.getAnimations()[0]!.pause());
   const status = cover.getByRole("status");
   const message = "로그인은 유지되어 있어요. 연결이 돌아오면 자동으로 이어집니다.";
-  await expect(cover.locator("video")).toHaveAttribute("src", /^blob:/);
   await page.evaluate(message => window.dispatchEvent(new CustomEvent("fixture-auth-state", {
     detail: { status: "resolving", waitingForConnection: true, message },
   })), message);
   await expect(status).toHaveText(message);
   await expect(status).toHaveCSS("clip", "rect(0px, 0px, 0px, 0px)");
-  await cover.locator("video").dispatchEvent("ended");
+  await sweep.evaluate(el => el.getAnimations()[0]!.finish());
   await expect(status).toBeVisible();
   await expect(status).toHaveCSS("clip", "auto");
   await expect(cover.locator("[data-loading-indicator]")).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("fixture-auth-state", { detail: { status: "unauthenticated" } })));
-  await page.clock.runFor(250);
   await expect(cover).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "직원 PIN" })).toBeVisible();
 });
 
-test("a decoder that rejects blob video plays the same film from its public URL", async ({ page }) => {
-  await page.addInitScript(() => {
-    const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function () {
-      if (this.src.startsWith("blob:")) return Promise.reject(new DOMException("Unsupported video URL", "NotSupportedError"));
-      return play.call(this);
-    };
-  });
-  await fixture(page, "entry", false);
-  const cover = page.locator(".initial-launch");
-  await expect(cover.locator("video")).toHaveAttribute("src", "/brand/onway-motion-v1.4.mp4", { timeout: 3000 });
-  await page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
-  await expect(cover.locator("video")).toHaveAttribute("data-playing", "true");
-  await expect(page.getByLabel("업무 검색")).toBeHidden();
-  await expect(page.getByLabel("업무 검색")).toBeVisible({ timeout: 8000 });
-});
-
-for (const fallback of ["reduced motion", "blocked playback", "stalled playback"] as const) {
-  test(`initial launch can proceed with a still for ${fallback}`, async ({ page }) => {
-    let downloads = 0;
-    page.on("request", request => { if (request.url().endsWith(".mp4")) downloads++; });
-    if (fallback !== "reduced motion") await page.addInitScript(mode => {
-      HTMLMediaElement.prototype.play = () => mode === "blocked playback"
-        ? Promise.reject(new DOMException("Blocked", "NotAllowedError")) : Promise.resolve();
-    }, fallback);
-    await fixture(page, "entry", fallback === "stalled playback", fallback === "reduced motion" ? "reduce" : "no-preference");
-    if (fallback === "stalled playback") {
-      await expect(page.locator("video")).toHaveAttribute("src", /^blob:/);
-      await page.clock.runFor(12_100);
-    }
-    await expect(page.locator(".launch-motion")).toHaveAttribute("src", "/brand/onway-motion-v1.4.webp");
-    expect(downloads).toBe(fallback === "reduced motion" ? 0 : 1);
-    await page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
-    if (fallback === "stalled playback") await page.clock.runFor(250);
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`an early destination opens after one real second with motion preference ${reducedMotion}`, async ({ page }) => {
+    await fixture(page, "entry", false, reducedMotion);
+    const sweep = page.locator(".launch-sweep");
+    await expect(sweep).toHaveCSS("visibility", reducedMotion === "reduce" ? "hidden" : "visible");
+    const elapsed = await sweep.evaluate(async element => {
+      const animation = element.getAnimations()[0]!;
+      await animation.ready;
+      const start = Number(animation.startTime);
+      window.dispatchEvent(new Event("fixture-ready"));
+      return new Promise<number>(resolve => {
+        const cover = element.closest(".initial-launch")!;
+        const observer = new MutationObserver(() => {
+          if (cover.getAttribute("data-leaving") === "true") {
+            observer.disconnect();
+            resolve(Number(document.timeline.currentTime) - start);
+          }
+        });
+        observer.observe(cover, { attributes: true });
+      });
+    });
+    expect(elapsed).toBeGreaterThanOrEqual(999);
+    expect(elapsed).toBeLessThan(2000);
     await expect(page.getByLabel("업무 검색")).toBeVisible();
   });
 }

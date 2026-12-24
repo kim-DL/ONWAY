@@ -85,7 +85,7 @@ export function InitialLaunch({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!leaving || finished) return;
-    const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200;
+    const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 100;
     const exitTimer = window.setTimeout(() => setFinished(true), duration);
     return () => clearTimeout(exitTimer);
   }, [leaving, finished]);
@@ -119,7 +119,7 @@ function LaunchSurface({ stage, message, waitingForConnection = false, showConne
       <div className="auth-launch-group">
         <div className="auth-launch-brand">
           {onMotionComplete && <LaunchLogoMotion onComplete={onMotionComplete} />}
-          <h1>온누리<wbr />종합식품</h1>
+          <h1 className={onMotionComplete ? "sr-only" : undefined}>온누리<wbr />종합식품</h1>
         </div>
         {onMotionComplete ? (
           <p role="status" className={showConnectionMessage ? "auth-launch-connection" : "sr-only"}>{message ?? openingLabel}</p>

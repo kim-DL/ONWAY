@@ -5,11 +5,14 @@ import { describe, expect, it } from "vitest";
 import { AuthLoadingScreen, InitialLaunch, LaunchTimingProvider } from "./auth-loading";
 
 describe("privacy-safe application entry", () => {
-  it("starts with a single film surface even while session checks are pending", () => {
+  it("starts with one flat logo and wordmark even while session checks are pending", () => {
     const markup = renderToStaticMarkup(createElement(InitialLaunch, null,
       createElement(AuthLoadingScreen, { stage: "session" })));
-    expect(markup.match(/<video\b/g)).toHaveLength(1);
-    expect(markup).not.toMatch(/<img\b|<image\b|\bposter=/);
+    expect(markup.match(/<image\b/g)).toHaveLength(1);
+    expect(markup).toContain('/icons/onway-motion-v1.1-512.png');
+    expect(markup.match(/class="launch-sweep"/g)).toHaveLength(1);
+    expect(markup.match(/<path\b/g)).toHaveLength(7);
+    expect(markup).not.toMatch(/<video\b|\.mp4|\bposter=/);
     expect(markup).toContain('<p role="status" class="sr-only">급식길을 열고 있어요</p>');
     expect(markup).not.toMatch(/auth-launch-content|data-loading-indicator/);
   });
