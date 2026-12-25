@@ -42,6 +42,5 @@
   }
   main[data-mode="customer"]:has([data-delivery-photo-workspace]:not([hidden]) .header) > :global(.aurora-background) i { display:none }
   main[data-mode="customer"]:has([data-delivery-photo-workspace]:not([hidden]) .header) > :global(.aurora-background)::after { opacity:.015 }
-  main[data-mode="customer"]:has([data-delivery-photo-workspace]:not([hidden]) .header) [data-mode-switcher="depth"]::after { opacity:0 }
   main[data-mode="customer"]:has([data-delivery-photo-workspace]:not([hidden]) .header) [data-mode-switcher] button[aria-pressed=true] { color:#1551bf }
 }

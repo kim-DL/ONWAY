@@ -69,7 +69,10 @@ test("persistent round choices stay beside the brand and preserve mode history a
       await expect(button).toBeVisible();
     }
     await expect(page.getByRole("dialog", { name: "업무 모드 선택" })).toHaveCount(0);
-    for (const mode of ["inventory", "sales", "delivery", "customer"]) await chooseMode(page, mode);
+    for (const mode of ["inventory", "sales", "delivery", "customer"]) {
+      await chooseMode(page, mode);
+      expect(await visibleModeFrame(page).evaluate(el => getComputedStyle(el, "::after").content)).toBe("none");
+    }
     await page.goBack();
     await expect(page.locator("main")).toHaveAttribute("data-mode", "delivery");
     expect((await new AxeBuilder({ page }).include(".workspace-header").analyze()).violations).toEqual([]);

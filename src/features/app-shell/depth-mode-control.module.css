@@ -32,14 +32,3 @@
     font-size: .875rem;
   }
 }
-
-.depthModeControl:has(> button:nth-child(2))::after {
-  position: absolute;
-  inset-inline: 4px;
-  inset-block-end: -4px;
-  block-size: 1px;
-  background: linear-gradient(90deg, transparent, #5b769561 9% 91%, transparent);
-  transform: scaleY(.5);
-  content: "";
-  pointer-events: none;
-}
